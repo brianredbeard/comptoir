@@ -47,6 +47,11 @@ web-build: ## Build React frontend
 
 build: web-build ## Build Go binary with embedded frontend
 	go build -o chatplatform-server ./cmd/server
+	go build -o chatui ./cmd/cli
+
+docker-build: ## Build Docker images for API server and sidecar
+	podman build -t chatplatform-api .
+	podman build -t chatplatform-ai-sidecar ai-sidecar/
 
 # --- Tests ---
 

@@ -1,0 +1,16 @@
+[Unit]
+Description=Chat Platform AI Sidecar
+After=chatplatform-postgres.service
+
+[Container]
+Image=quay.io/redhat/chatplatform-ai-sidecar:latest
+ContainerName=chatplatform-sidecar
+Network=chatplatform.network
+PublishPort=50052:50052
+Environment=CHATPLATFORM_SIDECAR_PORT=50052
+
+[Service]
+Restart=always
+
+[Install]
+WantedBy=default.target

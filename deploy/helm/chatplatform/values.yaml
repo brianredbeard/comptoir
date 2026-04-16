@@ -1,0 +1,64 @@
+api:
+  replicas: 1
+  image:
+    repository: quay.io/redhat/chatplatform-api
+    tag: latest
+    pullPolicy: IfNotPresent
+  resources:
+    limits:
+      cpu: "1"
+      memory: 256Mi
+    requests:
+      cpu: 100m
+      memory: 128Mi
+  port: 8080
+
+sidecar:
+  replicas: 1
+  image:
+    repository: quay.io/redhat/chatplatform-ai-sidecar
+    tag: latest
+    pullPolicy: IfNotPresent
+  resources:
+    limits:
+      cpu: "2"
+      memory: 4Gi
+    requests:
+      cpu: 500m
+      memory: 2Gi
+  port: 50052
+
+database:
+  host: postgresql
+  port: 5432
+  name: chatplatform
+  user: chatplatform
+  sslMode: require
+  existingSecret: chatplatform-db-credentials
+  secretKey: password
+
+keycloak:
+  url: https://sso.example.com
+  realm: chatplatform
+  clientId: chatplatform-app
+  existingSecret: chatplatform-oidc-credentials
+  secretKey: client-secret
+
+vault:
+  enabled: false
+  addr: ""
+  tokenSecretName: ""
+
+otlp:
+  enabled: false
+  endpoint: ""
+
+ingress:
+  enabled: false
+  className: ""
+  hosts:
+    - host: chat.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []

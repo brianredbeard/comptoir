@@ -1,0 +1,35 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-api
+  labels:
+    app.kubernetes.io/name: chatplatform-api
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  type: ClusterIP
+  ports:
+    - port: {{ .Values.api.port }}
+      targetPort: {{ .Values.api.port }}
+      protocol: TCP
+      name: http
+  selector:
+    app.kubernetes.io/name: chatplatform-api
+    app.kubernetes.io/instance: {{ .Release.Name }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-sidecar
+  labels:
+    app.kubernetes.io/name: chatplatform-sidecar
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  type: ClusterIP
+  ports:
+    - port: {{ .Values.sidecar.port }}
+      targetPort: {{ .Values.sidecar.port }}
+      protocol: TCP
+      name: grpc
+  selector:
+    app.kubernetes.io/name: chatplatform-sidecar
+    app.kubernetes.io/instance: {{ .Release.Name }}

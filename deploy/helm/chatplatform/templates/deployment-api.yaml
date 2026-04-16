@@ -1,0 +1,79 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-api
+  labels:
+    app.kubernetes.io/name: chatplatform-api
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  replicas: {{ .Values.api.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: chatplatform-api
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: chatplatform-api
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      containers:
+        - name: api
+          image: "{{ .Values.api.image.repository }}:{{ .Values.api.image.tag }}"
+          imagePullPolicy: {{ .Values.api.image.pullPolicy }}
+          ports:
+            - containerPort: {{ .Values.api.port }}
+              protocol: TCP
+          env:
+            - name: CHATPLATFORM_LISTEN_ADDR
+              value: ":{{ .Values.api.port }}"
+            - name: CHATPLATFORM_DB_HOST
+              value: {{ .Values.database.host }}
+            - name: CHATPLATFORM_DB_PORT
+              value: "{{ .Values.database.port }}"
+            - name: CHATPLATFORM_DB_NAME
+              value: {{ .Values.database.name }}
+            - name: CHATPLATFORM_DB_USER
+              value: {{ .Values.database.user }}
+            - name: CHATPLATFORM_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.database.existingSecret }}
+                  key: {{ .Values.database.secretKey }}
+            - name: CHATPLATFORM_DB_SSLMODE
+              value: {{ .Values.database.sslMode }}
+            - name: CHATPLATFORM_KEYCLOAK_URL
+              value: {{ .Values.keycloak.url }}
+            - name: CHATPLATFORM_KEYCLOAK_REALM
+              value: {{ .Values.keycloak.realm }}
+            - name: CHATPLATFORM_KEYCLOAK_CLIENT_ID
+              value: {{ .Values.keycloak.clientId }}
+            - name: CHATPLATFORM_KEYCLOAK_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.keycloak.existingSecret }}
+                  key: {{ .Values.keycloak.secretKey }}
+            - name: CHATPLATFORM_SIDECAR_ADDR
+              value: "{{ .Release.Name }}-sidecar:{{ .Values.sidecar.port }}"
+            {{- if .Values.otlp.enabled }}
+            - name: CHATPLATFORM_OTLP_ENDPOINT
+              value: {{ .Values.otlp.endpoint }}
+            {{- end }}
+            {{- if .Values.vault.enabled }}
+            - name: CHATPLATFORM_VAULT_ADDR
+              value: {{ .Values.vault.addr }}
+            {{- end }}
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: {{ .Values.api.port }}
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: {{ .Values.api.port }}
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          resources:
+            {{- toYaml .Values.api.resources | nindent 12 }}
