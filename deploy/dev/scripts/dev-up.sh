@@ -108,3 +108,74 @@ echo "    Admin console: ${CHATPLATFORM_KEYCLOAK_URL}/admin (admin / admin)"
 echo "    Realm:         chatplatform"
 echo "    OIDC discovery: ${CHATPLATFORM_KEYCLOAK_URL}/realms/chatplatform/.well-known/openid-configuration"
 echo "    Test users:    admin/admin, alice/alice, bob/bob"
+
+# --- SpiceDB ---
+SPICEDB_CONTAINER="chatplatform-spicedb"
+SPICEDB_TOKEN="chatplatform-dev-token"
+
+if $PODMAN container exists "$SPICEDB_CONTAINER" 2>/dev/null; then
+    echo "==> Container $SPICEDB_CONTAINER already exists, starting if stopped"
+    $PODMAN start "$SPICEDB_CONTAINER" 2>/dev/null || true
+else
+    echo "==> Running SpiceDB datastore migration"
+
+    # Run migration against the SpiceDB database in PostgreSQL
+    $PODMAN run --rm \
+        --network "$NETWORK" \
+        docker.io/authzed/spicedb:latest \
+        migrate head \
+        --datastore-engine=postgres \
+        --datastore-conn-uri="postgres://postgres:postgres@chatplatform-postgres:5432/chatplatform_spicedb?sslmode=disable"
+
+    echo "==> Creating SpiceDB container"
+
+    $PODMAN run -d \
+        --name "$SPICEDB_CONTAINER" \
+        --network "$NETWORK" \
+        --publish 50051:50051 \
+        --publish 8443:8443 \
+        --publish 9090:9090 \
+        docker.io/authzed/spicedb:latest \
+        serve \
+        --datastore-engine=postgres \
+        --datastore-conn-uri="postgres://postgres:postgres@chatplatform-postgres:5432/chatplatform_spicedb?sslmode=disable" \
+        --grpc-preshared-key="$SPICEDB_TOKEN"
+
+    echo "==> Waiting for SpiceDB to be ready..."
+    for i in $(seq 1 30); do
+        if $PODMAN exec "$SPICEDB_CONTAINER" sh -c "wget -q -O- http://localhost:8443/healthz" &>/dev/null; then
+            echo "==> SpiceDB is ready"
+            break
+        fi
+        if [ "$i" -eq 30 ]; then
+            echo "ERROR: SpiceDB failed to start within 30 seconds"
+            echo "       Check logs: podman --connection $PODMAN_CONNECTION logs $SPICEDB_CONTAINER"
+            exit 1
+        fi
+        sleep 1
+    done
+
+    # Load the permission schema
+    echo "==> Loading SpiceDB permission schema"
+    $PODMAN run --rm \
+        --network "$NETWORK" \
+        --volume "$PROJECT_ROOT/deploy/dev/spicedb/schema.zed:/schema.zed:ro,Z" \
+        docker.io/authzed/zed:latest \
+        schema write /schema.zed \
+        --endpoint "$SPICEDB_CONTAINER:50051" \
+        --token "$SPICEDB_TOKEN" \
+        --insecure
+
+    echo "==> SpiceDB schema loaded successfully"
+fi
+
+echo "==> SpiceDB available at ${CHATPLATFORM_SPICEDB_ENDPOINT}"
+echo "    gRPC:    berstuk:50051 (token: $SPICEDB_TOKEN)"
+echo "    HTTP:    http://berstuk:8443"
+echo "    Metrics: http://berstuk:9090"
+
+echo ""
+echo "============================================"
+echo "  All dev services are running on $PODMAN_CONNECTION"
+echo "============================================"
+echo ""

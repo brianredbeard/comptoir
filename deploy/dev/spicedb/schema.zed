@@ -1,0 +1,59 @@
+definition user {}
+
+definition team {
+    relation member: user
+    relation maintainer: user
+    permission manage = maintainer
+}
+
+definition workspace {
+    relation owner: user
+    relation admin: user | team#member
+    relation editor: user | team#member
+    relation viewer: user | team#member
+    permission manage = owner + admin
+    permission edit = manage + editor
+    permission view = edit + viewer
+}
+
+definition conversation {
+    relation workspace: workspace
+    relation owner: user
+    relation editor: user | team#member
+    relation viewer: user | team#member
+    permission manage = owner + workspace->manage
+    permission edit = manage + editor + workspace->edit
+    permission view = edit + viewer + workspace->view
+}
+
+definition mcp_server {
+    relation admin: user | team#member
+    relation invoker: user | team#member
+    permission manage = admin
+    permission invoke = manage + invoker
+}
+
+definition model {
+    relation admin: user | team#member
+    relation user_access: user | team#member
+    permission manage = admin
+    permission use = manage + user_access
+}
+
+definition prompt_template {
+    relation workspace: workspace
+    relation owner: user
+    relation editor: user | team#member
+    relation viewer: user | team#member
+    permission manage = owner + workspace->manage
+    permission edit = manage + editor + workspace->edit
+    permission view = edit + viewer + workspace->view
+}
+
+definition document {
+    relation workspace: workspace
+    relation owner: user
+    relation viewer: user | team#member
+    permission manage = owner + workspace->manage
+    permission view = manage + viewer + workspace->view
+}
