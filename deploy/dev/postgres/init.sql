@@ -15,7 +15,7 @@ GRANT ALL PRIVILEGES ON DATABASE chatplatform TO chatplatform;
 
 -- Enable required extensions
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
-CREATE EXTENSION IF NOT EXISTS "pgvector";
+CREATE EXTENSION IF NOT EXISTS "vector";
 
 -- Grant schema privileges to app user
 GRANT ALL ON SCHEMA public TO chatplatform;

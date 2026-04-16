@@ -1,0 +1,151 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"strconv"
+	"syscall"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+	"github.com/go-chi/cors"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"github.com/redhat/chatplatform/internal/platform/config"
+	"github.com/redhat/chatplatform/internal/platform/db"
+	appOtel "github.com/redhat/chatplatform/internal/platform/otel"
+	"github.com/redhat/chatplatform/pkg/api"
+)
+
+func main() {
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	slog.SetDefault(logger)
+
+	if err := run(logger); err != nil {
+		slog.Error("server failed", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run(logger *slog.Logger) error {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Load configuration
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("loading config: %w", err)
+	}
+
+	// Set up OpenTelemetry
+	shutdownTracer, err := appOtel.Setup(ctx, cfg.OTLP.Endpoint, "chatplatform-api")
+	if err != nil {
+		return fmt.Errorf("setting up OTLP: %w", err)
+	}
+	defer shutdownTracer(ctx)
+
+	// Connect to PostgreSQL
+	connStr := db.ConnString(
+		cfg.DB.Host,
+		strconv.Itoa(cfg.DB.Port),
+		cfg.DB.Name,
+		cfg.DB.User,
+		cfg.DB.Password,
+		cfg.DB.SSLMode,
+	)
+
+	pool, err := db.NewPool(ctx, connStr)
+	if err != nil {
+		return fmt.Errorf("connecting to database: %w", err)
+	}
+	defer pool.Close()
+
+	// Run migrations
+	migrationsPath := "internal/platform/db/migrations"
+	if err := db.RunMigrations(connStr, migrationsPath); err != nil {
+		slog.Warn("migrations failed (may be expected if already applied)", "error", err)
+	}
+
+	// Build router
+	r := chi.NewRouter()
+
+	// Middleware chain
+	r.Use(middleware.RequestID)
+	r.Use(middleware.RealIP)
+	r.Use(middleware.Logger)
+	r.Use(middleware.Recoverer)
+	r.Use(appOtel.HTTPMiddleware)
+	r.Use(cors.Handler(cors.Options{
+		AllowedOrigins:   []string{"http://localhost:3000", "http://127.0.0.1:3000"},
+		AllowedMethods:   []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
+		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-Request-ID"},
+		AllowCredentials: true,
+		MaxAge:           300,
+	}))
+
+	// Health endpoints
+	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		api.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
+
+	r.Get("/readyz", func(w http.ResponseWriter, r *http.Request) {
+		dbStatus := "ok"
+		if err := pool.HealthCheck(r.Context()); err != nil {
+			dbStatus = "error"
+		}
+
+		status := http.StatusOK
+		if dbStatus != "ok" {
+			status = http.StatusServiceUnavailable
+		}
+
+		api.WriteJSON(w, status, map[string]interface{}{
+			"status": map[string]string{
+				"db": dbStatus,
+			},
+		})
+	})
+
+	// Prometheus metrics
+	r.Handle("/metrics", promhttp.Handler())
+
+	// API routes (modules register here)
+	r.Route("/api/v1", func(r chi.Router) {
+		// Auth routes will be registered in Task 4
+		// Chat routes will be registered in Task 9
+	})
+
+	// Start server
+	srv := &http.Server{
+		Addr:    cfg.ListenAddr,
+		Handler: r,
+	}
+
+	// Graceful shutdown
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+
+	go func() {
+		sig := <-sigCh
+		slog.Info("received shutdown signal", "signal", sig)
+
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer shutdownCancel()
+
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			slog.Error("shutdown error", "error", err)
+		}
+	}()
+
+	slog.Info("server starting", "addr", cfg.ListenAddr)
+	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		return fmt.Errorf("server error: %w", err)
+	}
+
+	slog.Info("server stopped")
+	return nil
+}

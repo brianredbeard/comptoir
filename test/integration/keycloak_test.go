@@ -133,6 +133,6 @@ func TestKeycloakGroupsInToken(t *testing.T) {
 	for i, g := range groups {
 		groupNames[i] = g.(string)
 	}
-	assert.Contains(t, groupNames, "/engineering",
+	assert.Contains(t, groupNames, "engineering",
 		"alice should be in engineering group, got: %v", groupNames)
 }

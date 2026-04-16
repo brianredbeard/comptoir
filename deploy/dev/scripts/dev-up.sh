@@ -9,8 +9,29 @@ source "$PROJECT_ROOT/.env.dev"
 
 PODMAN="podman --connection ${PODMAN_CONNECTION}"
 NETWORK="chatplatform"
+REMOTE_DATA_DIR="\$HOME/.local/share/chatplatform"
+SSH_KEY="/Users/bharrington/.ssh/podman"
+SSH_HOST="bharrington@${PODMAN_CONNECTION}"
 
 echo "==> Setting up dev infrastructure on connection: ${PODMAN_CONNECTION}"
+
+# --- Sync config files to remote host ---
+# Remote Podman can't mount local files — sync them first
+echo "==> Syncing config files to ${PODMAN_CONNECTION}..."
+ssh -i "$SSH_KEY" "$SSH_HOST" "mkdir -p ~/.local/share/chatplatform/deploy/dev/{postgres,keycloak,spicedb}"
+rsync -az -e "ssh -i $SSH_KEY" \
+    "$PROJECT_ROOT/deploy/dev/postgres/init.sql" \
+    "$SSH_HOST:~/.local/share/chatplatform/deploy/dev/postgres/"
+rsync -az -e "ssh -i $SSH_KEY" \
+    "$PROJECT_ROOT/deploy/dev/keycloak/chatplatform-realm.json" \
+    "$SSH_HOST:~/.local/share/chatplatform/deploy/dev/keycloak/"
+rsync -az -e "ssh -i $SSH_KEY" \
+    "$PROJECT_ROOT/deploy/dev/spicedb/schema.zed" \
+    "$SSH_HOST:~/.local/share/chatplatform/deploy/dev/spicedb/"
+
+# Get the resolved remote path (expand $HOME on remote)
+REMOTE_BASE=$(ssh -i "$SSH_KEY" "$SSH_HOST" 'echo $HOME/.local/share/chatplatform')
+echo "==> Config files synced to ${PODMAN_CONNECTION}:${REMOTE_BASE}"
 
 # --- Network ---
 if ! $PODMAN network exists "$NETWORK" 2>/dev/null; then
@@ -36,7 +57,7 @@ else
         --network "$NETWORK" \
         --publish 5432:5432 \
         --volume chatplatform-postgres-data:/var/lib/postgresql/data:Z \
-        --volume "$PROJECT_ROOT/deploy/dev/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro,Z" \
+        --volume "$REMOTE_BASE/deploy/dev/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro,Z" \
         --env POSTGRES_USER=postgres \
         --env POSTGRES_PASSWORD=postgres \
         --env POSTGRES_DB=postgres \
@@ -79,7 +100,7 @@ else
         --name "$KEYCLOAK_CONTAINER" \
         --network "$NETWORK" \
         --publish 8180:8080 \
-        --volume "$PROJECT_ROOT/deploy/dev/keycloak/chatplatform-realm.json:/opt/keycloak/data/import/chatplatform-realm.json:ro,Z" \
+        --volume "$REMOTE_BASE/deploy/dev/keycloak/chatplatform-realm.json:/opt/keycloak/data/import/chatplatform-realm.json:ro,Z" \
         --env KEYCLOAK_ADMIN=admin \
         --env KEYCLOAK_ADMIN_PASSWORD=admin \
         --health-cmd "exec 3<>/dev/tcp/localhost/8080 && echo -e 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 && cat <&3 | grep -q '200'" \
@@ -159,7 +180,7 @@ else
     echo "==> Loading SpiceDB permission schema"
     $PODMAN run --rm \
         --network "$NETWORK" \
-        --volume "$PROJECT_ROOT/deploy/dev/spicedb/schema.zed:/schema.zed:ro,Z" \
+        --volume "$REMOTE_BASE/deploy/dev/spicedb/schema.zed:/schema.zed:ro,Z" \
         docker.io/authzed/zed:latest \
         schema write /schema.zed \
         --endpoint "$SPICEDB_CONTAINER:50051" \
