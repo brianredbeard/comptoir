@@ -17,7 +17,7 @@ See `docs/superpowers/specs/2026-04-15-enterprise-chat-platform-design.md` for t
 
 - [Go 1.23+](https://go.dev/dl/)
 - [Podman](https://podman.io/) with a configured system connection named `berstuk`
-- [just](https://github.com/casey/just) command runner
+- GNU Make
 - `psql` client (for manual database inspection)
 
 ### Verify Podman connection
@@ -35,7 +35,7 @@ podman --connection berstuk info
 ### 1. Start dev services
 
 ```bash
-just dev-up
+make dev-up
 ```
 
 This starts three containers on `berstuk`:
@@ -49,41 +49,41 @@ This starts three containers on `berstuk`:
 ### 2. Verify services
 
 ```bash
-just dev-wait
+make dev-wait
 ```
 
 ### 3. Run integration tests
 
 ```bash
-just test-integration
+make test-integration
 ```
 
 ### 4. Check service status
 
 ```bash
-just dev-status
+make dev-status
 ```
 
 ### 5. View logs
 
 ```bash
-just dev-logs postgres
-just dev-logs keycloak
-just dev-logs spicedb
+make dev-logs SVC=postgres
+make dev-logs SVC=keycloak
+make dev-logs SVC=spicedb
 ```
 
 ## Dev Lifecycle
 
 | Command | Description |
 |---------|-------------|
-| `just dev-up` | Start all services (idempotent) |
-| `just dev-down` | Stop services (preserves data) |
-| `just dev-reset` | Destroy everything and recreate from scratch |
-| `just dev-status` | Show container status |
-| `just dev-logs <service>` | Tail logs for postgres, keycloak, or spicedb |
-| `just dev-wait` | Block until all services are healthy |
-| `just test-integration` | Run integration tests against dev services |
-| `just test` | Run unit tests |
+| `make dev-up` | Start all services (idempotent) |
+| `make dev-down` | Stop services (preserves data) |
+| `make dev-reset` | Destroy everything and recreate from scratch |
+| `make dev-status` | Show container status |
+| `make dev-logs SVC=<name>` | Tail logs for postgres, keycloak, or spicedb |
+| `make dev-wait` | Block until all services are healthy |
+| `make test-integration` | Run integration tests against dev services |
+| `make test` | Run unit tests |
 
 ## Test Users (Keycloak)
 

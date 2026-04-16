@@ -1,0 +1,46 @@
+# Chat Platform — Development Commands
+# Requires: podman, make, go
+
+include .env.dev
+export
+
+.PHONY: help dev-up dev-down dev-reset dev-wait dev-status dev-logs \
+        test test-integration
+
+help: ## Show available commands
+	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
+		awk 'BEGIN {FS = ":.*?## "}; {printf "  %-20s %s\n", $$1, $$2}'
+
+# --- Dev Infrastructure ---
+
+dev-up: ## Start all dev services on berstuk
+	./deploy/dev/scripts/dev-up.sh
+
+dev-down: ## Stop all dev services (preserves data)
+	./deploy/dev/scripts/dev-down.sh
+
+dev-reset: ## Destroy and recreate all dev services (deletes data)
+	./deploy/dev/scripts/dev-reset.sh
+
+dev-wait: ## Wait for all dev services to be healthy
+	./deploy/dev/scripts/wait-for-services.sh $(TIMEOUT)
+
+dev-status: ## Show status of dev service containers
+	podman --connection $(PODMAN_CONNECTION) ps \
+		--filter name=chatplatform \
+		--format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
+
+dev-logs: ## Show logs for a service (usage: make dev-logs SVC=postgres)
+	podman --connection $(PODMAN_CONNECTION) logs -f chatplatform-$(SVC)
+
+# --- Tests ---
+
+test-integration: ## Run integration tests against dev services
+	go test -tags integration -v -count=1 ./test/integration/...
+
+test: ## Run all unit tests
+	go test ./...
+
+# Defaults
+TIMEOUT ?= 60
+SVC ?= postgres
