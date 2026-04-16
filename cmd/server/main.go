@@ -141,7 +141,9 @@ func run(logger *slog.Logger) error {
 
 	// Set up chat module
 	chatStore := chat.NewStore(pool.Pool)
+	msgStore := chat.NewMessageStore(pool.Pool)
 	chatHandler := chat.NewHandler(chatStore, providerClient)
+	msgHandler := chat.NewMessageHandler(msgStore, chatStore, providerClient)
 
 	// API routes
 	r.Route("/api/v1", func(r chi.Router) {
@@ -152,6 +154,7 @@ func run(logger *slog.Logger) error {
 		r.Group(func(r chi.Router) {
 			r.Use(authMiddleware)
 			chatHandler.RegisterRoutes(r)
+			msgHandler.RegisterMessageRoutes(r)
 		})
 	})
 
