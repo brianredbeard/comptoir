@@ -1,0 +1,218 @@
+package auth
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/http"
+
+	"github.com/redhat/chatplatform/pkg/api"
+	"golang.org/x/oauth2"
+)
+
+// Handler handles authentication endpoints
+type Handler struct {
+	oidc     *OIDCProvider
+	sessions *SessionStore
+	users    *UserStore
+}
+
+// NewHandler creates a new auth handler
+func NewHandler(oidc *OIDCProvider, sessions *SessionStore, users *UserStore) *Handler {
+	return &Handler{
+		oidc:     oidc,
+		sessions: sessions,
+		users:    users,
+	}
+}
+
+// HandleLogin redirects to Keycloak authorization endpoint
+func (h *Handler) HandleLogin(w http.ResponseWriter, r *http.Request) {
+	state, err := generateState()
+	if err != nil {
+		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to generate state")
+		return
+	}
+
+	// Store state in a short-lived cookie for CSRF protection
+	http.SetCookie(w, &http.Cookie{
+		Name:     "oauth_state",
+		Value:    state,
+		Path:     "/",
+		MaxAge:   300, // 5 minutes
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
+
+	url := h.oidc.OAuth2Config.AuthCodeURL(state)
+	http.Redirect(w, r, url, http.StatusFound)
+}
+
+// HandleCallback handles the OIDC callback after Keycloak authentication
+func (h *Handler) HandleCallback(w http.ResponseWriter, r *http.Request) {
+	// Verify state
+	stateCookie, err := r.Cookie("oauth_state")
+	if err != nil || stateCookie.Value != r.URL.Query().Get("state") {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_STATE", "invalid OAuth state")
+		return
+	}
+
+	// Clear the state cookie
+	http.SetCookie(w, &http.Cookie{
+		Name:   "oauth_state",
+		Value:  "",
+		Path:   "/",
+		MaxAge: -1,
+	})
+
+	// Exchange code for tokens
+	code := r.URL.Query().Get("code")
+	if code == "" {
+		api.WriteError(w, http.StatusBadRequest, "MISSING_CODE", "authorization code not provided")
+		return
+	}
+
+	token, err := h.oidc.OAuth2Config.Exchange(r.Context(), code)
+	if err != nil {
+		slog.Error("token exchange failed", "error", err)
+		api.WriteError(w, http.StatusInternalServerError, "TOKEN_EXCHANGE_FAILED", "failed to exchange authorization code")
+		return
+	}
+
+	// Extract and verify ID token
+	rawIDToken, ok := token.Extra("id_token").(string)
+	if !ok {
+		api.WriteError(w, http.StatusInternalServerError, "MISSING_ID_TOKEN", "no ID token in response")
+		return
+	}
+
+	idToken, err := h.oidc.Verifier.Verify(r.Context(), rawIDToken)
+	if err != nil {
+		slog.Error("ID token verification failed", "error", err)
+		api.WriteError(w, http.StatusUnauthorized, "INVALID_TOKEN", "ID token verification failed")
+		return
+	}
+
+	// Extract claims
+	var claims OIDCClaims
+	if err := idToken.Claims(&claims); err != nil {
+		slog.Error("failed to extract claims", "error", err)
+		api.WriteError(w, http.StatusInternalServerError, "CLAIMS_ERROR", "failed to extract token claims")
+		return
+	}
+
+	// Determine display name
+	displayName := claims.Name
+	if displayName == "" {
+		displayName = claims.DisplayName
+	}
+	if displayName == "" {
+		displayName = claims.Email
+	}
+
+	// Upsert user
+	user, err := h.users.UpsertFromOIDC(r.Context(), claims.Sub, claims.Email, displayName)
+	if err != nil {
+		slog.Error("user upsert failed", "error", err)
+		api.WriteError(w, http.StatusInternalServerError, "USER_ERROR", "failed to create/update user")
+		return
+	}
+
+	slog.Info("user authenticated", "user_id", user.ID, "email", user.Email, "groups", claims.Groups)
+
+	// Create session
+	sessionData := &SessionData{
+		UserSub:     claims.Sub,
+		Email:       claims.Email,
+		DisplayName: displayName,
+		Groups:      claims.Groups,
+		Token:       token,
+	}
+
+	sessionID, err := h.sessions.Create(sessionData)
+	if err != nil {
+		api.WriteError(w, http.StatusInternalServerError, "SESSION_ERROR", "failed to create session")
+		return
+	}
+
+	SetSessionCookie(w, sessionID)
+
+	// Redirect to app root
+	http.Redirect(w, r, "/", http.StatusFound)
+}
+
+// HandleLogout clears the session
+func (h *Handler) HandleLogout(w http.ResponseWriter, r *http.Request) {
+	sessionID := GetSessionID(r)
+	if sessionID != "" {
+		h.sessions.Delete(sessionID)
+	}
+	ClearSessionCookie(w)
+	api.WriteJSON(w, http.StatusOK, map[string]string{"status": "logged out"})
+}
+
+// HandleMe returns the current authenticated user
+func (h *Handler) HandleMe(w http.ResponseWriter, r *http.Request) {
+	user := UserFromContext(r.Context())
+	if user == nil {
+		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
+		return
+	}
+
+	api.WriteJSON(w, http.StatusOK, map[string]interface{}{
+		"id":           user.ID,
+		"email":        user.Email,
+		"display_name": user.DisplayName,
+		"groups":       user.Groups,
+	})
+}
+
+func generateState() (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("generate state: %w", err)
+	}
+	return hex.EncodeToString(b), nil
+}
+
+// HandleUserInfo returns user info as JSON (used by tests and API clients)
+func (h *Handler) HandleUserInfo(w http.ResponseWriter, r *http.Request) {
+	// For Bearer token auth, extract and validate the token
+	authHeader := r.Header.Get("Authorization")
+	if authHeader == "" {
+		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "no authorization header")
+		return
+	}
+
+	// Strip "Bearer " prefix
+	if len(authHeader) < 7 || authHeader[:7] != "Bearer " {
+		api.WriteError(w, http.StatusUnauthorized, "INVALID_TOKEN", "invalid authorization header format")
+		return
+	}
+
+	tokenStr := authHeader[7:]
+
+	// Verify the access token with OIDC provider
+	userInfo, err := h.oidc.Provider.UserInfo(r.Context(), oauth2StaticToken(tokenStr))
+	if err != nil {
+		api.WriteError(w, http.StatusUnauthorized, "INVALID_TOKEN", "token validation failed")
+		return
+	}
+
+	var info map[string]interface{}
+	if err := userInfo.Claims(&info); err != nil {
+		api.WriteError(w, http.StatusInternalServerError, "CLAIMS_ERROR", "failed to extract claims")
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	json.NewEncoder(w).Encode(info)
+}
+
+// oauth2StaticToken creates a static token source for UserInfo calls
+func oauth2StaticToken(token string) oauth2.TokenSource {
+	return oauth2.StaticTokenSource(&oauth2.Token{AccessToken: token})
+}

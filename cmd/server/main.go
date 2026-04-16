@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"github.com/redhat/chatplatform/internal/auth"
 	"github.com/redhat/chatplatform/internal/platform/config"
 	"github.com/redhat/chatplatform/internal/platform/db"
 	appOtel "github.com/redhat/chatplatform/internal/platform/otel"
@@ -113,10 +114,30 @@ func run(logger *slog.Logger) error {
 	// Prometheus metrics
 	r.Handle("/metrics", promhttp.Handler())
 
-	// API routes (modules register here)
+	// Set up auth
+	issuerURL := fmt.Sprintf("%s/realms/%s", cfg.Keycloak.URL, cfg.Keycloak.Realm)
+	redirectURL := fmt.Sprintf("http://localhost%s/api/v1/auth/callback", cfg.ListenAddr)
+
+	oidcProvider, err := auth.NewOIDCProvider(ctx, issuerURL, cfg.Keycloak.ClientID, cfg.Keycloak.ClientSecret, redirectURL)
+	if err != nil {
+		slog.Warn("OIDC provider setup failed (Keycloak may not be running)", "error", err)
+	}
+
+	sessions := auth.NewSessionStore()
+	userStore := auth.NewUserStore(pool.Pool)
+	authHandler := auth.NewHandler(oidcProvider, sessions, userStore)
+	authMiddleware := auth.Middleware(sessions, userStore)
+
+	// API routes
 	r.Route("/api/v1", func(r chi.Router) {
-		// Auth routes will be registered in Task 4
-		// Chat routes will be registered in Task 9
+		// Public auth routes
+		authHandler.RegisterRoutes(r)
+
+		// Protected routes
+		r.Group(func(r chi.Router) {
+			r.Use(authMiddleware)
+			// Chat routes will be registered in Task 9
+		})
 	})
 
 	// Start server

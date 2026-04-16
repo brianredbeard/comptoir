@@ -1,0 +1,61 @@
+package auth
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redhat/chatplatform/pkg/models"
+)
+
+// UserStore handles user persistence
+type UserStore struct {
+	pool *pgxpool.Pool
+}
+
+// NewUserStore creates a new user store
+func NewUserStore(pool *pgxpool.Pool) *UserStore {
+	return &UserStore{pool: pool}
+}
+
+// UpsertFromOIDC creates or updates a user from OIDC claims
+func (s *UserStore) UpsertFromOIDC(ctx context.Context, sub, email, displayName string) (*models.User, error) {
+	now := time.Now()
+	user := &models.User{}
+
+	err := s.pool.QueryRow(ctx, `
+		INSERT INTO users (keycloak_sub, email, display_name, last_login_at)
+		VALUES ($1, $2, $3, $4)
+		ON CONFLICT (keycloak_sub) DO UPDATE SET
+			email = EXCLUDED.email,
+			display_name = EXCLUDED.display_name,
+			last_login_at = EXCLUDED.last_login_at
+		RETURNING id, keycloak_sub, email, display_name, avatar_url, status, created_at, last_login_at
+	`, sub, email, displayName, now).Scan(
+		&user.ID, &user.KeycloakSub, &user.Email, &user.DisplayName,
+		&user.AvatarURL, &user.Status, &user.CreatedAt, &user.LastLoginAt,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("upsert user: %w", err)
+	}
+
+	return user, nil
+}
+
+// GetBySub retrieves a user by Keycloak subject
+func (s *UserStore) GetBySub(ctx context.Context, sub string) (*models.User, error) {
+	user := &models.User{}
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, keycloak_sub, email, display_name, avatar_url, status, created_at, last_login_at
+		FROM users WHERE keycloak_sub = $1
+	`, sub).Scan(
+		&user.ID, &user.KeycloakSub, &user.Email, &user.DisplayName,
+		&user.AvatarURL, &user.Status, &user.CreatedAt, &user.LastLoginAt,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("get user by sub: %w", err)
+	}
+
+	return user, nil
+}
