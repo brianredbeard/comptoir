@@ -5,7 +5,7 @@ include .env.dev
 export
 
 .PHONY: help dev-up dev-down dev-reset dev-wait dev-status dev-logs \
-        test test-integration proto-gen
+        test test-integration proto-gen web-build build
 
 help: ## Show available commands
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
@@ -37,6 +37,16 @@ dev-logs: ## Show logs for a service (usage: make dev-logs SVC=postgres)
 
 proto-gen: ## Regenerate gRPC stubs from proto files
 	cd proto && buf generate
+
+# --- Build ---
+
+web-build: ## Build React frontend
+	cd web && npm run build
+	rm -rf internal/assets/dist
+	cp -r web/dist internal/assets/dist
+
+build: web-build ## Build Go binary with embedded frontend
+	go build -o chatplatform-server ./cmd/server
 
 # --- Tests ---
 

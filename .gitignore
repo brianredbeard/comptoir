@@ -32,3 +32,11 @@ node_modules/
 # Build artifacts
 server
 chatui
+chatplatform-server
+
+# Embedded frontend dist (copied from web/dist during build)
+internal/assets/dist/
+
+# Frontend
+web/dist/
+web/node_modules/

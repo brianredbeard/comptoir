@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"github.com/redhat/chatplatform/internal/assets"
 	"github.com/redhat/chatplatform/internal/auth"
 	"github.com/redhat/chatplatform/internal/chat"
 	"github.com/redhat/chatplatform/internal/platform/config"
@@ -157,6 +158,9 @@ func run(logger *slog.Logger) error {
 			msgHandler.RegisterMessageRoutes(r)
 		})
 	})
+
+	// Serve embedded React frontend for non-API paths
+	r.Handle("/*", assets.Handler())
 
 	// Start server
 	srv := &http.Server{
