@@ -163,8 +163,8 @@ func (h *Handler) HandleListModels(w http.ResponseWriter, r *http.Request) {
 
 	models, err := h.providerClient.ListModels(r.Context())
 	if err != nil {
-		slog.Error("list models failed", "error", err)
-		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to list models")
+		slog.Warn("list models failed (sidecar may be down)", "error", err)
+		api.WriteJSON(w, http.StatusOK, map[string]interface{}{"models": []interface{}{}})
 		return
 	}
 

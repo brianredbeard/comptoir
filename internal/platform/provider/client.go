@@ -53,6 +53,12 @@ type ChatStreamChunk struct {
 	Usage   *pb.Usage
 }
 
+// OpenChatStream opens a streaming connection to the sidecar synchronously.
+// Returns the raw gRPC stream. The caller should check this error before committing to SSE headers.
+func (c *Client) OpenChatStream(ctx context.Context, req *pb.ChatStreamRequest) (pb.ProviderService_ChatStreamClient, error) {
+	return c.client.ChatStream(ctx, req)
+}
+
 // ChatStream sends a request and returns a channel of streamed chunks
 func (c *Client) ChatStream(ctx context.Context, req *pb.ChatStreamRequest) (<-chan ChatStreamChunk, <-chan error) {
 	chunks := make(chan ChatStreamChunk, 32)

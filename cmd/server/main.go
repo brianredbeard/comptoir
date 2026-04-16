@@ -128,7 +128,7 @@ func run(logger *slog.Logger) error {
 	sessions := auth.NewSessionStore()
 	userStore := auth.NewUserStore(pool.Pool)
 	authHandler := auth.NewHandler(oidcProvider, sessions, userStore)
-	authMiddleware := auth.Middleware(sessions, userStore)
+	authMiddleware := auth.Middleware(sessions, userStore, oidcProvider)
 
 	// Set up provider client (sidecar connection)
 	providerClient, err := provider.NewClient(cfg.Sidecar.Addr)

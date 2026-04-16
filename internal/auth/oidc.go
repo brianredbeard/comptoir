@@ -10,9 +10,10 @@ import (
 
 // OIDCProvider wraps the OIDC provider and OAuth2 config
 type OIDCProvider struct {
-	Provider     *oidc.Provider
-	Verifier     *oidc.IDTokenVerifier
-	OAuth2Config oauth2.Config
+	Provider            *oidc.Provider
+	Verifier            *oidc.IDTokenVerifier
+	AccessTokenVerifier *oidc.IDTokenVerifier // for Bearer token auth (skips aud check)
+	OAuth2Config        oauth2.Config
 }
 
 // NewOIDCProvider creates an OIDC provider from Keycloak configuration
@@ -22,8 +23,14 @@ func NewOIDCProvider(ctx context.Context, issuerURL, clientID, clientSecret, red
 		return nil, fmt.Errorf("failed to create OIDC provider: %w", err)
 	}
 
+	// ID token verifier (strict audience check for callback flow)
 	verifier := provider.Verifier(&oidc.Config{
 		ClientID: clientID,
+	})
+
+	// Access token verifier (skip audience — Keycloak access tokens have aud: "account")
+	accessVerifier := provider.Verifier(&oidc.Config{
+		SkipClientIDCheck: true,
 	})
 
 	oauth2Config := oauth2.Config{
@@ -35,9 +42,10 @@ func NewOIDCProvider(ctx context.Context, issuerURL, clientID, clientSecret, red
 	}
 
 	return &OIDCProvider{
-		Provider:     provider,
-		Verifier:     verifier,
-		OAuth2Config: oauth2Config,
+		Provider:            provider,
+		Verifier:            verifier,
+		AccessTokenVerifier: accessVerifier,
+		OAuth2Config:        oauth2Config,
 	}, nil
 }
 

@@ -1,45 +1,91 @@
 package auth
 
 import (
+	"log/slog"
 	"net/http"
+	"strings"
+
+	"golang.org/x/oauth2"
 
 	"github.com/redhat/chatplatform/pkg/api"
 	"github.com/redhat/chatplatform/pkg/models"
 )
 
-// Middleware returns HTTP middleware that validates sessions and sets user context
-func Middleware(sessions *SessionStore, users *UserStore) func(http.Handler) http.Handler {
+// Middleware returns HTTP middleware that validates sessions or Bearer tokens and sets user context
+func Middleware(sessions *SessionStore, users *UserStore, oidc *OIDCProvider) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			sessionID := GetSessionID(r)
-			if sessionID == "" {
-				api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "no session")
-				return
-			}
-
-			session, ok := sessions.Get(sessionID)
-			if !ok {
+			// Try session cookie first
+			if sessionID := GetSessionID(r); sessionID != "" {
+				if session, ok := sessions.Get(sessionID); ok {
+					user := userFromSession(session)
+					if dbUser, err := users.GetBySub(r.Context(), session.UserSub); err == nil {
+						user = dbUser
+						user.Groups = session.Groups
+					}
+					ctx := WithUser(r.Context(), user)
+					next.ServeHTTP(w, r.WithContext(ctx))
+					return
+				}
 				ClearSessionCookie(w)
-				api.WriteError(w, http.StatusUnauthorized, "SESSION_EXPIRED", "session expired")
+			}
+
+			// Try Bearer token (for CLI/API clients)
+			if authHeader := r.Header.Get("Authorization"); strings.HasPrefix(authHeader, "Bearer ") {
+				tokenStr := authHeader[7:]
+
+				if oidc != nil {
+					// Use Keycloak UserInfo endpoint to validate token and get claims
+					tokenSource := oauth2.StaticTokenSource(&oauth2.Token{AccessToken: tokenStr})
+					userInfo, err := oidc.Provider.UserInfo(r.Context(), tokenSource)
+					if err != nil {
+						slog.Debug("userinfo validation failed", "error", err)
+						api.WriteError(w, http.StatusUnauthorized, "INVALID_TOKEN", "token validation failed")
+						return
+					}
+
+					var claims OIDCClaims
+					if err := userInfo.Claims(&claims); err != nil {
+						slog.Error("failed to extract userinfo claims", "error", err)
+						api.WriteError(w, http.StatusUnauthorized, "CLAIMS_ERROR", "failed to extract claims")
+						return
+					}
+
+					displayName := claims.Name
+					if displayName == "" {
+						displayName = claims.DisplayName
+					}
+					if displayName == "" {
+						displayName = claims.Email
+					}
+
+					user, err := users.UpsertFromOIDC(r.Context(), claims.Sub, claims.Email, displayName)
+					if err != nil {
+						slog.Error("user upsert from bearer token failed", "error", err)
+						api.WriteError(w, http.StatusInternalServerError, "USER_ERROR", "failed to create user")
+						return
+					}
+					user.Groups = claims.Groups
+
+					ctx := WithUser(r.Context(), user)
+					next.ServeHTTP(w, r.WithContext(ctx))
+					return
+				}
+
+				api.WriteError(w, http.StatusUnauthorized, "INVALID_TOKEN", "OIDC provider not configured")
 				return
 			}
 
-			// Build user from session data
-			user := &models.User{
-				KeycloakSub: session.UserSub,
-				Email:       session.Email,
-				DisplayName: session.DisplayName,
-				Groups:      session.Groups,
-			}
-
-			// Try to get full user from DB (with ID)
-			if dbUser, err := users.GetBySub(r.Context(), session.UserSub); err == nil {
-				user = dbUser
-				user.Groups = session.Groups // Groups come from OIDC, not DB
-			}
-
-			ctx := WithUser(r.Context(), user)
-			next.ServeHTTP(w, r.WithContext(ctx))
+			api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "no session or token")
 		})
+	}
+}
+
+func userFromSession(session *SessionData) *models.User {
+	return &models.User{
+		KeycloakSub: session.UserSub,
+		Email:       session.Email,
+		DisplayName: session.DisplayName,
+		Groups:      session.Groups,
 	}
 }

@@ -2,6 +2,7 @@ package chat
 
 import (
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 
@@ -73,6 +74,13 @@ func (h *MessageHandler) HandleSendMessage(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	// Check sidecar availability before saving if streaming is requested
+	isStreaming := r.Header.Get("Accept") == "text/event-stream"
+	if isStreaming && h.providerClient == nil {
+		api.WriteError(w, http.StatusServiceUnavailable, "SIDECAR_UNAVAILABLE", "AI sidecar is not connected")
+		return
+	}
+
 	// Save user message
 	userMsg := &models.Message{
 		ConversationID: convID,
@@ -85,18 +93,13 @@ func (h *MessageHandler) HandleSendMessage(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// Check if streaming requested
-	if r.Header.Get("Accept") != "text/event-stream" {
-		// Non-streaming: return the saved message
+	// Non-streaming: return the saved message
+	if !isStreaming {
 		api.WriteJSON(w, http.StatusCreated, userMsg)
 		return
 	}
 
-	// Streaming response via SSE
-	if h.providerClient == nil {
-		api.WriteError(w, http.StatusServiceUnavailable, "SIDECAR_UNAVAILABLE", "AI sidecar is not connected")
-		return
-	}
+	// Streaming response via SSE (sidecar availability already checked above)
 
 	// Build chat history
 	history, err := h.msgStore.ListByConversation(r.Context(), convID, nil, 100)
@@ -124,21 +127,36 @@ func (h *MessageHandler) HandleSendMessage(w http.ResponseWriter, r *http.Reques
 		streamReq.SystemPrompt = &conv.SystemPrompt
 	}
 
-	// Start SSE
+	// Open stream synchronously — if sidecar is down, we can return proper HTTP error
+	stream, err := h.providerClient.OpenChatStream(r.Context(), streamReq)
+	if err != nil {
+		slog.Error("sidecar stream failed", "error", err)
+		api.WriteError(w, http.StatusServiceUnavailable, "SIDECAR_UNAVAILABLE", "AI sidecar is not available")
+		return
+	}
+
+	// Sidecar responded — commit to SSE response
 	sse, err := NewSSEWriter(w)
 	if err != nil {
 		api.WriteError(w, http.StatusInternalServerError, "STREAM_ERROR", "streaming not supported")
 		return
 	}
 
-	// Stream from sidecar
-	chunks, errs := h.providerClient.ChatStream(r.Context(), streamReq)
-
 	var fullContent string
 	var finalModel string
 	var totalTokens int
 
-	for chunk := range chunks {
+	for {
+		chunk, err := stream.Recv()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			slog.Error("stream recv error", "error", err)
+			sse.WriteError("STREAM_ERROR", err.Error())
+			break
+		}
+
 		if chunk.Content != "" {
 			fullContent += chunk.Content
 			if err := sse.WriteToken(chunk.Content); err != nil {
@@ -148,12 +166,14 @@ func (h *MessageHandler) HandleSendMessage(w http.ResponseWriter, r *http.Reques
 		}
 
 		if chunk.Done {
-			finalModel = chunk.Model
+			if chunk.Model != nil {
+				finalModel = *chunk.Model
+			}
 			if chunk.Usage != nil {
 				totalTokens = int(chunk.Usage.TotalTokens)
 			}
 			if err := sse.WriteDone(DoneEvent{
-				Model:            chunk.Model,
+				Model:            finalModel,
 				PromptTokens:     int(chunk.Usage.GetPromptTokens()),
 				CompletionTokens: int(chunk.Usage.GetCompletionTokens()),
 				TotalTokens:      int(chunk.Usage.GetTotalTokens()),
@@ -162,13 +182,6 @@ func (h *MessageHandler) HandleSendMessage(w http.ResponseWriter, r *http.Reques
 				return
 			}
 		}
-	}
-
-	// Check for stream errors
-	if err := <-errs; err != nil {
-		slog.Error("stream error", "error", err)
-		sse.WriteError("STREAM_ERROR", err.Error())
-		return
 	}
 
 	// Save assistant message
