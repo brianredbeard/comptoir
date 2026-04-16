@@ -1,5 +1,7 @@
 import { Label } from '@patternfly/react-core';
 import { UserIcon, RobotIcon } from '@patternfly/react-icons';
+import Markdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { Message } from '../api/client';
 
 interface MessageListProps {
@@ -35,8 +37,12 @@ export function MessageList({ messages }: MessageListProps) {
           >
             {msg.role === 'user' ? 'You' : 'AI'}
           </Label>
-          <div style={{ flex: 1, whiteSpace: 'pre-wrap', lineHeight: 1.6 }}>
-            {msg.content}
+          <div style={{ flex: 1, lineHeight: 1.6 }}>
+            {msg.role === 'assistant' ? (
+              <Markdown remarkPlugins={[remarkGfm]}>{msg.content}</Markdown>
+            ) : (
+              <span style={{ whiteSpace: 'pre-wrap' }}>{msg.content}</span>
+            )}
           </div>
         </div>
       ))}

@@ -1,52 +1,48 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { PageSection, Spinner, Bullseye } from '@patternfly/react-core';
-import { api, Message } from '../api/client';
+import { useEffect, useRef, useState } from 'react';
+import { PageSection, Spinner, Bullseye, Flex, FlexItem } from '@patternfly/react-core';
 import { useConversations } from '../hooks/useConversations';
+import { useChat } from '../hooks/useChat';
 import { ConversationList } from '../components/ConversationList';
 import { MessageList } from '../components/MessageList';
+import { StreamingMessage } from '../components/StreamingMessage';
 import { ChatInput } from '../components/ChatInput';
+import { ModelPicker } from '../components/ModelPicker';
 import { Layout } from '../components/Layout';
+
+function ChatPanel({ conversationId, onMessagesChange }: { conversationId: string; onMessagesChange: () => void }) {
+  const { messages, streamingContent, isStreaming, loadMessages, sendMessage } = useChat({
+    conversationId,
+    onMessagesChange,
+  });
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => { loadMessages(); }, [loadMessages]);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, streamingContent]);
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+      <PageSection isFilled style={{ overflowY: 'auto', flex: 1 }}>
+        <MessageList messages={messages} />
+        <StreamingMessage content={streamingContent} isStreaming={isStreaming} />
+        <div ref={messagesEndRef} />
+      </PageSection>
+      <ChatInput onSend={sendMessage} disabled={isStreaming} />
+    </div>
+  );
+}
 
 export function ChatPage() {
   const { conversations, loading: convsLoading, create, refresh } = useConversations();
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [sending, setSending] = useState(false);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
-
-  const loadMessages = useCallback(async (convId: string) => {
-    const msgs = await api.listMessages(convId);
-    setMessages(msgs);
-  }, []);
-
-  useEffect(() => {
-    if (activeConvId) {
-      loadMessages(activeConvId);
-    }
-  }, [activeConvId, loadMessages]);
-
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+  const [selectedModel, setSelectedModel] = useState('default');
 
   const handleCreate = async () => {
-    const conv = await create('New Chat', 'default');
+    const title = 'New Chat';
+    const conv = await create(title, selectedModel);
     setActiveConvId(conv.id);
-    setMessages([]);
-  };
-
-  const handleSend = async (content: string) => {
-    if (!activeConvId) return;
-    setSending(true);
-    try {
-      const msg = await api.sendMessage(activeConvId, content);
-      setMessages(prev => [...prev, msg]);
-      await refresh();
-    } catch (err) {
-      console.error('Send failed:', err);
-    } finally {
-      setSending(false);
-    }
   };
 
   const sidebar = (
@@ -68,25 +64,25 @@ export function ChatPage() {
 
   return (
     <Layout sidebar={sidebar}>
-      <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-        <PageSection isFilled style={{ overflowY: 'auto', flex: 1 }}>
-          {activeConvId ? (
-            <>
-              <MessageList messages={messages} />
-              <div ref={messagesEndRef} />
-            </>
-          ) : (
-            <Bullseye>
-              <div style={{ textAlign: 'center', color: '#6a6e73' }}>
-                <h2>Select a conversation or start a new chat</h2>
-              </div>
-            </Bullseye>
-          )}
-        </PageSection>
-        {activeConvId && (
-          <ChatInput onSend={handleSend} disabled={sending} />
-        )}
-      </div>
+      {activeConvId ? (
+        <>
+          <Flex style={{ padding: '0.5rem 1rem', borderBottom: '1px solid #d2d2d2' }}>
+            <FlexItem>
+              <ModelPicker value={selectedModel} onChange={setSelectedModel} />
+            </FlexItem>
+          </Flex>
+          <ChatPanel conversationId={activeConvId} onMessagesChange={refresh} />
+        </>
+      ) : (
+        <Bullseye>
+          <div style={{ textAlign: 'center', color: '#6a6e73' }}>
+            <h2>Select a conversation or start a new chat</h2>
+            <p style={{ marginTop: '1rem' }}>
+              <ModelPicker value={selectedModel} onChange={setSelectedModel} />
+            </p>
+          </div>
+        </Bullseye>
+      )}
     </Layout>
   );
 }
