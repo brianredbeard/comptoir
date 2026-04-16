@@ -58,6 +58,9 @@ docker-build: ## Build Docker images for API server and sidecar
 test-integration: ## Run integration tests against dev services
 	go test -tags integration -v -count=1 ./test/integration/...
 
+test-e2e: ## Run E2E tests against running stack
+	go test -tags e2e -v -count=1 ./test/e2e/...
+
 test: ## Run all unit tests
 	go test ./...
 
