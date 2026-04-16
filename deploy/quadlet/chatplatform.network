@@ -1,0 +1,7 @@
+[Network]
+NetworkName=chatplatform
+Driver=bridge
+DisableDNS=false
+
+[Install]
+WantedBy=default.target

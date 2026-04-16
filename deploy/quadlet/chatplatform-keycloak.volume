@@ -1,0 +1,5 @@
+[Volume]
+VolumeName=chatplatform-keycloak-data
+
+[Install]
+WantedBy=default.target
