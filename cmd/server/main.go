@@ -16,9 +16,11 @@ import (
 	"github.com/go-chi/cors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/redhat/chatplatform/internal/auth"
+	"github.com/redhat/chatplatform/internal/chat"
 	"github.com/redhat/chatplatform/internal/platform/config"
 	"github.com/redhat/chatplatform/internal/platform/db"
 	appOtel "github.com/redhat/chatplatform/internal/platform/otel"
+	"github.com/redhat/chatplatform/internal/platform/provider"
 	"github.com/redhat/chatplatform/pkg/api"
 )
 
@@ -128,6 +130,19 @@ func run(logger *slog.Logger) error {
 	authHandler := auth.NewHandler(oidcProvider, sessions, userStore)
 	authMiddleware := auth.Middleware(sessions, userStore)
 
+	// Set up provider client (sidecar connection)
+	providerClient, err := provider.NewClient(cfg.Sidecar.Addr)
+	if err != nil {
+		slog.Warn("sidecar connection failed (sidecar may not be running)", "error", err)
+	}
+	if providerClient != nil {
+		defer providerClient.Close()
+	}
+
+	// Set up chat module
+	chatStore := chat.NewStore(pool.Pool)
+	chatHandler := chat.NewHandler(chatStore, providerClient)
+
 	// API routes
 	r.Route("/api/v1", func(r chi.Router) {
 		// Public auth routes
@@ -136,7 +151,7 @@ func run(logger *slog.Logger) error {
 		// Protected routes
 		r.Group(func(r chi.Router) {
 			r.Use(authMiddleware)
-			// Chat routes will be registered in Task 9
+			chatHandler.RegisterRoutes(r)
 		})
 	})
 
