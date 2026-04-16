@@ -1,0 +1,88 @@
+syntax = "proto3";
+
+package chatplatform.provider.v1;
+
+option go_package = "github.com/redhat/chatplatform/internal/platform/provider/gen/providerv1";
+
+// ProviderService handles AI model provider interactions
+service ProviderService {
+  // Chat sends a message and returns a complete response
+  rpc Chat(ChatRequest) returns (ChatResponse);
+
+  // ChatStream sends a message and streams the response token by token
+  rpc ChatStream(ChatStreamRequest) returns (stream ChatStreamResponse);
+
+  // ListModels returns available models from all configured providers
+  rpc ListModels(ListModelsRequest) returns (ListModelsResponse);
+
+  // ProviderStatus returns health status of configured providers
+  rpc ProviderStatus(ProviderStatusRequest) returns (ProviderStatusResponse);
+}
+
+message ChatRequest {
+  string model = 1;
+  repeated Message messages = 2;
+  optional float temperature = 3;
+  optional float top_p = 4;
+  optional int32 max_tokens = 5;
+  optional string system_prompt = 6;
+}
+
+message ChatStreamRequest {
+  string model = 1;
+  repeated Message messages = 2;
+  optional float temperature = 3;
+  optional float top_p = 4;
+  optional int32 max_tokens = 5;
+  optional string system_prompt = 6;
+}
+
+message Message {
+  string role = 1;     // system, user, assistant, tool
+  string content = 2;
+}
+
+message ChatResponse {
+  string model = 1;
+  Message message = 2;
+  Usage usage = 3;
+}
+
+message ChatStreamResponse {
+  string content = 1;            // partial content delta
+  bool done = 2;                 // true on final chunk
+  optional string model = 3;    // set on final chunk
+  optional Usage usage = 4;     // set on final chunk
+}
+
+message Usage {
+  int32 prompt_tokens = 1;
+  int32 completion_tokens = 2;
+  int32 total_tokens = 3;
+}
+
+message ListModelsRequest {}
+
+message ListModelsResponse {
+  repeated Model models = 1;
+}
+
+message Model {
+  string id = 1;
+  string name = 2;
+  string provider = 3;       // vllm, openai, anthropic, gemini
+  string provider_id = 4;    // provider-specific model ID
+}
+
+message ProviderStatusRequest {}
+
+message ProviderStatusResponse {
+  repeated ProviderHealth providers = 1;
+}
+
+message ProviderHealth {
+  string name = 1;
+  string type = 2;
+  bool healthy = 3;
+  optional string error = 4;
+}

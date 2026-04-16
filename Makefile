@@ -5,7 +5,7 @@ include .env.dev
 export
 
 .PHONY: help dev-up dev-down dev-reset dev-wait dev-status dev-logs \
-        test test-integration
+        test test-integration proto-gen
 
 help: ## Show available commands
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
@@ -32,6 +32,11 @@ dev-status: ## Show status of dev service containers
 
 dev-logs: ## Show logs for a service (usage: make dev-logs SVC=postgres)
 	podman --connection $(PODMAN_CONNECTION) logs -f chatplatform-$(SVC)
+
+# --- Code Generation ---
+
+proto-gen: ## Regenerate gRPC stubs from proto files
+	cd proto && buf generate
 
 # --- Tests ---
 

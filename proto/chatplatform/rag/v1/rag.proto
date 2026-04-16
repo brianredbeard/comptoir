@@ -1,0 +1,62 @@
+syntax = "proto3";
+
+package chatplatform.rag.v1;
+
+option go_package = "github.com/redhat/chatplatform/internal/platform/provider/gen/ragv1";
+
+// Phase 3 — interface defined for stability, not implemented yet
+
+// RAGService handles document ingestion, retrieval, and embedding
+service RAGService {
+  // IngestDocument processes a document for RAG
+  rpc IngestDocument(IngestDocumentRequest) returns (IngestDocumentResponse);
+
+  // Retrieve finds relevant chunks for a query
+  rpc Retrieve(RetrieveRequest) returns (RetrieveResponse);
+
+  // Embed generates embeddings for text
+  rpc Embed(EmbedRequest) returns (EmbedResponse);
+}
+
+message IngestDocumentRequest {
+  string document_id = 1;
+  string filename = 2;
+  bytes content = 3;
+  string mime_type = 4;
+}
+
+message IngestDocumentResponse {
+  string document_id = 1;
+  int32 chunk_count = 2;
+  string status = 3;
+}
+
+message RetrieveRequest {
+  string query = 1;
+  int32 limit = 2;
+  optional string workspace_id = 3;
+}
+
+message RetrieveResponse {
+  repeated RetrievedChunk chunks = 1;
+}
+
+message RetrievedChunk {
+  string document_id = 1;
+  int32 chunk_index = 2;
+  string content = 3;
+  float score = 4;
+  string filename = 5;
+}
+
+message EmbedRequest {
+  repeated string texts = 1;
+}
+
+message EmbedResponse {
+  repeated Embedding embeddings = 1;
+}
+
+message Embedding {
+  repeated float values = 1;
+}

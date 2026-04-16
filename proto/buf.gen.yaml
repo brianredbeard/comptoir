@@ -1,0 +1,12 @@
+version: v2
+plugins:
+  - remote: buf.build/protocolbuffers/go
+    out: ../internal/platform/provider/gen
+    opt: paths=source_relative
+  - remote: buf.build/grpc/go
+    out: ../internal/platform/provider/gen
+    opt: paths=source_relative
+  - remote: buf.build/protocolbuffers/python
+    out: ../ai-sidecar/proto
+  - remote: buf.build/grpc/python
+    out: ../ai-sidecar/proto
