@@ -96,3 +96,22 @@ func (c *Client) renewLeases() {
 		}
 	}
 }
+
+// SetSecret writes a secret to Vault at the given path
+func (c *Client) SetSecret(path string, data map[string]interface{}) error {
+	if c == nil || c.client == nil {
+		return fmt.Errorf("vault client not initialized")
+	}
+
+	// KV v2 format requires wrapping data under "data" key
+	payload := map[string]interface{}{
+		"data": data,
+	}
+
+	_, err := c.client.Logical().Write(path, payload)
+	if err != nil {
+		return fmt.Errorf("failed to write secret at %s: %w", path, err)
+	}
+
+	return nil
+}

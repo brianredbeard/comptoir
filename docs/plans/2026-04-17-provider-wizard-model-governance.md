@@ -88,7 +88,7 @@ Type: Feature
 ## Progress Tracking
 
 - [x] Task 1: Schema — provider_models table + model_providers columns
-- [ ] Task 2: Vault secrets — SetSecret with encrypted DB fallback
+- [x] Task 2: Vault secrets — SetSecret with encrypted DB fallback
 - [ ] Task 3: Provider test + model discovery endpoint
 - [ ] Task 4: Provider CRUD overhaul — create with secrets, update, model management
 - [ ] Task 5: Context window enforcement in chat handler
