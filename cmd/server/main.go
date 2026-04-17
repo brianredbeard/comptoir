@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
+	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/redhat/chatplatform/internal/admin"
 	"github.com/redhat/chatplatform/internal/assets"
@@ -30,6 +31,7 @@ import (
 	appOtel "github.com/redhat/chatplatform/internal/platform/otel"
 	"github.com/redhat/chatplatform/internal/platform/provider"
 	"github.com/redhat/chatplatform/pkg/api"
+	"github.com/redhat/chatplatform/pkg/models"
 )
 
 func main() {
@@ -147,7 +149,32 @@ func run(logger *slog.Logger) error {
 		groupSync = auth.NewGroupSyncer(pool.Pool, rebacClient)
 	}
 	patStore := auth.NewPATStore(pool.Pool)
-	authHandler := auth.NewHandler(oidcProvider, sessions, userStore, groupSync)
+
+	// Post-login hook: auto-create personal workspace
+	collabStoreForHook := collab.NewStore(pool.Pool)
+	postLoginHook := func(ctx context.Context, userID uuid.UUID, displayName string) {
+		existing, _ := collabStoreForHook.GetPersonalWorkspace(ctx, userID)
+		if existing != nil {
+			return // already has personal workspace
+		}
+		ws := &models.Workspace{
+			Name:    displayName + "'s Workspace",
+			OwnerID: userID,
+		}
+		if err := collabStoreForHook.Create(ctx, ws); err != nil {
+			slog.Warn("auto-create personal workspace failed", "user_id", userID, "error", err)
+			return
+		}
+		// Write owner relationship to SpiceDB
+		if rebacClient != nil {
+			rebacClient.WriteRelationships(ctx, []appRebac.RelationshipUpdate{
+				{Operation: appRebac.RelationshipCreate, ResourceType: "workspace", ResourceID: ws.ID.String(), Relation: "owner", SubjectType: "user", SubjectID: userID.String()},
+			})
+		}
+		slog.Info("personal workspace created", "user_id", userID, "workspace_id", ws.ID)
+	}
+
+	authHandler := auth.NewHandler(oidcProvider, sessions, userStore, groupSync, postLoginHook)
 	patHandler := auth.NewPATHandler(patStore)
 	authMiddleware := auth.Middleware(sessions, userStore, oidcProvider, patStore)
 
@@ -164,7 +191,11 @@ func run(logger *slog.Logger) error {
 	chatStore := chat.NewStore(pool.Pool)
 	msgStore := chat.NewMessageStore(pool.Pool)
 	chatHandler := chat.NewHandler(chatStore, providerClient, rebacClient)
-	msgHandler := chat.NewMessageHandler(msgStore, chatStore, providerClient, rebacClient)
+	var chatRAGClient *provider.RAGClient
+	if providerClient != nil {
+		chatRAGClient = providerClient.RAG()
+	}
+	msgHandler := chat.NewMessageHandler(msgStore, chatStore, providerClient, rebacClient, chatRAGClient)
 
 	// API routes
 	r.Route("/api/v1", func(r chi.Router) {
@@ -185,7 +216,11 @@ func run(logger *slog.Logger) error {
 
 			// Documents
 			docStore := documents.NewStore(pool.Pool)
-			docHandler := documents.NewHandler(docStore, rebacClient)
+			var ragClient *provider.RAGClient
+			if providerClient != nil {
+				ragClient = providerClient.RAG()
+			}
+			docHandler := documents.NewHandler(docStore, rebacClient, ragClient)
 			docHandler.RegisterRoutes(r)
 
 			// Workspaces

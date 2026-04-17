@@ -22,15 +22,17 @@ type MessageHandler struct {
 	convStore      *Store
 	providerClient *provider.Client
 	checker        rebac.Checker
+	ragClient      *provider.RAGClient
 }
 
 // NewMessageHandler creates a new message handler
-func NewMessageHandler(msgStore *MessageStore, convStore *Store, providerClient *provider.Client, checker rebac.Checker) *MessageHandler {
+func NewMessageHandler(msgStore *MessageStore, convStore *Store, providerClient *provider.Client, checker rebac.Checker, ragClient *provider.RAGClient) *MessageHandler {
 	return &MessageHandler{
 		msgStore:       msgStore,
 		convStore:      convStore,
 		providerClient: providerClient,
 		checker:        checker,
+		ragClient:      ragClient,
 	}
 }
 
@@ -122,7 +124,18 @@ func (h *MessageHandler) HandleSendMessage(w http.ResponseWriter, r *http.Reques
 	}
 
 	// Convert to gRPC messages
-	grpcMessages := make([]*pb.Message, 0, len(history))
+	grpcMessages := make([]*pb.Message, 0, len(history)+2)
+
+	// Inject RAG context if workspace has documents
+	if conv.WorkspaceID != nil {
+		ragMsgs, err := BuildRAGContext(r.Context(), h.ragClient, req.Content, conv.WorkspaceID.String())
+		if err != nil {
+			slog.Warn("RAG context retrieval failed", "error", err)
+		} else if ragMsgs != nil {
+			grpcMessages = append(grpcMessages, ragMsgs...)
+		}
+	}
+
 	for _, msg := range history {
 		grpcMessages = append(grpcMessages, &pb.Message{
 			Role:    msg.Role,

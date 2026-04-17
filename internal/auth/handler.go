@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -8,25 +9,31 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/google/uuid"
 	"github.com/redhat/chatplatform/pkg/api"
 	"golang.org/x/oauth2"
 )
 
+// PostLoginHook is called after successful login with the user's ID and display name
+type PostLoginHook func(ctx context.Context, userID uuid.UUID, displayName string)
+
 // Handler handles authentication endpoints
 type Handler struct {
-	oidc      *OIDCProvider
-	sessions  *SessionStore
-	users     *UserStore
-	groupSync *GroupSyncer
+	oidc          *OIDCProvider
+	sessions      *SessionStore
+	users         *UserStore
+	groupSync     *GroupSyncer
+	postLoginHook PostLoginHook
 }
 
 // NewHandler creates a new auth handler
-func NewHandler(oidc *OIDCProvider, sessions *SessionStore, users *UserStore, groupSync *GroupSyncer) *Handler {
+func NewHandler(oidc *OIDCProvider, sessions *SessionStore, users *UserStore, groupSync *GroupSyncer, postLoginHook PostLoginHook) *Handler {
 	return &Handler{
-		oidc:      oidc,
-		sessions:  sessions,
-		users:     users,
-		groupSync: groupSync,
+		oidc:          oidc,
+		sessions:      sessions,
+		users:         users,
+		groupSync:     groupSync,
+		postLoginHook: postLoginHook,
 	}
 }
 
@@ -130,6 +137,11 @@ func (h *Handler) HandleCallback(w http.ResponseWriter, r *http.Request) {
 			slog.Error("group sync failed", "user_id", user.ID, "error", err)
 			// Non-fatal — continue with login
 		}
+	}
+
+	// Post-login hook (e.g., create personal workspace)
+	if h.postLoginHook != nil {
+		h.postLoginHook(r.Context(), user.ID, displayName)
 	}
 
 	// Create session

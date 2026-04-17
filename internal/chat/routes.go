@@ -10,5 +10,6 @@ func (h *Handler) RegisterRoutes(r chi.Router) {
 	r.Get("/conversations", h.HandleList)
 	r.Get("/conversations/{id}", h.HandleGet)
 	r.Delete("/conversations/{id}", h.HandleDelete)
+	r.Put("/conversations/{id}/workspace", h.HandleMoveToWorkspace)
 	r.Get("/models", h.HandleListModels)
 }

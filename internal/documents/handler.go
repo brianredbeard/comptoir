@@ -1,24 +1,27 @@
 package documents
 
 import (
+	"io"
 	"log/slog"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/redhat/chatplatform/internal/auth"
+	"github.com/redhat/chatplatform/internal/platform/provider"
 	"github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/pkg/api"
 	"github.com/redhat/chatplatform/pkg/models"
 )
 
 type Handler struct {
-	store   *Store
-	checker rebac.Checker
+	store      *Store
+	checker    rebac.Checker
+	ragClient  *provider.RAGClient
 }
 
-func NewHandler(store *Store, checker rebac.Checker) *Handler {
-	return &Handler{store: store, checker: checker}
+func NewHandler(store *Store, checker rebac.Checker, ragClient *provider.RAGClient) *Handler {
+	return &Handler{store: store, checker: checker, ragClient: ragClient}
 }
 
 func (h *Handler) HandleUpload(w http.ResponseWriter, r *http.Request) {
@@ -49,6 +52,13 @@ func (h *Handler) HandleUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	defer file.Close()
 
+	// Read file content
+	content, err := io.ReadAll(file)
+	if err != nil {
+		api.WriteError(w, http.StatusInternalServerError, "READ_ERROR", "failed to read file")
+		return
+	}
+
 	doc := &models.Document{
 		WorkspaceID: workspaceID,
 		Filename:    header.Filename,
@@ -78,7 +88,20 @@ func (h *Handler) HandleUpload(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	// TODO: trigger async ingest via sidecar gRPC call
+	// Trigger async ingest via sidecar gRPC
+	if h.ragClient != nil {
+		go func() {
+			h.store.UpdateStatus(r.Context(), doc.ID, "processing", 0)
+			chunkCount, err := h.ragClient.IngestDocument(r.Context(), doc.ID.String(), doc.Filename, content, doc.MimeType)
+			if err != nil {
+				slog.Error("document ingest failed", "doc_id", doc.ID, "error", err)
+				h.store.UpdateStatus(r.Context(), doc.ID, "error", 0)
+				return
+			}
+			h.store.UpdateStatus(r.Context(), doc.ID, "ready", int(chunkCount))
+			slog.Info("document ingested", "doc_id", doc.ID, "chunks", chunkCount)
+		}()
+	}
 
 	api.WriteJSON(w, http.StatusCreated, doc)
 }

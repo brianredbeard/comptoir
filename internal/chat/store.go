@@ -115,6 +115,12 @@ func (s *Store) List(ctx context.Context, ownerID uuid.UUID, cursor *uuid.UUID, 
 	return convs, rows.Err()
 }
 
+// SetWorkspace moves a conversation to a workspace
+func (s *Store) SetWorkspace(ctx context.Context, convID uuid.UUID, workspaceID *uuid.UUID) error {
+	_, err := s.pool.Exec(ctx, `UPDATE conversations SET workspace_id = $2, updated_at = NOW() WHERE id = $1`, convID, workspaceID)
+	return err
+}
+
 // DeleteByID removes a conversation by ID (no owner filter — ReBAC handles access control)
 func (s *Store) DeleteByID(ctx context.Context, id uuid.UUID) error {
 	_, err := s.pool.Exec(ctx, `
