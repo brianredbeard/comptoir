@@ -155,7 +155,6 @@ else
         --network "$NETWORK" \
         --publish 50051:50051 \
         --publish 8443:8443 \
-        --publish 9090:9090 \
         docker.io/authzed/spicedb:latest \
         serve \
         --datastore-engine=postgres \
