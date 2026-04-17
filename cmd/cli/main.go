@@ -23,6 +23,7 @@ func main() {
 	rootCmd.AddCommand(loginCmd())
 	rootCmd.AddCommand(chatCmd())
 	rootCmd.AddCommand(conversationsCmd())
+	rootCmd.AddCommand(adminCmd())
 
 	if err := rootCmd.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
