@@ -1,7 +1,4 @@
-import {
-  LoginPage as PFLoginPage,
-  LoginForm,
-} from '@patternfly/react-core';
+import { Button } from '@patternfly/react-core';
 
 export function LoginPage() {
   const handleLogin = () => {
@@ -9,17 +6,21 @@ export function LoginPage() {
   };
 
   return (
-    <PFLoginPage
-      loginTitle="Chat Platform"
-      loginSubtitle="Sign in with your organization credentials"
-      textContent="Enterprise AI chat platform powered by Red Hat technology."
-      socialMediaLoginContent={
-        <LoginForm
-          loginButtonLabel="Sign in with Keycloak"
-          onLoginButtonClick={handleLogin}
-        />
-      }
-      socialMediaLoginAriaLabel="Sign in options"
-    />
+    <div style={{
+      display: 'flex',
+      flexDirection: 'column',
+      alignItems: 'center',
+      justifyContent: 'center',
+      minHeight: '100vh',
+      gap: '2rem',
+    }}>
+      <div style={{ textAlign: 'center' }}>
+        <h1 style={{ fontSize: '2rem', marginBottom: '0.5rem' }}>Chat Platform</h1>
+        <p style={{ color: '#6a6e73' }}>Enterprise AI chat powered by Red Hat technology</p>
+      </div>
+      <Button variant="primary" size="lg" onClick={handleLogin}>
+        Sign in with Keycloak
+      </Button>
+    </div>
   );
 }

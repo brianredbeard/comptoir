@@ -19,12 +19,8 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   });
 
   if (!resp.ok) {
-    if (resp.status === 401) {
-      window.location.href = `${BASE_URL}/auth/login`;
-      throw new Error('Unauthorized');
-    }
     const err: ApiError = await resp.json().catch(() => ({
-      error: { code: 'UNKNOWN', message: resp.statusText },
+      error: { code: resp.status === 401 ? 'UNAUTHORIZED' : 'UNKNOWN', message: resp.statusText },
     }));
     throw new Error(err.error.message);
   }

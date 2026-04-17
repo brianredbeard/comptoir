@@ -155,9 +155,28 @@ func (h *Handler) HandleLogout(w http.ResponseWriter, r *http.Request) {
 
 // HandleMe returns the current authenticated user
 func (h *Handler) HandleMe(w http.ResponseWriter, r *http.Request) {
-	user := UserFromContext(r.Context())
-	if user == nil {
+	// Check session cookie directly (this route is outside auth middleware)
+	sessionID := GetSessionID(r)
+	if sessionID == "" {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
+		return
+	}
+
+	session, ok := h.sessions.Get(sessionID)
+	if !ok {
+		ClearSessionCookie(w)
+		api.WriteError(w, http.StatusUnauthorized, "SESSION_EXPIRED", "session expired")
+		return
+	}
+
+	// Try to get full user from DB
+	user, err := h.users.GetBySub(r.Context(), session.UserSub)
+	if err != nil {
+		api.WriteJSON(w, http.StatusOK, map[string]interface{}{
+			"email":        session.Email,
+			"display_name": session.DisplayName,
+			"groups":       session.Groups,
+		})
 		return
 	}
 
@@ -165,7 +184,7 @@ func (h *Handler) HandleMe(w http.ResponseWriter, r *http.Request) {
 		"id":           user.ID,
 		"email":        user.Email,
 		"display_name": user.DisplayName,
-		"groups":       user.Groups,
+		"groups":       session.Groups,
 	})
 }
 
