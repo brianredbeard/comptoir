@@ -18,6 +18,7 @@ import (
 	"github.com/redhat/chatplatform/internal/assets"
 	"github.com/redhat/chatplatform/internal/auth"
 	"github.com/redhat/chatplatform/internal/chat"
+	"github.com/redhat/chatplatform/internal/mcpctrl"
 	appRebac "github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/internal/platform/config"
 	"github.com/redhat/chatplatform/internal/platform/db"
@@ -168,6 +169,11 @@ func run(logger *slog.Logger) error {
 			r.Use(authMiddleware)
 			chatHandler.RegisterRoutes(r)
 			msgHandler.RegisterMessageRoutes(r)
+
+			// MCP server management
+			mcpStore := mcpctrl.NewStore(pool.Pool)
+			mcpHandler := mcpctrl.NewHandler(mcpStore, rebacClient)
+			mcpHandler.RegisterRoutes(r)
 		})
 	})
 

@@ -1,0 +1,93 @@
+package mcpctrl
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redhat/chatplatform/pkg/models"
+)
+
+// Store handles MCP server definition persistence
+type Store struct {
+	pool *pgxpool.Pool
+}
+
+// NewStore creates a new MCP store
+func NewStore(pool *pgxpool.Pool) *Store {
+	return &Store{pool: pool}
+}
+
+// Create inserts a new MCP server definition
+func (s *Store) Create(ctx context.Context, def *models.MCPServerDefinition) error {
+	return s.pool.QueryRow(ctx, `
+		INSERT INTO mcp_server_definitions (name, description, image, transport, endpoint_url, config, vault_path, status, created_by)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		RETURNING id, created_at
+	`, def.Name, def.Description, def.Image, def.Transport, def.EndpointURL,
+		def.Config, def.VaultPath, def.Status, def.CreatedBy,
+	).Scan(&def.ID, &def.CreatedAt)
+}
+
+// GetByID retrieves a definition by ID
+func (s *Store) GetByID(ctx context.Context, id uuid.UUID) (*models.MCPServerDefinition, error) {
+	def := &models.MCPServerDefinition{}
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, name, description, image, transport, endpoint_url, config, vault_path, status, created_by, created_at
+		FROM mcp_server_definitions WHERE id = $1
+	`, id).Scan(
+		&def.ID, &def.Name, &def.Description, &def.Image, &def.Transport,
+		&def.EndpointURL, &def.Config, &def.VaultPath, &def.Status, &def.CreatedBy, &def.CreatedAt,
+	)
+	if err == pgx.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get mcp definition: %w", err)
+	}
+	return def, nil
+}
+
+// List retrieves all definitions
+func (s *Store) List(ctx context.Context) ([]*models.MCPServerDefinition, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, name, description, image, transport, endpoint_url, config, vault_path, status, created_by, created_at
+		FROM mcp_server_definitions ORDER BY name
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("list mcp definitions: %w", err)
+	}
+	defer rows.Close()
+
+	var defs []*models.MCPServerDefinition
+	for rows.Next() {
+		def := &models.MCPServerDefinition{}
+		if err := rows.Scan(
+			&def.ID, &def.Name, &def.Description, &def.Image, &def.Transport,
+			&def.EndpointURL, &def.Config, &def.VaultPath, &def.Status, &def.CreatedBy, &def.CreatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan mcp definition: %w", err)
+		}
+		defs = append(defs, def)
+	}
+	return defs, rows.Err()
+}
+
+// Update modifies an existing definition
+func (s *Store) Update(ctx context.Context, def *models.MCPServerDefinition) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE mcp_server_definitions
+		SET name=$2, description=$3, image=$4, transport=$5, endpoint_url=$6, config=$7, vault_path=$8, status=$9
+		WHERE id=$1
+	`, def.ID, def.Name, def.Description, def.Image, def.Transport,
+		def.EndpointURL, def.Config, def.VaultPath, def.Status)
+	return err
+}
+
+// Delete removes a definition
+func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM mcp_server_definitions WHERE id = $1`, id)
+	return err
+}
