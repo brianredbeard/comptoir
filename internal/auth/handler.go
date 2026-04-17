@@ -14,17 +14,19 @@ import (
 
 // Handler handles authentication endpoints
 type Handler struct {
-	oidc     *OIDCProvider
-	sessions *SessionStore
-	users    *UserStore
+	oidc      *OIDCProvider
+	sessions  *SessionStore
+	users     *UserStore
+	groupSync *GroupSyncer
 }
 
 // NewHandler creates a new auth handler
-func NewHandler(oidc *OIDCProvider, sessions *SessionStore, users *UserStore) *Handler {
+func NewHandler(oidc *OIDCProvider, sessions *SessionStore, users *UserStore, groupSync *GroupSyncer) *Handler {
 	return &Handler{
-		oidc:     oidc,
-		sessions: sessions,
-		users:    users,
+		oidc:      oidc,
+		sessions:  sessions,
+		users:     users,
+		groupSync: groupSync,
 	}
 }
 
@@ -121,6 +123,14 @@ func (h *Handler) HandleCallback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	slog.Info("user authenticated", "user_id", user.ID, "email", user.Email, "groups", claims.Groups)
+
+	// Sync Keycloak groups to teams + SpiceDB
+	if h.groupSync != nil {
+		if err := h.groupSync.SyncUserGroups(r.Context(), user.ID, claims.Groups); err != nil {
+			slog.Error("group sync failed", "user_id", user.ID, "error", err)
+			// Non-fatal — continue with login
+		}
+	}
 
 	// Create session
 	sessionData := &SessionData{

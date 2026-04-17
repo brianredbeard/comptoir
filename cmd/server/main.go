@@ -18,6 +18,7 @@ import (
 	"github.com/redhat/chatplatform/internal/assets"
 	"github.com/redhat/chatplatform/internal/auth"
 	"github.com/redhat/chatplatform/internal/chat"
+	appRebac "github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/internal/platform/config"
 	"github.com/redhat/chatplatform/internal/platform/db"
 	appOtel "github.com/redhat/chatplatform/internal/platform/otel"
@@ -126,9 +127,20 @@ func run(logger *slog.Logger) error {
 		slog.Warn("OIDC provider setup failed (Keycloak may not be running)", "error", err)
 	}
 
+	// Set up ReBAC client (SpiceDB)
+	var rebacClient *appRebac.Client
+	rebacClient, err = appRebac.NewClient(cfg.SpiceDB.Endpoint, cfg.SpiceDB.Token, cfg.SpiceDB.Insecure)
+	if err != nil {
+		slog.Warn("SpiceDB connection failed (SpiceDB may not be running)", "error", err)
+	}
+
 	sessions := auth.NewSessionStore()
 	userStore := auth.NewUserStore(pool.Pool)
-	authHandler := auth.NewHandler(oidcProvider, sessions, userStore)
+	var groupSync *auth.GroupSyncer
+	if rebacClient != nil {
+		groupSync = auth.NewGroupSyncer(pool.Pool, rebacClient)
+	}
+	authHandler := auth.NewHandler(oidcProvider, sessions, userStore, groupSync)
 	authMiddleware := auth.Middleware(sessions, userStore, oidcProvider)
 
 	// Set up provider client (sidecar connection)
