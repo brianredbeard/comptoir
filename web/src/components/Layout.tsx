@@ -4,21 +4,18 @@ import {
   MastheadBrand,
   MastheadContent,
   MastheadMain,
-  MastheadToggle,
   Nav,
   NavItem,
   NavList,
   Page,
   PageSidebar,
   PageSidebarBody,
-  PageToggleButton,
   Toolbar,
   ToolbarContent,
   ToolbarGroup,
   ToolbarItem,
   Button,
 } from '@patternfly/react-core';
-import { BarsIcon } from '@patternfly/react-icons';
 import { useAuth } from '../auth/AuthProvider';
 
 interface LayoutProps {
@@ -28,7 +25,6 @@ interface LayoutProps {
 
 export function Layout({ sidebar, children }: LayoutProps) {
   const { user, logout } = useAuth();
-  const [sidebarOpen, setSidebarOpen] = React.useState(true);
   const currentPath = window.location.pathname;
 
   const isAdmin = user?.groups?.includes('platform-admins');
@@ -37,18 +33,6 @@ export function Layout({ sidebar, children }: LayoutProps) {
   const masthead = (
     <Masthead style={{ backgroundColor: '#151515' }}>
       <MastheadMain>
-        {hasSidebar && (
-          <MastheadToggle>
-            <PageToggleButton
-              variant="plain"
-              aria-label="Toggle sidebar"
-              isSidebarOpen={sidebarOpen}
-              onSidebarToggle={() => setSidebarOpen(!sidebarOpen)}
-            >
-              <BarsIcon />
-            </PageToggleButton>
-          </MastheadToggle>
-        )}
         <MastheadBrand>
           <a href="/" style={{ textDecoration: 'none', color: '#fff', fontSize: '1.1rem', fontWeight: 700, letterSpacing: '0.02em' }}>
             Chat Platform
@@ -107,7 +91,7 @@ export function Layout({ sidebar, children }: LayoutProps) {
   );
 
   const sidebarContent = hasSidebar ? (
-    <PageSidebar isSidebarOpen={sidebarOpen}>
+    <PageSidebar>
       <PageSidebarBody>{sidebar}</PageSidebarBody>
     </PageSidebar>
   ) : undefined;

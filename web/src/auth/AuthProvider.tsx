@@ -24,9 +24,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       .finally(() => setLoading(false));
   }, []);
 
-  const logout = async () => {
-    await fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'include' });
-    setUser(null);
+  const logout = () => {
+    // Navigate to logout endpoint — server clears session + redirects to Keycloak logout
+    window.location.href = '/api/v1/auth/logout';
   };
 
   return (

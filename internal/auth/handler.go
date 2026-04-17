@@ -168,13 +168,25 @@ func (h *Handler) HandleCallback(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
-// HandleLogout clears the session
+// HandleLogout clears the local session and redirects to Keycloak logout
 func (h *Handler) HandleLogout(w http.ResponseWriter, r *http.Request) {
 	sessionID := GetSessionID(r)
 	if sessionID != "" {
 		h.sessions.Delete(sessionID)
 	}
 	ClearSessionCookie(w)
+
+	// Redirect to Keycloak end_session_endpoint to kill the SSO session
+	if h.oidc != nil && h.oidc.Provider != nil {
+		// Keycloak logout URL pattern
+		issuer := h.oidc.Provider.Endpoint().AuthURL
+		// Derive logout URL from auth URL: replace /auth with /logout
+		logoutURL := issuer[:len(issuer)-len("/auth")] + "/logout"
+		redirectURI := "http://" + r.Host + "/"
+		http.Redirect(w, r, logoutURL+"?client_id="+h.oidc.OAuth2Config.ClientID+"&post_logout_redirect_uri="+redirectURI, http.StatusFound)
+		return
+	}
+
 	api.WriteJSON(w, http.StatusOK, map[string]string{"status": "logged out"})
 }
 
