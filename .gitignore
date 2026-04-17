@@ -40,3 +40,5 @@ internal/assets/dist/
 # Frontend
 web/dist/
 web/node_modules/
+chatplatform.log
+.playwright-cli/
