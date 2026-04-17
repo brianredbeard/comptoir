@@ -3,6 +3,8 @@ import { AuthProvider, useAuth } from './auth/AuthProvider';
 import { LoginPage } from './pages/LoginPage';
 import { ChatPage } from './pages/ChatPage';
 import { AdminPage } from './pages/AdminPage';
+import { DocumentsPage } from './pages/DocumentsPage';
+import { PromptsPage } from './pages/PromptsPage';
 
 function AppContent() {
   const { user, loading } = useAuth();
@@ -19,9 +21,10 @@ function AppContent() {
   }
 
   // Simple URL-based routing
-  if (window.location.pathname === '/admin') {
-    return <AdminPage />;
-  }
+  const path = window.location.pathname;
+  if (path === '/admin') return <AdminPage />;
+  if (path === '/documents') return <DocumentsPage />;
+  if (path === '/prompts') return <PromptsPage />;
 
   return <ChatPage />;
 }
