@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/redhat/chatplatform/internal/auth"
 	"github.com/redhat/chatplatform/internal/platform/provider"
+	"github.com/redhat/chatplatform/internal/rebac"
 	pb "github.com/redhat/chatplatform/internal/platform/provider/gen/chatplatform/provider/v1"
 	"github.com/redhat/chatplatform/pkg/api"
 	"github.com/redhat/chatplatform/pkg/models"
@@ -20,14 +21,16 @@ type MessageHandler struct {
 	msgStore       *MessageStore
 	convStore      *Store
 	providerClient *provider.Client
+	checker        rebac.Checker
 }
 
 // NewMessageHandler creates a new message handler
-func NewMessageHandler(msgStore *MessageStore, convStore *Store, providerClient *provider.Client) *MessageHandler {
+func NewMessageHandler(msgStore *MessageStore, convStore *Store, providerClient *provider.Client, checker rebac.Checker) *MessageHandler {
 	return &MessageHandler{
 		msgStore:       msgStore,
 		convStore:      convStore,
 		providerClient: providerClient,
+		checker:        checker,
 	}
 }
 
@@ -51,14 +54,23 @@ func (h *MessageHandler) HandleSendMessage(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// Verify conversation ownership
-	conv, err := h.convStore.GetByID(r.Context(), convID, user.ID)
-	if err != nil {
-		slog.Error("get conversation failed", "error", err)
-		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to get conversation")
-		return
+	// ReBAC check — need edit permission to send messages
+	if h.checker != nil {
+		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
+			ResourceType: "conversation",
+			ResourceID:   convID.String(),
+			Permission:   "edit",
+			SubjectType:  "user",
+			SubjectID:    user.ID.String(),
+		})
+		if err != nil || !allowed {
+			api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "conversation not found")
+			return
+		}
 	}
-	if conv == nil {
+
+	conv, err := h.convStore.GetByID(r.Context(), convID)
+	if err != nil || conv == nil {
 		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "conversation not found")
 		return
 	}
@@ -211,9 +223,23 @@ func (h *MessageHandler) HandleListMessages(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	// Verify ownership
-	conv, err := h.convStore.GetByID(r.Context(), convID, user.ID)
-	if err != nil || conv == nil {
+	// ReBAC check — need view permission to list messages
+	if h.checker != nil {
+		allowed, checkErr := h.checker.Check(r.Context(), rebac.CheckRequest{
+			ResourceType: "conversation",
+			ResourceID:   convID.String(),
+			Permission:   "view",
+			SubjectType:  "user",
+			SubjectID:    user.ID.String(),
+		})
+		if checkErr != nil || !allowed {
+			api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "conversation not found")
+			return
+		}
+	}
+
+	conv, getErr := h.convStore.GetByID(r.Context(), convID)
+	if getErr != nil || conv == nil {
 		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "conversation not found")
 		return
 	}

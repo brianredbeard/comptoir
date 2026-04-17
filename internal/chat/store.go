@@ -30,14 +30,14 @@ func (s *Store) Create(ctx context.Context, conv *models.Conversation) error {
 	).Scan(&conv.ID, &conv.CreatedAt, &conv.UpdatedAt)
 }
 
-// GetByID retrieves a conversation by ID, scoped to owner
-func (s *Store) GetByID(ctx context.Context, id, ownerID uuid.UUID) (*models.Conversation, error) {
+// GetByID retrieves a conversation by ID (no owner filter — ReBAC handles access control)
+func (s *Store) GetByID(ctx context.Context, id uuid.UUID) (*models.Conversation, error) {
 	conv := &models.Conversation{}
 	err := s.pool.QueryRow(ctx, `
 		SELECT id, workspace_id, owner_id, title, model_id, system_prompt, metadata, created_at, updated_at
 		FROM conversations
-		WHERE id = $1 AND owner_id = $2
-	`, id, ownerID).Scan(
+		WHERE id = $1
+	`, id).Scan(
 		&conv.ID, &conv.WorkspaceID, &conv.OwnerID, &conv.Title, &conv.ModelID,
 		&conv.SystemPrompt, &conv.Metadata, &conv.CreatedAt, &conv.UpdatedAt,
 	)
@@ -50,32 +50,51 @@ func (s *Store) GetByID(ctx context.Context, id, ownerID uuid.UUID) (*models.Con
 	return conv, nil
 }
 
-// List retrieves conversations for an owner with cursor-based pagination
+// GetByIDs retrieves conversations by a list of IDs (for use after ReBAC LookupResources)
+func (s *Store) GetByIDs(ctx context.Context, ids []uuid.UUID) ([]*models.Conversation, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, workspace_id, owner_id, title, model_id, system_prompt, metadata, created_at, updated_at
+		FROM conversations
+		WHERE id = ANY($1)
+		ORDER BY updated_at DESC
+	`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("get conversations by IDs: %w", err)
+	}
+	defer rows.Close()
+
+	var convs []*models.Conversation
+	for rows.Next() {
+		conv := &models.Conversation{}
+		if err := rows.Scan(
+			&conv.ID, &conv.WorkspaceID, &conv.OwnerID, &conv.Title, &conv.ModelID,
+			&conv.SystemPrompt, &conv.Metadata, &conv.CreatedAt, &conv.UpdatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan conversation: %w", err)
+		}
+		convs = append(convs, conv)
+	}
+
+	return convs, rows.Err()
+}
+
+// List retrieves conversations for an owner with cursor-based pagination (Phase 1 fallback)
 func (s *Store) List(ctx context.Context, ownerID uuid.UUID, cursor *uuid.UUID, limit int) ([]*models.Conversation, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
 
-	var rows pgx.Rows
-	var err error
-
-	if cursor != nil {
-		rows, err = s.pool.Query(ctx, `
-			SELECT id, workspace_id, owner_id, title, model_id, system_prompt, metadata, created_at, updated_at
-			FROM conversations
-			WHERE owner_id = $1 AND updated_at < (SELECT updated_at FROM conversations WHERE id = $2)
-			ORDER BY updated_at DESC
-			LIMIT $3
-		`, ownerID, *cursor, limit)
-	} else {
-		rows, err = s.pool.Query(ctx, `
-			SELECT id, workspace_id, owner_id, title, model_id, system_prompt, metadata, created_at, updated_at
-			FROM conversations
-			WHERE owner_id = $1
-			ORDER BY updated_at DESC
-			LIMIT $2
-		`, ownerID, limit)
-	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, workspace_id, owner_id, title, model_id, system_prompt, metadata, created_at, updated_at
+		FROM conversations
+		WHERE owner_id = $1
+		ORDER BY updated_at DESC
+		LIMIT $2
+	`, ownerID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list conversations: %w", err)
 	}
@@ -96,17 +115,13 @@ func (s *Store) List(ctx context.Context, ownerID uuid.UUID, cursor *uuid.UUID, 
 	return convs, rows.Err()
 }
 
-// Delete removes a conversation by ID, scoped to owner
-func (s *Store) Delete(ctx context.Context, id, ownerID uuid.UUID) error {
-	tag, err := s.pool.Exec(ctx, `
-		DELETE FROM conversations
-		WHERE id = $1 AND owner_id = $2
-	`, id, ownerID)
+// DeleteByID removes a conversation by ID (no owner filter — ReBAC handles access control)
+func (s *Store) DeleteByID(ctx context.Context, id uuid.UUID) error {
+	_, err := s.pool.Exec(ctx, `
+		DELETE FROM conversations WHERE id = $1
+	`, id)
 	if err != nil {
 		return fmt.Errorf("delete conversation: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return pgx.ErrNoRows
 	}
 	return nil
 }
