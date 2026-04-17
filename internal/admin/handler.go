@@ -1,0 +1,166 @@
+package admin
+
+import (
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"strconv"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/redhat/chatplatform/internal/audit"
+	"github.com/redhat/chatplatform/internal/auth"
+	"github.com/redhat/chatplatform/pkg/api"
+)
+
+// Handler handles admin API endpoints
+type Handler struct {
+	providers  *ProviderStore
+	users      *UserStore
+	auditStore *audit.Store
+}
+
+// NewHandler creates a new admin handler
+func NewHandler(providers *ProviderStore, users *UserStore, auditStore *audit.Store) *Handler {
+	return &Handler{providers: providers, users: users, auditStore: auditStore}
+}
+
+// AdminOnly middleware checks if user is admin (platform-admins group)
+func AdminOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user := auth.UserFromContext(r.Context())
+		if user == nil {
+			api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
+			return
+		}
+
+		isAdmin := false
+		for _, g := range user.Groups {
+			if g == "platform-admins" {
+				isAdmin = true
+				break
+			}
+		}
+		if !isAdmin {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "admin access required")
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
+}
+
+// HandleListProviders lists all model providers
+func (h *Handler) HandleListProviders(w http.ResponseWriter, r *http.Request) {
+	providers, err := h.providers.List(r.Context())
+	if err != nil {
+		slog.Error("list providers failed", "error", err)
+		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to list providers")
+		return
+	}
+	api.WriteJSON(w, http.StatusOK, map[string]interface{}{"providers": providers})
+}
+
+// HandleCreateProvider creates a new model provider
+func (h *Handler) HandleCreateProvider(w http.ResponseWriter, r *http.Request) {
+	var p ModelProvider
+	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_BODY", "invalid request body")
+		return
+	}
+	if err := h.providers.Create(r.Context(), &p); err != nil {
+		slog.Error("create provider failed", "error", err)
+		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to create provider")
+		return
+	}
+	api.WriteJSON(w, http.StatusCreated, p)
+}
+
+// HandleUpdateProvider updates a model provider
+func (h *Handler) HandleUpdateProvider(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_ID", "invalid provider ID")
+		return
+	}
+	var p ModelProvider
+	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_BODY", "invalid request body")
+		return
+	}
+	p.ID = id
+	if err := h.providers.Update(r.Context(), &p); err != nil {
+		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to update provider")
+		return
+	}
+	api.WriteJSON(w, http.StatusOK, p)
+}
+
+// HandleDeleteProvider removes a model provider
+func (h *Handler) HandleDeleteProvider(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_ID", "invalid provider ID")
+		return
+	}
+	if err := h.providers.Delete(r.Context(), id); err != nil {
+		if err == pgx.ErrNoRows {
+			api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "provider not found")
+			return
+		}
+		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to delete provider")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// HandleListUsers lists all users
+func (h *Handler) HandleListUsers(w http.ResponseWriter, r *http.Request) {
+	users, err := h.users.ListUsers(r.Context())
+	if err != nil {
+		slog.Error("list users failed", "error", err)
+		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to list users")
+		return
+	}
+	api.WriteJSON(w, http.StatusOK, map[string]interface{}{"users": users})
+}
+
+// HandleQueryAudit queries the audit log
+func (h *Handler) HandleQueryAudit(w http.ResponseWriter, r *http.Request) {
+	filter := audit.QueryFilter{
+		ActorID:      r.URL.Query().Get("actor_id"),
+		Action:       r.URL.Query().Get("action"),
+		ResourceType: r.URL.Query().Get("resource_type"),
+		ResourceID:   r.URL.Query().Get("resource_id"),
+		Limit:        50,
+	}
+	if l := r.URL.Query().Get("limit"); l != "" {
+		if parsed, err := strconv.Atoi(l); err == nil {
+			filter.Limit = parsed
+		}
+	}
+
+	events, err := h.auditStore.Query(r.Context(), filter)
+	if err != nil {
+		slog.Error("query audit log failed", "error", err)
+		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to query audit log")
+		return
+	}
+	api.WriteJSON(w, http.StatusOK, map[string]interface{}{"events": events})
+}
+
+// RegisterRoutes mounts admin routes with admin-only middleware
+func (h *Handler) RegisterRoutes(r chi.Router) {
+	r.Route("/admin", func(r chi.Router) {
+		r.Use(AdminOnly)
+
+		r.Get("/providers", h.HandleListProviders)
+		r.Post("/providers", h.HandleCreateProvider)
+		r.Put("/providers/{id}", h.HandleUpdateProvider)
+		r.Delete("/providers/{id}", h.HandleDeleteProvider)
+
+		r.Get("/users", h.HandleListUsers)
+		r.Get("/audit", h.HandleQueryAudit)
+	})
+}

@@ -15,7 +15,9 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"github.com/redhat/chatplatform/internal/admin"
 	"github.com/redhat/chatplatform/internal/assets"
+	"github.com/redhat/chatplatform/internal/audit"
 	"github.com/redhat/chatplatform/internal/auth"
 	"github.com/redhat/chatplatform/internal/chat"
 	"github.com/redhat/chatplatform/internal/mcpctrl"
@@ -174,6 +176,13 @@ func run(logger *slog.Logger) error {
 			mcpStore := mcpctrl.NewStore(pool.Pool)
 			mcpHandler := mcpctrl.NewHandler(mcpStore, rebacClient)
 			mcpHandler.RegisterRoutes(r)
+
+			// Admin endpoints
+			auditStore := audit.NewStore(pool.Pool)
+			providerStore := admin.NewProviderStore(pool.Pool)
+			adminUserStore := admin.NewUserStore(pool.Pool)
+			adminHandler := admin.NewHandler(providerStore, adminUserStore, auditStore)
+			adminHandler.RegisterRoutes(r)
 		})
 	})
 
