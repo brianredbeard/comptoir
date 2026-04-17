@@ -10,6 +10,7 @@ import (
 	"net/http"
 
 	"github.com/google/uuid"
+	"github.com/redhat/chatplatform/internal/audit"
 	"github.com/redhat/chatplatform/pkg/api"
 	"golang.org/x/oauth2"
 )
@@ -130,6 +131,8 @@ func (h *Handler) HandleCallback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	slog.Info("user authenticated", "user_id", user.ID, "email", user.Email, "groups", claims.Groups)
+
+	audit.LogEvent(r.Context(), user.ID.String(), "user", "auth.login", "user", user.ID.String())
 
 	// Sync Keycloak groups to teams + SpiceDB
 	if h.groupSync != nil {

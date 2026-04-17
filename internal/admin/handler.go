@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	appAudit "github.com/redhat/chatplatform/internal/audit"
 	"github.com/jackc/pgx/v5"
 	"github.com/redhat/chatplatform/internal/audit"
 	"github.com/redhat/chatplatform/internal/auth"
@@ -16,14 +17,15 @@ import (
 
 // Handler handles admin API endpoints
 type Handler struct {
-	providers  *ProviderStore
-	users      *UserStore
-	auditStore *audit.Store
+	providers   *ProviderStore
+	users       *UserStore
+	auditStore  *audit.Store
+	configStore *ConfigStore
 }
 
 // NewHandler creates a new admin handler
-func NewHandler(providers *ProviderStore, users *UserStore, auditStore *audit.Store) *Handler {
-	return &Handler{providers: providers, users: users, auditStore: auditStore}
+func NewHandler(providers *ProviderStore, users *UserStore, auditStore *audit.Store, configStore *ConfigStore) *Handler {
+	return &Handler{providers: providers, users: users, auditStore: auditStore, configStore: configStore}
 }
 
 // AdminOnly middleware checks if user is admin (platform-admins group)
@@ -73,6 +75,10 @@ func (h *Handler) HandleCreateProvider(w http.ResponseWriter, r *http.Request) {
 		slog.Error("create provider failed", "error", err)
 		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to create provider")
 		return
+	}
+	user := auth.UserFromContext(r.Context())
+	if user != nil {
+		appAudit.LogEvent(r.Context(), user.ID.String(), "user", "admin.provider.create", "provider", p.ID.String())
 	}
 	api.WriteJSON(w, http.StatusCreated, p)
 }
@@ -150,6 +156,39 @@ func (h *Handler) HandleQueryAudit(w http.ResponseWriter, r *http.Request) {
 	api.WriteJSON(w, http.StatusOK, map[string]interface{}{"events": events})
 }
 
+// HandleGetConfig gets a system config value
+func (h *Handler) HandleGetConfig(w http.ResponseWriter, r *http.Request) {
+	key := chi.URLParam(r, "key")
+	cfg, err := h.configStore.Get(r.Context(), key)
+	if err != nil || cfg == nil {
+		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "config key not found")
+		return
+	}
+	api.WriteJSON(w, http.StatusOK, cfg)
+}
+
+// HandleSetConfig sets a system config value
+func (h *Handler) HandleSetConfig(w http.ResponseWriter, r *http.Request) {
+	user := auth.UserFromContext(r.Context())
+	if user == nil {
+		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
+		return
+	}
+	key := chi.URLParam(r, "key")
+	var body struct {
+		Value json.RawMessage `json:"value"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_BODY", "invalid request body")
+		return
+	}
+	if err := h.configStore.Set(r.Context(), key, body.Value, user.ID); err != nil {
+		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to set config")
+		return
+	}
+	api.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
 // RegisterRoutes mounts admin routes with admin-only middleware
 func (h *Handler) RegisterRoutes(r chi.Router) {
 	r.Route("/admin", func(r chi.Router) {
@@ -162,5 +201,8 @@ func (h *Handler) RegisterRoutes(r chi.Router) {
 
 		r.Get("/users", h.HandleListUsers)
 		r.Get("/audit", h.HandleQueryAudit)
+
+		r.Get("/system/{key}", h.HandleGetConfig)
+		r.Put("/system/{key}", h.HandleSetConfig)
 	})
 }

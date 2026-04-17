@@ -37,7 +37,7 @@ func Middleware(sessions *SessionStore, users *UserStore, oidc *OIDCProvider, pa
 
 				// 2. Check if PAT (cpat_ prefix) — cheaper than OIDC
 				if IsPAT(tokenStr) && patStore != nil {
-					userID, _, err := patStore.ValidateToken(r.Context(), tokenStr)
+					userID, scopes, err := patStore.ValidateToken(r.Context(), tokenStr)
 					if err != nil {
 						api.WriteError(w, http.StatusUnauthorized, "INVALID_TOKEN", "invalid or expired token")
 						return
@@ -51,6 +51,7 @@ func Middleware(sessions *SessionStore, users *UserStore, oidc *OIDCProvider, pa
 					}
 
 					ctx := WithUser(r.Context(), user)
+					ctx = WithScopes(ctx, scopes)
 					next.ServeHTTP(w, r.WithContext(ctx))
 					return
 				}

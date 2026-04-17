@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/redhat/chatplatform/internal/audit"
 	"github.com/redhat/chatplatform/internal/auth"
 	"github.com/redhat/chatplatform/internal/platform/provider"
 	"github.com/redhat/chatplatform/internal/rebac"
@@ -87,6 +88,8 @@ func (h *Handler) HandleUpload(w http.ResponseWriter, r *http.Request) {
 			},
 		})
 	}
+
+	audit.LogEvent(r.Context(), user.ID.String(), "user", "document.upload", "document", doc.ID.String())
 
 	// Trigger async ingest via sidecar gRPC
 	if h.ragClient != nil {

@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/redhat/chatplatform/internal/audit"
 	"github.com/redhat/chatplatform/internal/auth"
 	"github.com/redhat/chatplatform/internal/platform/provider"
 	"github.com/redhat/chatplatform/internal/rebac"
@@ -62,6 +63,8 @@ func (h *Handler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to create conversation")
 		return
 	}
+
+	audit.LogEvent(r.Context(), user.ID.String(), "user", "conversation.create", "conversation", conv.ID.String())
 
 	// Write owner relationship to SpiceDB
 	if h.checker != nil {
@@ -248,6 +251,7 @@ func (h *Handler) HandleDelete(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
+	audit.LogEvent(r.Context(), user.ID.String(), "user", "conversation.delete", "conversation", id.String())
 	w.WriteHeader(http.StatusNoContent)
 }
 

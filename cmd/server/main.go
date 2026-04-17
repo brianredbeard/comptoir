@@ -28,6 +28,7 @@ import (
 	appRebac "github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/internal/platform/config"
 	"github.com/redhat/chatplatform/internal/platform/db"
+	"github.com/redhat/chatplatform/internal/platform/openapi"
 	appOtel "github.com/redhat/chatplatform/internal/platform/otel"
 	"github.com/redhat/chatplatform/internal/platform/provider"
 	"github.com/redhat/chatplatform/pkg/api"
@@ -187,6 +188,11 @@ func run(logger *slog.Logger) error {
 		defer providerClient.Close()
 	}
 
+	// Set up audit logger
+	auditStoreGlobal := audit.NewStore(pool.Pool)
+	auditLogger := audit.NewLogger(auditStoreGlobal, 1000)
+	defer auditLogger.Close()
+
 	// Set up chat module
 	chatStore := chat.NewStore(pool.Pool)
 	msgStore := chat.NewMessageStore(pool.Pool)
@@ -199,6 +205,12 @@ func run(logger *slog.Logger) error {
 
 	// API routes
 	r.Route("/api/v1", func(r chi.Router) {
+		// Audit middleware — injects logger into context for all API routes
+		r.Use(audit.Middleware(auditLogger))
+
+		// OpenAPI spec
+		r.Get("/openapi.json", openapi.Handler())
+
 		// Public auth routes
 		authHandler.RegisterRoutes(r)
 
@@ -234,10 +246,10 @@ func run(logger *slog.Logger) error {
 			promptHandler.RegisterRoutes(r)
 
 			// Admin endpoints
-			auditStore := audit.NewStore(pool.Pool)
 			providerStore := admin.NewProviderStore(pool.Pool)
 			adminUserStore := admin.NewUserStore(pool.Pool)
-			adminHandler := admin.NewHandler(providerStore, adminUserStore, auditStore)
+			configStore := admin.NewConfigStore(pool.Pool)
+			adminHandler := admin.NewHandler(providerStore, adminUserStore, auditStoreGlobal, configStore)
 			adminHandler.RegisterRoutes(r)
 		})
 	})
