@@ -20,7 +20,10 @@ import (
 	"github.com/redhat/chatplatform/internal/audit"
 	"github.com/redhat/chatplatform/internal/auth"
 	"github.com/redhat/chatplatform/internal/chat"
+	"github.com/redhat/chatplatform/internal/collab"
+	"github.com/redhat/chatplatform/internal/documents"
 	"github.com/redhat/chatplatform/internal/mcpctrl"
+	"github.com/redhat/chatplatform/internal/prompts"
 	appRebac "github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/internal/platform/config"
 	"github.com/redhat/chatplatform/internal/platform/db"
@@ -179,6 +182,21 @@ func run(logger *slog.Logger) error {
 			mcpStore := mcpctrl.NewStore(pool.Pool)
 			mcpHandler := mcpctrl.NewHandler(mcpStore, rebacClient)
 			mcpHandler.RegisterRoutes(r)
+
+			// Documents
+			docStore := documents.NewStore(pool.Pool)
+			docHandler := documents.NewHandler(docStore, rebacClient)
+			docHandler.RegisterRoutes(r)
+
+			// Workspaces
+			collabStore := collab.NewStore(pool.Pool)
+			collabHandler := collab.NewHandler(collabStore, rebacClient)
+			collabHandler.RegisterRoutes(r)
+
+			// Prompts
+			promptStore := prompts.NewStore(pool.Pool)
+			promptHandler := prompts.NewHandler(promptStore)
+			promptHandler.RegisterRoutes(r)
 
 			// Admin endpoints
 			auditStore := audit.NewStore(pool.Pool)
