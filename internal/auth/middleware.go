@@ -11,11 +11,12 @@ import (
 	"github.com/redhat/chatplatform/pkg/models"
 )
 
-// Middleware returns HTTP middleware that validates sessions or Bearer tokens and sets user context
-func Middleware(sessions *SessionStore, users *UserStore, oidc *OIDCProvider) func(http.Handler) http.Handler {
+// Middleware returns HTTP middleware that validates sessions, PATs, or OIDC Bearer tokens
+// Order: session cookie → PAT (cpat_ prefix) → OIDC Bearer token
+func Middleware(sessions *SessionStore, users *UserStore, oidc *OIDCProvider, patStore *PATStore) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// Try session cookie first
+			// 1. Try session cookie first
 			if sessionID := GetSessionID(r); sessionID != "" {
 				if session, ok := sessions.Get(sessionID); ok {
 					user := userFromSession(session)
@@ -30,12 +31,32 @@ func Middleware(sessions *SessionStore, users *UserStore, oidc *OIDCProvider) fu
 				ClearSessionCookie(w)
 			}
 
-			// Try Bearer token (for CLI/API clients)
+			// Try Bearer token
 			if authHeader := r.Header.Get("Authorization"); strings.HasPrefix(authHeader, "Bearer ") {
 				tokenStr := authHeader[7:]
 
+				// 2. Check if PAT (cpat_ prefix) — cheaper than OIDC
+				if IsPAT(tokenStr) && patStore != nil {
+					userID, _, err := patStore.ValidateToken(r.Context(), tokenStr)
+					if err != nil {
+						api.WriteError(w, http.StatusUnauthorized, "INVALID_TOKEN", "invalid or expired token")
+						return
+					}
+
+					// Look up user from DB
+					user, err := users.GetByID(r.Context(), userID)
+					if err != nil {
+						api.WriteError(w, http.StatusUnauthorized, "USER_NOT_FOUND", "token user not found")
+						return
+					}
+
+					ctx := WithUser(r.Context(), user)
+					next.ServeHTTP(w, r.WithContext(ctx))
+					return
+				}
+
+				// 3. OIDC Bearer token
 				if oidc != nil {
-					// Use Keycloak UserInfo endpoint to validate token and get claims
 					tokenSource := oauth2.StaticTokenSource(&oauth2.Token{AccessToken: tokenStr})
 					userInfo, err := oidc.Provider.UserInfo(r.Context(), tokenSource)
 					if err != nil {

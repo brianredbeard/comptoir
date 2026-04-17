@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redhat/chatplatform/pkg/models"
 )
@@ -40,6 +41,22 @@ func (s *UserStore) UpsertFromOIDC(ctx context.Context, sub, email, displayName 
 		return nil, fmt.Errorf("upsert user: %w", err)
 	}
 
+	return user, nil
+}
+
+// GetByID retrieves a user by UUID
+func (s *UserStore) GetByID(ctx context.Context, id uuid.UUID) (*models.User, error) {
+	user := &models.User{}
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, keycloak_sub, email, display_name, avatar_url, status, created_at, last_login_at
+		FROM users WHERE id = $1
+	`, id).Scan(
+		&user.ID, &user.KeycloakSub, &user.Email, &user.DisplayName,
+		&user.AvatarURL, &user.Status, &user.CreatedAt, &user.LastLoginAt,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("get user by id: %w", err)
+	}
 	return user, nil
 }
 

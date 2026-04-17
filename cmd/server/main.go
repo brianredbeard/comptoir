@@ -143,8 +143,10 @@ func run(logger *slog.Logger) error {
 	if rebacClient != nil {
 		groupSync = auth.NewGroupSyncer(pool.Pool, rebacClient)
 	}
+	patStore := auth.NewPATStore(pool.Pool)
 	authHandler := auth.NewHandler(oidcProvider, sessions, userStore, groupSync)
-	authMiddleware := auth.Middleware(sessions, userStore, oidcProvider)
+	patHandler := auth.NewPATHandler(patStore)
+	authMiddleware := auth.Middleware(sessions, userStore, oidcProvider, patStore)
 
 	// Set up provider client (sidecar connection)
 	providerClient, err := provider.NewClient(cfg.Sidecar.Addr)
@@ -171,6 +173,7 @@ func run(logger *slog.Logger) error {
 			r.Use(authMiddleware)
 			chatHandler.RegisterRoutes(r)
 			msgHandler.RegisterMessageRoutes(r)
+			patHandler.RegisterPATRoutes(r)
 
 			// MCP server management
 			mcpStore := mcpctrl.NewStore(pool.Pool)
