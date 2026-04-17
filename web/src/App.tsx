@@ -5,6 +5,7 @@ import { ChatPage } from './pages/ChatPage';
 import { AdminPage } from './pages/AdminPage';
 import { DocumentsPage } from './pages/DocumentsPage';
 import { PromptsPage } from './pages/PromptsPage';
+import { TokensPage } from './pages/TokensPage';
 
 function AppContent() {
   const { user, loading } = useAuth();
@@ -25,6 +26,7 @@ function AppContent() {
   if (path === '/admin') return <AdminPage />;
   if (path === '/documents') return <DocumentsPage />;
   if (path === '/prompts') return <PromptsPage />;
+  if (path === '/tokens') return <TokensPage />;
 
   return <ChatPage />;
 }

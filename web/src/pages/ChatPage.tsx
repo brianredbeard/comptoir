@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { PageSection, Spinner, Bullseye, Flex, FlexItem } from '@patternfly/react-core';
+import { PageSection, Spinner, Bullseye, Flex, FlexItem, MenuToggle, Select, SelectList, SelectOption } from '@patternfly/react-core';
+import { promptsApi, PromptTemplate } from '../api/prompts';
 import { useConversations } from '../hooks/useConversations';
 import { useChat } from '../hooks/useChat';
 import { ConversationList } from '../components/ConversationList';
@@ -35,14 +36,26 @@ function ChatPanel({ conversationId, onMessagesChange }: { conversationId: strin
 }
 
 export function ChatPage() {
-  const { conversations, loading: convsLoading, create, refresh } = useConversations();
+  const { conversations, loading: convsLoading, create, remove, refresh } = useConversations();
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [selectedModel, setSelectedModel] = useState('default');
+  const [prompts, setPrompts] = useState<PromptTemplate[]>([]);
+  const [selectedPrompt, setSelectedPrompt] = useState<string>('');
+  const [promptPickerOpen, setPromptPickerOpen] = useState(false);
+
+  useEffect(() => { promptsApi.list().then(setPrompts).catch(console.error); }, []);
 
   const handleCreate = async () => {
-    const title = 'New Chat';
-    const conv = await create(title, selectedModel);
+    const systemPrompt = prompts.find(p => p.id === selectedPrompt)?.content;
+    const conv = await create('New Chat', selectedModel, systemPrompt);
     setActiveConvId(conv.id);
+  };
+
+  const handleDelete = async (id: string) => {
+    await remove(id);
+    if (activeConvId === id) {
+      setActiveConvId(null);
+    }
   };
 
   const sidebar = (
@@ -51,6 +64,7 @@ export function ChatPage() {
       activeId={activeConvId ?? undefined}
       onSelect={setActiveConvId}
       onCreate={handleCreate}
+      onDelete={handleDelete}
     />
   );
 
@@ -77,9 +91,27 @@ export function ChatPage() {
         <Bullseye>
           <div style={{ textAlign: 'center', color: '#6a6e73' }}>
             <h2>Select a conversation or start a new chat</h2>
-            <p style={{ marginTop: '1rem' }}>
+            <div style={{ marginTop: '1rem', display: 'flex', gap: '1rem', justifyContent: 'center', flexWrap: 'wrap' }}>
               <ModelPicker value={selectedModel} onChange={setSelectedModel} />
-            </p>
+              {prompts.length > 0 && (
+                <Select
+                  isOpen={promptPickerOpen}
+                  selected={selectedPrompt}
+                  onSelect={(_e, val) => { setSelectedPrompt(val as string); setPromptPickerOpen(false); }}
+                  onOpenChange={setPromptPickerOpen}
+                  toggle={(ref) => (
+                    <MenuToggle ref={ref} onClick={() => setPromptPickerOpen(!promptPickerOpen)} isExpanded={promptPickerOpen} style={{ minWidth: '180px' }}>
+                      {selectedPrompt ? prompts.find(p => p.id === selectedPrompt)?.name : 'System prompt'}
+                    </MenuToggle>
+                  )}
+                >
+                  <SelectList>
+                    <SelectOption value="">None</SelectOption>
+                    {prompts.map(p => <SelectOption key={p.id} value={p.id}>{p.name} (v{p.version})</SelectOption>)}
+                  </SelectList>
+                </Select>
+              )}
+            </div>
           </div>
         </Bullseye>
       )}

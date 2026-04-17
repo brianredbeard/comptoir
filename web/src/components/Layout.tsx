@@ -68,6 +68,9 @@ export function Layout({ sidebar, children }: LayoutProps) {
                     <NavItem isActive={currentPath === '/prompts'}>
                       <a href="/prompts">Prompts</a>
                     </NavItem>
+                    <NavItem isActive={currentPath === '/tokens'}>
+                      <a href="/tokens">Tokens</a>
+                    </NavItem>
                     {isAdmin && (
                       <NavItem isActive={currentPath === '/admin'}>
                         <a href="/admin">Admin</a>

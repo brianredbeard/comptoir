@@ -58,6 +58,12 @@ export const adminApi = {
   listUsers: () =>
     adminRequest<{ users: AdminUser[] | null }>('/users').then(r => r.users ?? []),
 
+  updateUserStatus: (id: string, action: 'suspend' | 'activate') =>
+    fetch(`${BASE_URL}/admin/users/${id}/${action}`, { method: 'POST', credentials: 'include' }),
+
+  deleteUser: (id: string) =>
+    fetch(`${BASE_URL}/admin/users/${id}`, { method: 'DELETE', credentials: 'include' }),
+
   queryAudit: (params?: Record<string, string>) => {
     const query = params ? '?' + new URLSearchParams(params).toString() : '';
     return adminRequest<{ events: AuditEvent[] | null }>(`/audit${query}`).then(r => r.events ?? []);

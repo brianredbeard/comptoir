@@ -18,8 +18,8 @@ export function useConversations() {
 
   useEffect(() => { refresh(); }, [refresh]);
 
-  const create = async (title: string, modelId: string) => {
-    const conv = await api.createConversation({ title, model_id: modelId });
+  const create = async (title: string, modelId: string, systemPrompt?: string) => {
+    const conv = await api.createConversation({ title, model_id: modelId, system_prompt: systemPrompt });
     setConversations(prev => [conv, ...prev]);
     return conv;
   };

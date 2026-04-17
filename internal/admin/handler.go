@@ -132,6 +132,56 @@ func (h *Handler) HandleListUsers(w http.ResponseWriter, r *http.Request) {
 	api.WriteJSON(w, http.StatusOK, map[string]interface{}{"users": users})
 }
 
+// HandleSuspendUser suspends a user
+func (h *Handler) HandleSuspendUser(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_ID", "invalid user ID")
+		return
+	}
+	if err := h.users.UpdateStatus(r.Context(), id, "suspended"); err != nil {
+		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to suspend user")
+		return
+	}
+	user := auth.UserFromContext(r.Context())
+	if user != nil {
+		appAudit.LogEvent(r.Context(), user.ID.String(), "user", "admin.user.suspend", "user", id.String())
+	}
+	api.WriteJSON(w, http.StatusOK, map[string]string{"status": "suspended"})
+}
+
+// HandleDeleteUser marks a user as deleted
+func (h *Handler) HandleDeleteUser(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_ID", "invalid user ID")
+		return
+	}
+	if err := h.users.DeleteUser(r.Context(), id); err != nil {
+		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to delete user")
+		return
+	}
+	user := auth.UserFromContext(r.Context())
+	if user != nil {
+		appAudit.LogEvent(r.Context(), user.ID.String(), "user", "admin.user.delete", "user", id.String())
+	}
+	api.WriteJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}
+
+// HandleActivateUser reactivates a suspended user
+func (h *Handler) HandleActivateUser(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_ID", "invalid user ID")
+		return
+	}
+	if err := h.users.UpdateStatus(r.Context(), id, "active"); err != nil {
+		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to activate user")
+		return
+	}
+	api.WriteJSON(w, http.StatusOK, map[string]string{"status": "active"})
+}
+
 // HandleQueryAudit queries the audit log
 func (h *Handler) HandleQueryAudit(w http.ResponseWriter, r *http.Request) {
 	filter := audit.QueryFilter{
@@ -200,6 +250,9 @@ func (h *Handler) RegisterRoutes(r chi.Router) {
 		r.Delete("/providers/{id}", h.HandleDeleteProvider)
 
 		r.Get("/users", h.HandleListUsers)
+		r.Post("/users/{id}/suspend", h.HandleSuspendUser)
+		r.Post("/users/{id}/activate", h.HandleActivateUser)
+		r.Delete("/users/{id}", h.HandleDeleteUser)
 		r.Get("/audit", h.HandleQueryAudit)
 
 		r.Get("/system/{key}", h.HandleGetConfig)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redhat/chatplatform/pkg/models"
 )
@@ -38,4 +39,18 @@ func (s *UserStore) ListUsers(ctx context.Context) ([]*models.User, error) {
 		users = append(users, u)
 	}
 	return users, rows.Err()
+}
+
+// UpdateStatus changes a user's status (active, suspended, deleted)
+func (s *UserStore) UpdateStatus(ctx context.Context, id uuid.UUID, status string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE users SET status = $2 WHERE id = $1`, id, status)
+	if err != nil {
+		return fmt.Errorf("update user status: %w", err)
+	}
+	return nil
+}
+
+// DeleteUser marks a user as deleted
+func (s *UserStore) DeleteUser(ctx context.Context, id uuid.UUID) error {
+	return s.UpdateStatus(ctx, id, "deleted")
 }
