@@ -2,7 +2,7 @@
 
 Created: 2026-04-17
 Author: sovereign@local
-Status: PENDING
+Status: VERIFIED
 Approved: Yes
 Iterations: 0
 Worktree: No
@@ -89,16 +89,16 @@ Type: Feature
 
 - [x] Task 1: Schema — provider_models table + model_providers columns
 - [x] Task 2: Vault secrets — SetSecret with encrypted DB fallback
-- [ ] Task 3: Provider test + model discovery endpoint
-- [ ] Task 4: Provider CRUD overhaul — create with secrets, update, model management
-- [ ] Task 5: Context window enforcement in chat handler
-- [ ] Task 6: Model picker — serve only enabled models
-- [ ] Task 7: Frontend — provider wizard (Steps 1-2: type + credentials)
-- [ ] Task 8: Frontend — provider wizard (Steps 3-4: test + configure models)
-- [ ] Task 9: Frontend — provider list overhaul + edit flow
+- [x] Task 3: Provider test + model discovery endpoint
+- [x] Task 4: Provider CRUD overhaul — create with secrets, update, model management
+- [x] Task 5: Context window enforcement in chat handler
+- [x] Task 6: Model picker — serve only enabled models
+- [x] Task 7: Frontend — provider wizard (Steps 1-2: type + credentials)
+- [x] Task 8: Frontend — provider wizard (Steps 3-4: test + configure models)
+- [x] Task 9: Frontend — provider list overhaul + edit flow
 - [x] Task 10: E2E tests
 
-**Total Tasks:** 10 | **Completed:** 0 | **Remaining:** 10
+**Total Tasks:** 10 | **Completed:** 10 | **Remaining:** 0
 
 ## Implementation Tasks
 

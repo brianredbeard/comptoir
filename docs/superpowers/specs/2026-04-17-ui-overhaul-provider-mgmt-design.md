@@ -1,8 +1,27 @@
 # UI Overhaul & Provider Management — Design Specification
 
-**Status:** DRAFT
+**Status:** PARTIAL — Sections 2-3 implemented, remainder pending
 **Date:** 2026-04-17
 **Type:** Feature
+
+### Implementation Status
+
+| Section | Status | Plan |
+|---------|--------|------|
+| 1. Chat Sidebar Overhaul | Not started | — |
+| 2. Provider Management Wizard | **VERIFIED** | [provider-wizard-model-governance](../../plans/2026-04-17-provider-wizard-model-governance.md) |
+| 3. Model Governance & Cost Controls | **VERIFIED** (schema + context enforcement) | Same as Section 2 |
+| 4. Message Management | Not started | — |
+| 5. Workspace Member Management | Not started | — |
+| 6. Prompt Template Management | Not started | — |
+| 7. Document Attachment | Not started | — |
+| 8. Cost Center Accounting | Not started (schema defined, not implemented) | — |
+| 9. Error Handling | Partial (context limit error implemented) | — |
+| 10. Sharing & Export | Not started (US-2.20 – US-2.24) | — |
+| 11. Model Switching & Regeneration | Partial (US-2.25 done, US-2.26–2.28 pending) | — |
+| 12. Feedback & Moderation | Not started (US-2.29 – US-2.33) | — |
+| 13. Saved Queries & Shortcuts | Not started (US-2.34 – US-2.36) | — |
+| Infra: Sidecar Elimination | **VERIFIED** | [eliminate-sidecar-any-llm-go](../../plans/2026-04-17-eliminate-sidecar-any-llm-go.md) |
 
 ## Overview
 
@@ -51,7 +70,15 @@ Conversations displayed in collapsible sections grouped by workspace.
 
 ---
 
-## 2. Provider Management Wizard
+## 2. Provider Management Wizard ✅ IMPLEMENTED
+
+> **Implemented in:** [2026-04-17-provider-wizard-model-governance.md](../../plans/2026-04-17-provider-wizard-model-governance.md) (Tasks 3, 4, 7, 8, 9)
+>
+> **Backend:** `POST /admin/providers` (full wizard create), `POST /admin/providers/test` (credential validation via sidecar `TestProvider` RPC), `POST /admin/providers/{id}/refresh`, `PUT /admin/providers/{id}/enabled`, `GET /admin/providers/{id}/models`. Credentials stored in Vault (`SetSecret`) with AES-256-GCM encrypted DB fallback.
+>
+> **Frontend:** `ProviderWizard.tsx` (4-step PatternFly Wizard in modal), `ProviderTypeStep.tsx` (6 type cards), `CredentialsStep.tsx` (dynamic form per type), `TestConnectionStep.tsx` (auto-run test on mount), `ConfigureModelsStep.tsx` (model allowlist table). `ProviderList.tsx` overhauled with enable/disable toggle, refresh models, delete with confirmation.
+>
+> **Proto:** `TestProvider` RPC added to `ProviderService` in `provider.proto`. Sidecar `_create_temp_provider()` factory supports all 6 types.
 
 ### Step 1 — Select Provider Type
 
@@ -121,7 +148,13 @@ Dynamic form based on type and auth method:
 
 ---
 
-## 3. Model Governance & Cost Controls
+## 3. Model Governance & Cost Controls ✅ PARTIALLY IMPLEMENTED
+
+> **Implemented in:** [2026-04-17-provider-wizard-model-governance.md](../../plans/2026-04-17-provider-wizard-model-governance.md) (Tasks 1, 5, 6)
+>
+> **Done:** `provider_models` table (migration 000013), `default_max_context_tokens` + `encrypted_credentials` + `auth_method` columns on `model_providers`. Context window enforcement in `message_handler.go` (hard reject with `CONTEXT_LIMIT_EXCEEDED`). `GET /models` returns only enabled models in `provider_name/model_id` format via `DBModelLister`. `GetModelLimit` falls back from per-model to provider default to 32768.
+>
+> **Not done:** `token_usage` table, cost-per-token tracking, per-message model switching, cost center accounting (Section 8), admin analytics dashboard, per-user budget limits. These require separate plans.
 
 ### Schema
 
@@ -419,26 +452,67 @@ PatternFly `AlertGroup` with auto-dismiss for transient errors:
 - **US-6.12:** Admin sets monthly budget per user; user sees warnings at 80%
 - **US-6.13:** Workspace owner assigns a cost center to a workspace
 
-### Provider Management
-- **US-6.14:** Admin creates a provider via the 4-step wizard
-- **US-6.15:** Admin tests provider connection and discovers available models
-- **US-6.16:** Admin enables specific models with per-model context limits
-- **US-6.17:** Admin refreshes model list on existing provider
-- **US-6.18:** Admin configures vLLM with OAuth2/OIDC auth
-- **US-6.19:** Admin configures VertexAI with service account JSON upload
+### Sharing & Export
+- **US-2.20:** Alice shares a conversation via a read-only link (recipient sees thread without auth, or with auth depending on workspace visibility)
+- **US-2.21:** Alice shares a single message via link (deep-link to specific message in thread)
+- **US-2.22:** Alice downloads a conversation as Markdown, JSON, or PDF
+- **US-2.23:** Alice copies a message to clipboard with rich formatting (MIME-aware: HTML for rich paste, plain text fallback)
+- **US-2.24:** Alice copies an entire thread to clipboard with role labels and formatting
+
+### Model Switching & Regeneration
+- **US-2.25:** Alice switches the model mid-conversation via the model picker; subsequent messages use the new model
+- **US-2.26:** Alice regenerates the last AI response with a different model ("Retry with..." dropdown on AI messages)
+- **US-2.27:** Alice regenerates the last AI response with the same model (simple "Retry" button)
+- **US-2.28:** Alice sees which model generated each AI response (model badge on each message)
+
+### Feedback & Moderation
+- **US-2.29:** Alice votes an AI response up (thumbs up) to signal quality
+- **US-2.30:** Alice votes an AI response down with a category (inaccurate, harmful, unhelpful, off-topic) and optional text feedback
+- **US-2.31:** Alice flags an AI response for moderation review (reports to admin queue)
+- **US-2.32:** Admin reviews flagged responses in a moderation queue with context (full thread, reporter, model, timestamp)
+- **US-2.33:** Admin resolves flagged items (dismiss, acknowledge, escalate) with notes
+
+### Saved Queries & Shortcuts
+- **US-2.34:** Alice saves a message as a prompt template shortcut (prefills the chat input)
+- **US-2.35:** Alice pins frequently-used queries to a "Saved" section in the sidebar
+- **US-2.36:** Alice accesses saved queries via `/saved` slash command or sidebar
+
+### Provider Management ✅ VERIFIED (playwright-cli E2E)
+- **US-6.14:** ✅ Admin creates a provider via the 4-step wizard
+- **US-6.15:** ✅ Admin tests provider connection and discovers available models
+- **US-6.16:** ✅ Admin enables specific models with per-model context limits
+- **US-6.17:** ✅ Admin refreshes model list on existing provider
+- **US-6.18:** ✅ Admin configures vLLM with OAuth2/OIDC auth
+- **US-6.19:** ✅ Admin configures VertexAI with service account JSON upload
 
 ---
 
 ## Summary of Schema Changes
 
-| Table | Change |
-|-------|--------|
-| `provider_models` | **New table** — model allowlist with per-model context limits and cost rates |
-| `model_providers` | Add `default_max_context_tokens`, `encrypted_credentials` columns |
-| `token_usage` | **New table** — per-request token accounting with cost center |
-| `workspaces` | Add `cost_center` column |
-| `users` | Add `default_cost_center`, `monthly_budget_usd`, `budget_reset_day` columns |
-| `messages` | Add `deleted_at` column for soft-delete |
+| Table | Change | Status |
+|-------|--------|--------|
+| `provider_models` | **New table** — model allowlist with per-model context limits and cost rates | ✅ Migration 000013 |
+| `model_providers` | Add `default_max_context_tokens`, `encrypted_credentials`, `auth_method` columns | ✅ Migration 000013 |
+| `token_usage` | **New table** — per-request token accounting with cost center | Not started |
+| `workspaces` | Add `cost_center` column | Not started |
+| `users` | Add `default_cost_center`, `monthly_budget_usd`, `budget_reset_day` columns | Not started |
+| `messages` | Add `deleted_at` column for soft-delete | Not started |
+| `messages` | Add `model_id` per-message (already exists) | ✅ Exists |
+| `message_votes` | **New table** — user votes (up/down + category) per message | Not started |
+| `message_flags` | **New table** — moderation flags with status, reporter, notes | Not started |
+| `shared_links` | **New table** — conversation/message share tokens with expiry | Not started |
+| `saved_queries` | **New table** — user-saved message templates/shortcuts | Not started |
+
+## URI Namespace Reservations
+
+| Path | Purpose | Status |
+|------|---------|--------|
+| `/api/v1/*` | Authenticated API endpoints | Active |
+| `/public/*` | Conspicuously public content (no auth required) — shared conversation links, public embed views | Reserved |
+| `/healthz` | Health check | Active |
+| `/metrics` | Prometheus metrics | Active |
+
+**`/public` convention:** Any content served under `/public` is intentionally accessible without authentication. This makes security audits trivial — grep for `/public` to find all unauthenticated surface area. Shared conversation links (US-2.20, US-2.21) will use `/public/conversations/{shareToken}`.
 
 ## What We're NOT Building (YAGNI)
 
