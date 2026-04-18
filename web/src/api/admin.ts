@@ -42,6 +42,22 @@ async function adminRequest<T>(path: string, options?: RequestInit): Promise<T> 
   return resp.json();
 }
 
+export interface CreateProviderFullRequest {
+  name: string;
+  type: string;
+  endpoint_url?: string;
+  auth_method?: string;
+  credentials: Record<string, string>;
+  default_max_context_tokens: number;
+  models: { model_id: string; display_name: string; is_enabled: boolean; max_context_tokens?: number }[];
+}
+
+export interface TestProviderResponse {
+  success: boolean;
+  models?: { id: string; name: string }[];
+  error?: string;
+}
+
 export const adminApi = {
   listProviders: () =>
     adminRequest<{ providers: Provider[] | null }>('/providers').then(r => r.providers ?? []),
@@ -51,6 +67,24 @@ export const adminApi = {
 
   updateProvider: (id: string, data: Partial<Provider>) =>
     adminRequest<Provider>(`/providers/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+
+  createProviderFull: (data: CreateProviderFullRequest) =>
+    adminRequest<Provider>('/providers', { method: 'POST', body: JSON.stringify(data) }),
+
+  testProvider: (type: string, credentials: Record<string, string>) =>
+    adminRequest<TestProviderResponse>('/providers/test', {
+      method: 'POST',
+      body: JSON.stringify({ type, credentials }),
+    }),
+
+  refreshModels: (id: string) =>
+    adminRequest<{ added: number; total_models: number }>(`/providers/${id}/refresh`, { method: 'POST' }),
+
+  setProviderEnabled: (id: string, enabled: boolean) =>
+    adminRequest<{ enabled: boolean }>(`/providers/${id}/enabled`, {
+      method: 'PUT',
+      body: JSON.stringify({ enabled }),
+    }),
 
   deleteProvider: (id: string) =>
     fetch(`${BASE_URL}/admin/providers/${id}`, { method: 'DELETE', credentials: 'include' }),
