@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/redhat/chatplatform/internal/admin"
 	"github.com/redhat/chatplatform/internal/auth"
 	"github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/pkg/api"
@@ -138,10 +139,15 @@ func (h *Handler) HandleAddMember(w http.ResponseWriter, r *http.Request) {
 	api.WriteJSON(w, http.StatusOK, map[string]string{"status": "member added"})
 }
 
-func (h *Handler) RegisterRoutes(r chi.Router) {
+func (h *Handler) RegisterRoutes(r chi.Router, userStore *admin.UserStore) {
 	r.Post("/workspaces", h.HandleCreate)
 	r.Get("/workspaces", h.HandleList)
 	r.Get("/workspaces/{id}", h.HandleGet)
 	r.Delete("/workspaces/{id}", h.HandleDelete)
+	r.Get("/workspaces/{id}/members", h.HandleListMembers)
 	r.Post("/workspaces/{id}/members", h.HandleAddMember)
+	r.Delete("/workspaces/{id}/members/{userId}", h.HandleRemoveMember)
+	r.Get("/users/search", func(w http.ResponseWriter, r *http.Request) {
+		HandleSearchUsers(w, r, userStore)
+	})
 }

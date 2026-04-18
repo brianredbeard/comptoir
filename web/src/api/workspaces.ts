@@ -7,6 +7,19 @@ export interface Workspace {
   created_at: string;
 }
 
+export interface WorkspaceMember {
+  user_id: string;
+  email: string;
+  display_name: string;
+  role: 'owner' | 'admin' | 'editor' | 'viewer';
+}
+
+export interface UserSearchResult {
+  id: string;
+  email: string;
+  display_name: string;
+}
+
 export const workspacesApi = {
   list: () =>
     fetch(`${BASE}/workspaces`, { credentials: 'include' })
@@ -19,4 +32,26 @@ export const workspacesApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
     }).then(r => r.json()),
+
+  listMembers: (workspaceId: string) =>
+    fetch(`${BASE}/workspaces/${workspaceId}/members`, { credentials: 'include' })
+      .then(r => r.json())
+      .then(r => (r.members ?? []) as WorkspaceMember[]),
+
+  addMember: (workspaceId: string, userId: string, role: string) =>
+    fetch(`${BASE}/workspaces/${workspaceId}/members`, {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user_id: userId, role }),
+    }),
+
+  removeMember: (workspaceId: string, userId: string) =>
+    fetch(`${BASE}/workspaces/${workspaceId}/members/${userId}`, {
+      method: 'DELETE', credentials: 'include',
+    }),
+
+  searchUsers: (email: string) =>
+    fetch(`${BASE}/users/search?email=${encodeURIComponent(email)}`, { credentials: 'include' })
+      .then(r => r.json())
+      .then(r => (r.users ?? []) as UserSearchResult[]),
 };

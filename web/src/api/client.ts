@@ -37,6 +37,7 @@ export interface User {
 
 export interface Conversation {
   id: string;
+  workspace_id?: string;
   title: string;
   model_id: string;
   system_prompt?: string;
@@ -94,4 +95,16 @@ export const api = {
   listModels: () =>
     request<{ models: Model[] | null }>('/models')
       .then(r => r.models ?? []),
+
+  renameConversation: (id: string, title: string) =>
+    request<{ title: string }>(`/conversations/${id}/title`, {
+      method: 'PATCH',
+      body: JSON.stringify({ title }),
+    }),
+
+  forkConversation: (id: string, fromMessageId?: string) =>
+    request<{ conversation: Conversation; message_count: number; source_id: string }>(`/conversations/${id}/fork`, {
+      method: 'POST',
+      body: JSON.stringify({ from_message_id: fromMessageId }),
+    }),
 };

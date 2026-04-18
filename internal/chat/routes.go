@@ -15,5 +15,8 @@ func (h *Handler) RegisterRoutes(r chi.Router) {
 	// Write operations — require chat:write scope
 	r.With(auth.RequireScope("chat:write")).Post("/conversations", h.HandleCreate)
 	r.With(auth.RequireScope("chat:write")).Delete("/conversations/{id}", h.HandleDelete)
+	r.With(auth.RequireScope("chat:write")).Patch("/conversations/{id}/model", h.HandleUpdateModel)
+	r.With(auth.RequireScope("chat:write")).Patch("/conversations/{id}/title", h.HandleRenameConversation)
+	r.With(auth.RequireScope("chat:write")).Post("/conversations/{id}/fork", h.HandleForkConversation)
 	r.With(auth.RequireScope("chat:write")).Put("/conversations/{id}/workspace", h.HandleMoveToWorkspace)
 }

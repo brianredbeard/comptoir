@@ -54,3 +54,35 @@ func (s *UserStore) UpdateStatus(ctx context.Context, id uuid.UUID, status strin
 func (s *UserStore) DeleteUser(ctx context.Context, id uuid.UUID) error {
 	return s.UpdateStatus(ctx, id, "deleted")
 }
+
+// SearchByEmail searches for users by email (ILIKE substring match)
+func (s *UserStore) SearchByEmail(ctx context.Context, query string, limit int) ([]*models.User, error) {
+	if len(query) < 3 {
+		return []*models.User{}, nil
+	}
+	if limit <= 0 || limit > 50 {
+		limit = 10
+	}
+
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, keycloak_sub, email, display_name, avatar_url, status, created_at, last_login_at
+		FROM users
+		WHERE email ILIKE $1 AND status = 'active'
+		ORDER BY email
+		LIMIT $2
+	`, "%"+query+"%", limit)
+	if err != nil {
+		return nil, fmt.Errorf("search users: %w", err)
+	}
+	defer rows.Close()
+
+	var users []*models.User
+	for rows.Next() {
+		u := &models.User{}
+		if err := rows.Scan(&u.ID, &u.KeycloakSub, &u.Email, &u.DisplayName, &u.AvatarURL, &u.Status, &u.CreatedAt, &u.LastLoginAt); err != nil {
+			return nil, err
+		}
+		users = append(users, u)
+	}
+	return users, rows.Err()
+}

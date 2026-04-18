@@ -20,6 +20,73 @@ func NewStore(pool *pgxpool.Pool) *Store {
 	return &Store{pool: pool}
 }
 
+// UpdateModelID changes the model for a conversation
+func (s *Store) UpdateModelID(ctx context.Context, id uuid.UUID, modelID string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE conversations SET model_id = $2 WHERE id = $1`, id, modelID)
+	return err
+}
+
+// UpdateTitle changes the title of a conversation
+func (s *Store) UpdateTitle(ctx context.Context, id uuid.UUID, title string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE conversations SET title = $2, updated_at = NOW() WHERE id = $1`, id, title)
+	return err
+}
+
+// Fork creates a new conversation with messages copied from an existing one
+func (s *Store) Fork(ctx context.Context, sourceID uuid.UUID, newOwnerID uuid.UUID, fromMessageID *uuid.UUID) (*models.Conversation, int, error) {
+	// Get source conversation
+	source, err := s.GetByID(ctx, sourceID)
+	if err != nil {
+		return nil, 0, fmt.Errorf("get source conversation: %w", err)
+	}
+
+	// Create new conversation
+	newConv := &models.Conversation{
+		OwnerID:      newOwnerID,
+		WorkspaceID:  source.WorkspaceID,
+		Title:        source.Title + " (fork)",
+		ModelID:      source.ModelID,
+		SystemPrompt: source.SystemPrompt,
+	}
+	if err := s.Create(ctx, newConv); err != nil {
+		return nil, 0, fmt.Errorf("create forked conversation: %w", err)
+	}
+
+	// Copy messages
+	var messageCount int
+	if fromMessageID != nil {
+		// Copy messages up to and including the specified message
+		tag, err := s.pool.Exec(ctx, `
+			INSERT INTO messages (conversation_id, role, content, model_id, token_count)
+			SELECT $1, role, content, model_id, token_count
+			FROM messages
+			WHERE conversation_id = $2 AND created_at <= (
+				SELECT created_at FROM messages WHERE id = $3
+			)
+			ORDER BY created_at
+		`, newConv.ID, sourceID, fromMessageID)
+		if err != nil {
+			return nil, 0, fmt.Errorf("copy messages: %w", err)
+		}
+		messageCount = int(tag.RowsAffected())
+	} else {
+		// Copy all messages
+		tag, err := s.pool.Exec(ctx, `
+			INSERT INTO messages (conversation_id, role, content, model_id, token_count)
+			SELECT $1, role, content, model_id, token_count
+			FROM messages
+			WHERE conversation_id = $2
+			ORDER BY created_at
+		`, newConv.ID, sourceID)
+		if err != nil {
+			return nil, 0, fmt.Errorf("copy messages: %w", err)
+		}
+		messageCount = int(tag.RowsAffected())
+	}
+
+	return newConv, messageCount, nil
+}
+
 // Create inserts a new conversation
 func (s *Store) Create(ctx context.Context, conv *models.Conversation) error {
 	return s.pool.QueryRow(ctx, `

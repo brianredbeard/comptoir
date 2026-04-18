@@ -3,7 +3,7 @@ import { PageSection, Spinner, Bullseye, Flex, FlexItem, MenuToggle, Select, Sel
 import { promptsApi, PromptTemplate } from '../api/prompts';
 import { useConversations } from '../hooks/useConversations';
 import { useChat } from '../hooks/useChat';
-import { ConversationList } from '../components/ConversationList';
+import { GroupedConversationList } from '../components/GroupedConversationList';
 import { MessageList } from '../components/MessageList';
 import { StreamingMessage } from '../components/StreamingMessage';
 import { ChatInput } from '../components/ChatInput';
@@ -39,6 +39,19 @@ export function ChatPage() {
   const { conversations, loading: convsLoading, create, remove, refresh } = useConversations();
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [selectedModel, setSelectedModel] = useState('default');
+
+  const handleModelChange = (modelId: string) => {
+    setSelectedModel(modelId);
+    // Update existing conversation's model if one is active
+    if (activeConvId) {
+      fetch(`/api/v1/conversations/${activeConvId}/model`, {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model_id: modelId }),
+      }).catch(console.error);
+    }
+  };
   const [prompts, setPrompts] = useState<PromptTemplate[]>([]);
   const [selectedPrompt, setSelectedPrompt] = useState<string>('');
   const [promptPickerOpen, setPromptPickerOpen] = useState(false);
@@ -51,6 +64,25 @@ export function ChatPage() {
     setActiveConvId(conv.id);
   };
 
+  const handleCreateInWorkspace = async (workspaceId: string) => {
+    const systemPrompt = prompts.find(p => p.id === selectedPrompt)?.content;
+    // Create conversation with workspace_id
+    const resp = await fetch('/api/v1/conversations', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'New Chat',
+        model_id: selectedModel,
+        system_prompt: systemPrompt,
+        workspace_id: workspaceId,
+      }),
+    });
+    const conv = await resp.json();
+    setActiveConvId(conv.id);
+    refresh();
+  };
+
   const handleDelete = async (id: string) => {
     await remove(id);
     if (activeConvId === id) {
@@ -58,13 +90,25 @@ export function ChatPage() {
     }
   };
 
+  const handleDeleteWorkspace = async (workspaceId: string) => {
+    if (!confirm('Delete this workspace? Conversations will be moved to Personal.')) return;
+    await fetch(`/api/v1/workspaces/${workspaceId}`, {
+      method: 'DELETE',
+      credentials: 'include',
+    });
+    refresh();
+  };
+
   const sidebar = (
-    <ConversationList
+    <GroupedConversationList
       conversations={conversations}
       activeId={activeConvId ?? undefined}
       onSelect={setActiveConvId}
       onCreate={handleCreate}
+      onCreateInWorkspace={handleCreateInWorkspace}
       onDelete={handleDelete}
+      onDeleteWorkspace={handleDeleteWorkspace}
+      onUpdate={refresh}
     />
   );
 
@@ -82,7 +126,7 @@ export function ChatPage() {
         <>
           <Flex style={{ padding: '0.5rem 1rem', borderBottom: '1px solid #d2d2d2' }}>
             <FlexItem>
-              <ModelPicker value={selectedModel} onChange={setSelectedModel} />
+              <ModelPicker value={selectedModel} onChange={handleModelChange} />
             </FlexItem>
           </Flex>
           <ChatPanel conversationId={activeConvId} onMessagesChange={refresh} />
@@ -92,7 +136,7 @@ export function ChatPage() {
           <div style={{ textAlign: 'center', color: '#6a6e73' }}>
             <h2>Select a conversation or start a new chat</h2>
             <div style={{ marginTop: '1rem', display: 'flex', gap: '1rem', justifyContent: 'center', flexWrap: 'wrap' }}>
-              <ModelPicker value={selectedModel} onChange={setSelectedModel} />
+              <ModelPicker value={selectedModel} onChange={handleModelChange} />
               {prompts.length > 0 && (
                 <Select
                   isOpen={promptPickerOpen}
