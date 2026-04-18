@@ -5,18 +5,37 @@ import (
 	"fmt"
 
 	ragpb "github.com/redhat/chatplatform/internal/platform/provider/gen/chatplatform/rag/v1"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 )
 
 // RAGClient wraps the gRPC RAGService client
 type RAGClient struct {
+	conn   *grpc.ClientConn
 	client ragpb.RAGServiceClient
 }
 
-// NewRAGClient creates a RAG client from an existing gRPC connection
-func (c *Client) RAG() *RAGClient {
-	return &RAGClient{
-		client: ragpb.NewRAGServiceClient(c.conn),
+// NewRAGClient creates a new RAG gRPC client with its own connection
+func NewRAGClient(addr string) (*RAGClient, error) {
+	conn, err := grpc.NewClient(addr,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to connect to RAG sidecar at %s: %w", addr, err)
 	}
+
+	return &RAGClient{
+		conn:   conn,
+		client: ragpb.NewRAGServiceClient(conn),
+	}, nil
+}
+
+// Close closes the gRPC connection
+func (r *RAGClient) Close() error {
+	if r.conn != nil {
+		return r.conn.Close()
+	}
+	return nil
 }
 
 // IngestDocument sends a document for ingestion (chunk, embed, store)

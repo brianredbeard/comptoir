@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/redhat/chatplatform/internal/platform/provider"
-	pb "github.com/redhat/chatplatform/internal/platform/provider/gen/chatplatform/provider/v1"
+	"github.com/mozilla-ai/any-llm-go/providers"
+	providerPkg "github.com/redhat/chatplatform/internal/platform/provider"
 )
 
 // BuildRAGContext retrieves relevant document chunks and formats them as context messages
-func BuildRAGContext(ctx context.Context, ragClient *provider.RAGClient, query string, workspaceID string) ([]*pb.Message, error) {
+func BuildRAGContext(ctx context.Context, ragClient *providerPkg.RAGClient, query string, workspaceID string) ([]providers.Message, error) {
 	if ragClient == nil || workspaceID == "" {
 		return nil, nil
 	}
@@ -30,10 +30,10 @@ func BuildRAGContext(ctx context.Context, ragClient *provider.RAGClient, query s
 		contextParts = append(contextParts, fmt.Sprintf("[From %s] %s", c.Filename, c.Content))
 	}
 
-	contextMsg := &pb.Message{
-		Role:    "system",
+	contextMsg := providers.Message{
+		Role:    providers.RoleSystem,
 		Content: "The following context was retrieved from relevant documents. Use it to inform your response:\n\n" + strings.Join(contextParts, "\n\n"),
 	}
 
-	return []*pb.Message{contextMsg}, nil
+	return []providers.Message{contextMsg}, nil
 }

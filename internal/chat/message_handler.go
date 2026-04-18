@@ -2,37 +2,40 @@ package chat
 
 import (
 	"encoding/json"
-	"io"
+	"errors"
 	"log/slog"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/mozilla-ai/any-llm-go/providers"
 	"github.com/redhat/chatplatform/internal/auth"
-	"github.com/redhat/chatplatform/internal/platform/provider"
+	"github.com/redhat/chatplatform/internal/platform/llm"
+	providerPkg "github.com/redhat/chatplatform/internal/platform/provider"
 	"github.com/redhat/chatplatform/internal/rebac"
-	pb "github.com/redhat/chatplatform/internal/platform/provider/gen/chatplatform/provider/v1"
 	"github.com/redhat/chatplatform/pkg/api"
 	"github.com/redhat/chatplatform/pkg/models"
 )
 
 // MessageHandler handles message endpoints
 type MessageHandler struct {
-	msgStore       *MessageStore
-	convStore      *Store
-	providerClient *provider.Client
-	checker        rebac.Checker
-	ragClient      *provider.RAGClient
+	msgStore    *MessageStore
+	convStore   *Store
+	registry    *llm.ProviderRegistry
+	checker     rebac.Checker
+	ragClient   *providerPkg.RAGClient
+	limitGetter LimitGetter
 }
 
 // NewMessageHandler creates a new message handler
-func NewMessageHandler(msgStore *MessageStore, convStore *Store, providerClient *provider.Client, checker rebac.Checker, ragClient *provider.RAGClient) *MessageHandler {
+func NewMessageHandler(msgStore *MessageStore, convStore *Store, registry *llm.ProviderRegistry, checker rebac.Checker, ragClient *providerPkg.RAGClient, limitGetter LimitGetter) *MessageHandler {
 	return &MessageHandler{
-		msgStore:       msgStore,
-		convStore:      convStore,
-		providerClient: providerClient,
-		checker:        checker,
-		ragClient:      ragClient,
+		msgStore:    msgStore,
+		convStore:   convStore,
+		registry:    registry,
+		checker:     checker,
+		ragClient:   ragClient,
+		limitGetter: limitGetter,
 	}
 }
 
@@ -88,10 +91,10 @@ func (h *MessageHandler) HandleSendMessage(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// Check sidecar availability before saving if streaming is requested
+	// Check registry availability before saving if streaming is requested
 	isStreaming := r.Header.Get("Accept") == "text/event-stream"
-	if isStreaming && h.providerClient == nil {
-		api.WriteError(w, http.StatusServiceUnavailable, "SIDECAR_UNAVAILABLE", "AI sidecar is not connected")
+	if isStreaming && h.registry == nil {
+		api.WriteError(w, http.StatusServiceUnavailable, "PROVIDER_UNAVAILABLE", "provider registry not available")
 		return
 	}
 
@@ -113,7 +116,7 @@ func (h *MessageHandler) HandleSendMessage(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// Streaming response via SSE (sidecar availability already checked above)
+	// Streaming response via SSE (registry availability already checked above)
 
 	// Build chat history
 	history, err := h.msgStore.ListByConversation(r.Context(), convID, nil, 100)
@@ -123,44 +126,63 @@ func (h *MessageHandler) HandleSendMessage(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// Convert to gRPC messages
-	grpcMessages := make([]*pb.Message, 0, len(history)+2)
+	// Check context window limit before calling provider
+	if h.limitGetter != nil {
+		if err := CheckContextLimit(r.Context(), h.limitGetter, conv.ModelID, history); err != nil {
+			var limitErr *ContextLimitError
+			if errors.As(err, &limitErr) {
+				api.WriteError(w, http.StatusBadRequest, "CONTEXT_LIMIT_EXCEEDED", limitErr.Error())
+				return
+			}
+		}
+	}
+
+	// Build any-llm-go messages from history
+	llmMessages := make([]providers.Message, 0, len(history)+2)
+
+	// Add system prompt as first message if present
+	if conv.SystemPrompt != "" {
+		llmMessages = append(llmMessages, providers.Message{
+			Role:    providers.RoleSystem,
+			Content: conv.SystemPrompt,
+		})
+	}
 
 	// Inject RAG context if workspace has documents
-	if conv.WorkspaceID != nil {
+	if conv.WorkspaceID != nil && h.ragClient != nil {
 		ragMsgs, err := BuildRAGContext(r.Context(), h.ragClient, req.Content, conv.WorkspaceID.String())
 		if err != nil {
 			slog.Warn("RAG context retrieval failed", "error", err)
-		} else if ragMsgs != nil {
-			grpcMessages = append(grpcMessages, ragMsgs...)
+		} else if len(ragMsgs) > 0 {
+			llmMessages = append(llmMessages, ragMsgs...)
 		}
 	}
 
 	for _, msg := range history {
-		grpcMessages = append(grpcMessages, &pb.Message{
+		llmMessages = append(llmMessages, providers.Message{
 			Role:    msg.Role,
 			Content: msg.Content,
 		})
 	}
 
-	// Build streaming request
-	streamReq := &pb.ChatStreamRequest{
-		Model:    conv.ModelID,
-		Messages: grpcMessages,
-	}
-	if conv.SystemPrompt != "" {
-		streamReq.SystemPrompt = &conv.SystemPrompt
-	}
-
-	// Open stream synchronously — if sidecar is down, we can return proper HTTP error
-	stream, err := h.providerClient.OpenChatStream(r.Context(), streamReq)
+	// Get provider for this model
+	provider, modelID, err := h.registry.GetProviderForModel(r.Context(), conv.ModelID)
 	if err != nil {
-		slog.Error("sidecar stream failed", "error", err)
-		api.WriteError(w, http.StatusServiceUnavailable, "SIDECAR_UNAVAILABLE", "AI sidecar is not available")
+		slog.Error("get provider failed", "error", err, "model", conv.ModelID)
+		api.WriteError(w, http.StatusServiceUnavailable, "PROVIDER_UNAVAILABLE", "provider not available")
 		return
 	}
 
-	// Sidecar responded — commit to SSE response
+	// Build streaming request
+	params := providers.CompletionParams{
+		Model:    modelID,
+		Messages: llmMessages,
+	}
+
+	// Start streaming
+	chunks, errs := provider.CompletionStream(r.Context(), params)
+
+	// Commit to SSE response
 	sse, err := NewSSEWriter(w)
 	if err != nil {
 		api.WriteError(w, http.StatusInternalServerError, "STREAM_ERROR", "streaming not supported")
@@ -169,44 +191,45 @@ func (h *MessageHandler) HandleSendMessage(w http.ResponseWriter, r *http.Reques
 
 	var fullContent string
 	var finalModel string
-	var totalTokens int
+	var promptTokens, completionTokens, totalTokens int
 
-	for {
-		chunk, err := stream.Recv()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			slog.Error("stream recv error", "error", err)
-			sse.WriteError("STREAM_ERROR", err.Error())
-			break
-		}
-
-		if chunk.Content != "" {
-			fullContent += chunk.Content
-			if err := sse.WriteToken(chunk.Content); err != nil {
+	// Consume chunks from any-llm-go provider
+	for chunk := range chunks {
+		if len(chunk.Choices) > 0 && chunk.Choices[0].Delta.Content != "" {
+			content := chunk.Choices[0].Delta.Content
+			fullContent += content
+			if err := sse.WriteToken(content); err != nil {
 				slog.Error("write SSE token failed", "error", err)
 				return
 			}
 		}
 
-		if chunk.Done {
-			if chunk.Model != nil {
-				finalModel = *chunk.Model
-			}
-			if chunk.Usage != nil {
-				totalTokens = int(chunk.Usage.TotalTokens)
-			}
-			if err := sse.WriteDone(DoneEvent{
-				Model:            finalModel,
-				PromptTokens:     int(chunk.Usage.GetPromptTokens()),
-				CompletionTokens: int(chunk.Usage.GetCompletionTokens()),
-				TotalTokens:      int(chunk.Usage.GetTotalTokens()),
-			}); err != nil {
-				slog.Error("write SSE done failed", "error", err)
-				return
-			}
+		if chunk.Model != "" {
+			finalModel = chunk.Model
 		}
+		if chunk.Usage != nil {
+			promptTokens = chunk.Usage.PromptTokens
+			completionTokens = chunk.Usage.CompletionTokens
+			totalTokens = chunk.Usage.TotalTokens
+		}
+	}
+
+	// Check for stream errors
+	if err := <-errs; err != nil {
+		slog.Error("stream error", "error", err)
+		sse.WriteError("STREAM_ERROR", err.Error())
+		return
+	}
+
+	// Send done event
+	if err := sse.WriteDone(DoneEvent{
+		Model:            finalModel,
+		PromptTokens:     promptTokens,
+		CompletionTokens: completionTokens,
+		TotalTokens:      totalTokens,
+	}); err != nil {
+		slog.Error("write SSE done failed", "error", err)
+		return
 	}
 
 	// Save assistant message

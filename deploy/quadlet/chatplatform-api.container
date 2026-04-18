@@ -15,7 +15,7 @@ Environment=CHATPLATFORM_DB_SSLMODE=disable
 Environment=CHATPLATFORM_KEYCLOAK_URL=http://chatplatform-keycloak:8080
 Environment=CHATPLATFORM_KEYCLOAK_REALM=chatplatform
 Environment=CHATPLATFORM_KEYCLOAK_CLIENT_ID=chatplatform-app
-Environment=CHATPLATFORM_SIDECAR_ADDR=chatplatform-sidecar:50052
+Environment=CHATPLATFORM_RAG_ADDR=chatplatform-sidecar:50052
 Environment=CHATPLATFORM_LISTEN_ADDR=:8080
 HealthCmd=wget -qO- http://localhost:8080/healthz || exit 1
 HealthInterval=10s

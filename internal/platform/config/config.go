@@ -13,7 +13,7 @@ type Config struct {
 	SpiceDB   SpiceDBConfig
 	Vault     VaultConfig
 	OTLP      OTLPConfig
-	Sidecar   SidecarConfig
+	RAG       RAGConfig
 	ListenAddr string
 }
 
@@ -48,7 +48,7 @@ type OTLPConfig struct {
 	Endpoint string
 }
 
-type SidecarConfig struct {
+type RAGConfig struct {
 	Addr string
 }
 
@@ -88,8 +88,8 @@ func Load() (*Config, error) {
 		OTLP: OTLPConfig{
 			Endpoint: os.Getenv("CHATPLATFORM_OTLP_ENDPOINT"),
 		},
-		Sidecar: SidecarConfig{
-			Addr: getEnvOrDefault("CHATPLATFORM_SIDECAR_ADDR", "localhost:50052"),
+		RAG: RAGConfig{
+			Addr: getEnvOrDefault("CHATPLATFORM_RAG_ADDR", "localhost:50052"),
 		},
 		ListenAddr: getEnvOrDefault("CHATPLATFORM_LISTEN_ADDR", ":8080"),
 	}

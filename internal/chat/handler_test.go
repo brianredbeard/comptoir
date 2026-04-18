@@ -31,7 +31,7 @@ func testUser() *models.User {
 }
 
 func TestHandleCreate_NoAuth(t *testing.T) {
-	handler := NewHandler(nil, nil, nil)
+	handler := NewHandler(nil, nil, nil, nil /* model lister not needed - testing auth only */)
 	r := setupTestRouter(handler)
 
 	body := `{"title": "Test", "model_id": "gpt-4"}`
@@ -43,7 +43,7 @@ func TestHandleCreate_NoAuth(t *testing.T) {
 }
 
 func TestHandleGet_InvalidID(t *testing.T) {
-	handler := NewHandler(nil, nil, nil)
+	handler := NewHandler(nil, nil, nil, nil /* model lister not needed for these tests */)
 	r := setupTestRouter(handler)
 
 	req := httptest.NewRequest("GET", "/api/v1/conversations/not-a-uuid", nil)
@@ -55,7 +55,7 @@ func TestHandleGet_InvalidID(t *testing.T) {
 }
 
 func TestHandleListModels_NoSidecar(t *testing.T) {
-	handler := NewHandler(nil, nil, nil)
+	handler := NewHandler(nil, nil, nil, nil /* model lister not needed for these tests */)
 	r := setupTestRouter(handler)
 
 	req := httptest.NewRequest("GET", "/api/v1/models", nil)

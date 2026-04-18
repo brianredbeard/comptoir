@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -9,27 +10,41 @@ import (
 	"github.com/google/uuid"
 	"github.com/redhat/chatplatform/internal/audit"
 	"github.com/redhat/chatplatform/internal/auth"
-	"github.com/redhat/chatplatform/internal/platform/provider"
+	"github.com/redhat/chatplatform/internal/platform/llm"
 	"github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/pkg/api"
 	"github.com/redhat/chatplatform/pkg/models"
 )
 
+// ModelLister retrieves enabled models for the model picker
+type ModelLister interface {
+	ListEnabledModels(ctx context.Context) ([]*EnabledModelResponse, error)
+}
+
+// EnabledModelResponse represents a model for the model picker endpoint
+type EnabledModelResponse struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Provider string `json:"provider"`
+}
+
 // Handler handles conversation endpoints
 type Handler struct {
-	store          *Store
-	providerClient *provider.Client
-	checker        rebac.Checker
+	store       *Store
+	registry    *llm.ProviderRegistry
+	checker     rebac.Checker
+	modelLister ModelLister
 }
 
 // NewHandler creates a new chat handler
-func NewHandler(store *Store, providerClient *provider.Client, checker rebac.Checker) *Handler {
-	return &Handler{store: store, providerClient: providerClient, checker: checker}
+func NewHandler(store *Store, registry *llm.ProviderRegistry, checker rebac.Checker, modelLister ModelLister) *Handler {
+	return &Handler{store: store, registry: registry, checker: checker, modelLister: modelLister}
 }
 
 // CreateConversationRequest is the request body for creating a conversation
 type CreateConversationRequest struct {
 	Title        string          `json:"title"`
+	WorkspaceID  *string         `json:"workspace_id,omitempty"`
 	ModelID      string          `json:"model_id"`
 	SystemPrompt string          `json:"system_prompt,omitempty"`
 	Metadata     json.RawMessage `json:"metadata,omitempty"`
@@ -49,8 +64,19 @@ func (h *Handler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var workspaceID *uuid.UUID
+	if req.WorkspaceID != nil && *req.WorkspaceID != "" {
+		parsed, err := uuid.Parse(*req.WorkspaceID)
+		if err != nil {
+			api.WriteError(w, http.StatusBadRequest, "INVALID_WORKSPACE_ID", "invalid workspace_id")
+			return
+		}
+		workspaceID = &parsed
+	}
+
 	conv := &models.Conversation{
 		OwnerID:      user.ID,
+		WorkspaceID:  workspaceID,
 		Title:        req.Title,
 		ModelID:      req.ModelID,
 		SystemPrompt: req.SystemPrompt,
@@ -255,19 +281,172 @@ func (h *Handler) HandleDelete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// HandleListModels lists available models from the sidecar
-func (h *Handler) HandleListModels(w http.ResponseWriter, r *http.Request) {
-	if h.providerClient == nil {
-		api.WriteJSON(w, http.StatusOK, map[string]interface{}{"models": []interface{}{}})
+// HandleRenameConversation updates the conversation title
+func (h *Handler) HandleRenameConversation(w http.ResponseWriter, r *http.Request) {
+	user := auth.UserFromContext(r.Context())
+	if user == nil {
+		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
 
-	models, err := h.providerClient.ListModels(r.Context())
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
-		slog.Warn("list models failed (sidecar may be down)", "error", err)
+		api.WriteError(w, http.StatusBadRequest, "INVALID_ID", "invalid conversation ID")
+		return
+	}
+
+	var body struct {
+		Title string `json:"title"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Title == "" {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_BODY", "title is required")
+		return
+	}
+
+	// ReBAC check — need edit permission
+	if h.checker != nil {
+		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
+			ResourceType: "conversation",
+			ResourceID:   id.String(),
+			Permission:   "edit",
+			SubjectType:  "user",
+			SubjectID:    user.ID.String(),
+		})
+		if err != nil || !allowed {
+			api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "conversation not found")
+			return
+		}
+	}
+
+	if err := h.store.UpdateTitle(r.Context(), id, body.Title); err != nil {
+		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to update title")
+		return
+	}
+
+	api.WriteJSON(w, http.StatusOK, map[string]string{"title": body.Title})
+}
+
+// HandleForkConversation creates a new conversation with copied messages
+func (h *Handler) HandleForkConversation(w http.ResponseWriter, r *http.Request) {
+	user := auth.UserFromContext(r.Context())
+	if user == nil {
+		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
+		return
+	}
+
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_ID", "invalid conversation ID")
+		return
+	}
+
+	var body struct {
+		FromMessageID *string `json:"from_message_id"`
+	}
+	json.NewDecoder(r.Body).Decode(&body)
+
+	// ReBAC check — need view permission on source
+	if h.checker != nil {
+		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
+			ResourceType: "conversation",
+			ResourceID:   id.String(),
+			Permission:   "view",
+			SubjectType:  "user",
+			SubjectID:    user.ID.String(),
+		})
+		if err != nil || !allowed {
+			api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "conversation not found")
+			return
+		}
+	}
+
+	var fromMsgID *uuid.UUID
+	if body.FromMessageID != nil && *body.FromMessageID != "" {
+		parsed, err := uuid.Parse(*body.FromMessageID)
+		if err != nil {
+			api.WriteError(w, http.StatusBadRequest, "INVALID_MESSAGE_ID", "invalid from_message_id")
+			return
+		}
+		fromMsgID = &parsed
+	}
+
+	forkedConv, messageCount, err := h.store.Fork(r.Context(), id, user.ID, fromMsgID)
+	if err != nil {
+		slog.Error("fork conversation failed", "error", err, "source_id", id)
+		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to fork conversation")
+		return
+	}
+
+	// Write owner relationship to SpiceDB for the new conversation
+	if h.checker != nil {
+		if err := h.checker.WriteRelationships(r.Context(), []rebac.RelationshipUpdate{
+			{
+				Operation:    rebac.RelationshipCreate,
+				ResourceType: "conversation",
+				ResourceID:   forkedConv.ID.String(),
+				Relation:     "owner",
+				SubjectType:  "user",
+				SubjectID:    user.ID.String(),
+			},
+		}); err != nil {
+			slog.Error("SpiceDB write failed for forked conversation", "error", err)
+			h.store.DeleteByID(r.Context(), forkedConv.ID)
+			api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to set permissions")
+			return
+		}
+	}
+
+	audit.LogEvent(r.Context(), user.ID.String(), "user", "conversation.fork", "conversation", forkedConv.ID.String())
+	api.WriteJSON(w, http.StatusCreated, map[string]interface{}{
+		"conversation":   forkedConv,
+		"message_count":  messageCount,
+		"source_id":      id.String(),
+	})
+}
+
+// HandleUpdateModel updates the model for a conversation
+func (h *Handler) HandleUpdateModel(w http.ResponseWriter, r *http.Request) {
+	user := auth.UserFromContext(r.Context())
+	if user == nil {
+		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
+		return
+	}
+
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_ID", "invalid conversation ID")
+		return
+	}
+
+	var body struct {
+		ModelID string `json:"model_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ModelID == "" {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_BODY", "model_id is required")
+		return
+	}
+
+	if err := h.store.UpdateModelID(r.Context(), id, body.ModelID); err != nil {
+		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to update model")
+		return
+	}
+
+	api.WriteJSON(w, http.StatusOK, map[string]string{"model_id": body.ModelID})
+}
+
+// HandleListModels returns enabled models from the provider_models allowlist
+func (h *Handler) HandleListModels(w http.ResponseWriter, r *http.Request) {
+	if h.modelLister == nil {
 		api.WriteJSON(w, http.StatusOK, map[string]interface{}{"models": []interface{}{}})
 		return
 	}
 
-	api.WriteJSON(w, http.StatusOK, map[string]interface{}{"models": models})
+	enabled, err := h.modelLister.ListEnabledModels(r.Context())
+	if err != nil {
+		slog.Warn("list enabled models failed", "error", err)
+		api.WriteJSON(w, http.StatusOK, map[string]interface{}{"models": []interface{}{}})
+		return
+	}
+
+	api.WriteJSON(w, http.StatusOK, map[string]interface{}{"models": enabled})
 }

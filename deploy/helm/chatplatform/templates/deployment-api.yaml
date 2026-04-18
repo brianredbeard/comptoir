@@ -53,7 +53,7 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.keycloak.existingSecret }}
                   key: {{ .Values.keycloak.secretKey }}
-            - name: CHATPLATFORM_SIDECAR_ADDR
+            - name: CHATPLATFORM_RAG_ADDR
               value: "{{ .Release.Name }}-sidecar:{{ .Values.sidecar.port }}"
             {{- if .Values.otlp.enabled }}
             - name: CHATPLATFORM_OTLP_ENDPOINT

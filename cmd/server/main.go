@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/joho/godotenv"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
@@ -30,7 +31,9 @@ import (
 	"github.com/redhat/chatplatform/internal/platform/db"
 	"github.com/redhat/chatplatform/internal/platform/openapi"
 	appOtel "github.com/redhat/chatplatform/internal/platform/otel"
+	"github.com/redhat/chatplatform/internal/platform/llm"
 	"github.com/redhat/chatplatform/internal/platform/provider"
+	"github.com/redhat/chatplatform/internal/platform/vault"
 	"github.com/redhat/chatplatform/pkg/api"
 	"github.com/redhat/chatplatform/pkg/models"
 )
@@ -48,6 +51,10 @@ func main() {
 func run(logger *slog.Logger) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+
+	// Load .env.dev if present — Overload ensures file values win over stale shell env vars.
+	// In production, .env.dev won't exist and this is a silent no-op.
+	_ = godotenv.Overload(".env.dev")
 
 	// Load configuration
 	cfg, err := config.Load()
@@ -179,13 +186,13 @@ func run(logger *slog.Logger) error {
 	patHandler := auth.NewPATHandler(patStore)
 	authMiddleware := auth.Middleware(sessions, userStore, oidcProvider, patStore)
 
-	// Set up provider client (sidecar connection)
-	providerClient, err := provider.NewClient(cfg.Sidecar.Addr)
-	if err != nil {
-		slog.Warn("sidecar connection failed (sidecar may not be running)", "error", err)
+	// Set up Vault client (optional — falls back to encrypted DB)
+	vaultClient, err := vault.NewClient(cfg.Vault.Addr, cfg.Vault.Token)
+	if err != nil && cfg.Vault.Addr != "" {
+		slog.Error("vault configured but unreachable (will use encrypted DB fallback)", "error", err, "addr", cfg.Vault.Addr)
 	}
-	if providerClient != nil {
-		defer providerClient.Close()
+	if vaultClient != nil {
+		defer vaultClient.Close()
 	}
 
 	// Set up audit logger
@@ -193,15 +200,28 @@ func run(logger *slog.Logger) error {
 	auditLogger := audit.NewLogger(auditStoreGlobal, 1000)
 	defer auditLogger.Close()
 
+	// Set up provider registry for chat (any-llm-go)
+	providerRegistry := llm.NewRegistry(pool.Pool, vaultClient)
+
+	// Set up RAG client (separate gRPC connection to Python sidecar)
+	var ragClient *provider.RAGClient
+	if cfg.RAG.Addr != "" {
+		ragClient, err = provider.NewRAGClient(cfg.RAG.Addr)
+		if err != nil {
+			slog.Warn("RAG sidecar connection failed (RAG features disabled)", "error", err)
+		}
+		if ragClient != nil {
+			defer ragClient.Close()
+		}
+	}
+
 	// Set up chat module
 	chatStore := chat.NewStore(pool.Pool)
 	msgStore := chat.NewMessageStore(pool.Pool)
-	chatHandler := chat.NewHandler(chatStore, providerClient, rebacClient)
-	var chatRAGClient *provider.RAGClient
-	if providerClient != nil {
-		chatRAGClient = providerClient.RAG()
-	}
-	msgHandler := chat.NewMessageHandler(msgStore, chatStore, providerClient, rebacClient, chatRAGClient)
+	modelLister := chat.NewDBModelLister(pool.Pool)
+	chatHandler := chat.NewHandler(chatStore, providerRegistry, rebacClient, modelLister)
+	modelLimitStore := admin.NewModelStore(pool.Pool)
+	msgHandler := chat.NewMessageHandler(msgStore, chatStore, providerRegistry, rebacClient, ragClient, modelLimitStore)
 
 	// API routes
 	r.Route("/api/v1", func(r chi.Router) {
@@ -228,17 +248,16 @@ func run(logger *slog.Logger) error {
 
 			// Documents
 			docStore := documents.NewStore(pool.Pool)
-			var ragClient *provider.RAGClient
-			if providerClient != nil {
-				ragClient = providerClient.RAG()
-			}
 			docHandler := documents.NewHandler(docStore, rebacClient, ragClient)
 			docHandler.RegisterRoutes(r)
+
+			// User store (needed by workspace member search)
+			adminUserStore := admin.NewUserStore(pool.Pool)
 
 			// Workspaces
 			collabStore := collab.NewStore(pool.Pool)
 			collabHandler := collab.NewHandler(collabStore, rebacClient)
-			collabHandler.RegisterRoutes(r)
+			collabHandler.RegisterRoutes(r, adminUserStore)
 
 			// Prompts
 			promptStore := prompts.NewStore(pool.Pool)
@@ -247,9 +266,10 @@ func run(logger *slog.Logger) error {
 
 			// Admin endpoints
 			providerStore := admin.NewProviderStore(pool.Pool)
-			adminUserStore := admin.NewUserStore(pool.Pool)
+			modelStore := admin.NewModelStore(pool.Pool)
 			configStore := admin.NewConfigStore(pool.Pool)
-			adminHandler := admin.NewHandler(providerStore, adminUserStore, auditStoreGlobal, configStore)
+			wizardHandler := admin.NewWizardHandler(providerRegistry)
+			adminHandler := admin.NewHandler(providerStore, modelStore, adminUserStore, auditStoreGlobal, configStore, wizardHandler, vaultClient)
 			adminHandler.RegisterRoutes(r)
 		})
 	})
