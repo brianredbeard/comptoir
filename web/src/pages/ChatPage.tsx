@@ -4,13 +4,18 @@ import { promptsApi, PromptTemplate } from '../api/prompts';
 import { useConversations } from '../hooks/useConversations';
 import { useChat } from '../hooks/useChat';
 import { GroupedConversationList } from '../components/GroupedConversationList';
+import { ContextIndicator } from '../components/ContextIndicator';
 import { MessageList } from '../components/MessageList';
 import { StreamingMessage } from '../components/StreamingMessage';
 import { ChatInput } from '../components/ChatInput';
 import { ModelPicker } from '../components/ModelPicker';
 import { Layout } from '../components/Layout';
 
-function ChatPanel({ conversationId, onMessagesChange }: { conversationId: string; onMessagesChange: () => void }) {
+function ChatPanel({ conversationId, onMessagesChange, refreshUsageFn }: {
+  conversationId: string;
+  onMessagesChange: () => void;
+  refreshUsageFn?: () => Promise<void>;
+}) {
   const { messages, streamingContent, isStreaming, loadMessages, sendMessage } = useChat({
     conversationId,
     onMessagesChange,
@@ -23,14 +28,34 @@ function ChatPanel({ conversationId, onMessagesChange }: { conversationId: strin
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, streamingContent]);
 
+  const handleInsert = async (content: string, role: string): Promise<void> => {
+    await fetch(`/api/v1/conversations/${conversationId}/messages/insert`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content, role }),
+    });
+    loadMessages();
+    onMessagesChange();
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       <PageSection isFilled style={{ overflowY: 'auto', flex: 1 }}>
-        <MessageList messages={messages} />
+        <MessageList
+          messages={messages}
+          conversationId={conversationId}
+          onUpdate={onMessagesChange}
+          onRefreshUsage={refreshUsageFn}
+        />
         <StreamingMessage content={streamingContent} isStreaming={isStreaming} />
         <div ref={messagesEndRef} />
       </PageSection>
-      <ChatInput onSend={sendMessage} disabled={isStreaming} />
+      <ChatInput
+        onSend={sendMessage}
+        onInsert={handleInsert}
+        disabled={isStreaming}
+      />
     </div>
   );
 }
@@ -39,6 +64,7 @@ export function ChatPage() {
   const { conversations, loading: convsLoading, create, remove, refresh } = useConversations();
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [selectedModel, setSelectedModel] = useState('default');
+  const [refreshUsage, setRefreshUsage] = useState<(() => Promise<void>) | null>(null);
 
   const handleModelChange = (modelId: string) => {
     setSelectedModel(modelId);
@@ -124,12 +150,19 @@ export function ChatPage() {
     <Layout sidebar={sidebar}>
       {activeConvId ? (
         <>
-          <Flex style={{ padding: '0.5rem 1rem', borderBottom: '1px solid #d2d2d2' }}>
-            <FlexItem>
-              <ModelPicker value={selectedModel} onChange={handleModelChange} />
-            </FlexItem>
-          </Flex>
-          <ChatPanel conversationId={activeConvId} onMessagesChange={refresh} />
+          <div style={{ borderBottom: '1px solid #d2d2d2' }}>
+            <Flex style={{ padding: '0.5rem 1rem' }}>
+              <FlexItem>
+                <ModelPicker value={selectedModel} onChange={handleModelChange} />
+              </FlexItem>
+            </Flex>
+            <ContextIndicator
+              conversationId={activeConvId}
+              onRefresh={refresh}
+              onRefreshUsage={(fn) => setRefreshUsage(() => fn)}
+            />
+          </div>
+          <ChatPanel conversationId={activeConvId} onMessagesChange={refresh} refreshUsageFn={refreshUsage ?? undefined} />
         </>
       ) : (
         <Bullseye>

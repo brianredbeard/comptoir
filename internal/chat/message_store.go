@@ -38,7 +38,7 @@ func (s *MessageStore) ListByConversation(ctx context.Context, conversationID uu
 	query := `
 		SELECT id, conversation_id, role, content, token_count, model_id, tool_calls, parent_id, created_at
 		FROM messages
-		WHERE conversation_id = $1
+		WHERE conversation_id = $1 AND deleted_at IS NULL
 		ORDER BY created_at ASC
 		LIMIT $2
 	`
@@ -61,4 +61,33 @@ func (s *MessageStore) ListByConversation(ctx context.Context, conversationID uu
 	}
 
 	return msgs, rows.Err()
+}
+
+// BelongsToConversation checks if a message belongs to a conversation
+func (s *MessageStore) BelongsToConversation(ctx context.Context, messageID, conversationID uuid.UUID) (bool, error) {
+	var msgConvID uuid.UUID
+	err := s.pool.QueryRow(ctx, `SELECT conversation_id FROM messages WHERE id = $1`, messageID).Scan(&msgConvID)
+	if err != nil {
+		return false, err
+	}
+	return msgConvID == conversationID, nil
+}
+
+// SoftDelete marks a message as deleted
+func (s *MessageStore) SoftDelete(ctx context.Context, id uuid.UUID) error {
+	_, err := s.pool.Exec(ctx, `UPDATE messages SET deleted_at = NOW() WHERE id = $1`, id)
+	return err
+}
+
+// GetConversationUsage returns token usage for a conversation
+func (s *MessageStore) GetConversationUsage(ctx context.Context, conversationID uuid.UUID) (int, error) {
+	var totalTokens int
+	err := s.pool.QueryRow(ctx, `
+		SELECT
+			COALESCE(SUM(token_count), 0) +
+			COALESCE(SUM(CASE WHEN token_count IS NULL THEN LENGTH(content) / 4 ELSE 0 END), 0)
+		FROM messages
+		WHERE conversation_id = $1 AND deleted_at IS NULL
+	`, conversationID).Scan(&totalTokens)
+	return totalTokens, err
 }

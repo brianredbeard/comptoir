@@ -107,4 +107,19 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ from_message_id: fromMessageId }),
     }),
+
+  deleteMessage: (conversationId: string, messageId: string) =>
+    fetch(`${BASE_URL}/conversations/${conversationId}/messages/${messageId}`, {
+      method: 'DELETE',
+      credentials: 'include',
+    }),
+
+  insertMessage: (conversationId: string, content: string, role: string) =>
+    request<Message>(`/conversations/${conversationId}/messages/insert`, {
+      method: 'POST',
+      body: JSON.stringify({ content, role }),
+    }),
+
+  getConversationUsage: (conversationId: string) =>
+    request<{ used_tokens: number; limit: number; model: string }>(`/conversations/${conversationId}/usage`),
 };

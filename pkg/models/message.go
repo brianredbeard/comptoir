@@ -18,4 +18,5 @@ type Message struct {
 	ToolCalls      json.RawMessage `json:"tool_calls,omitempty" db:"tool_calls"`
 	ParentID       *uuid.UUID     `json:"parent_id,omitempty" db:"parent_id"`
 	CreatedAt      time.Time      `json:"created_at" db:"created_at"`
+	DeletedAt      *time.Time     `json:"deleted_at,omitempty" db:"deleted_at"`
 }
