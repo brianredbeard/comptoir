@@ -6,13 +6,19 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redhat/chatplatform/pkg/models"
 )
 
+// UserPoolInterface abstracts pgxpool for testing
+type UserPoolInterface interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
 // UserStore handles user persistence
 type UserStore struct {
-	pool *pgxpool.Pool
+	pool UserPoolInterface
 }
 
 // NewUserStore creates a new user store

@@ -1,6 +1,7 @@
 package collab
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -8,19 +9,31 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/redhat/chatplatform/internal/admin"
+	appAudit "github.com/redhat/chatplatform/internal/audit"
 	"github.com/redhat/chatplatform/internal/auth"
 	"github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/pkg/api"
 	"github.com/redhat/chatplatform/pkg/models"
 )
 
-type Handler struct {
-	store   *Store
-	checker rebac.Checker
+// StoreInterface defines workspace store methods
+type StoreInterface interface {
+	Create(ctx context.Context, ws *models.Workspace) error
+	GetByID(ctx context.Context, id uuid.UUID) (*models.Workspace, error)
+	GetByIDs(ctx context.Context, ids []uuid.UUID) ([]*models.Workspace, error)
+	GetPersonalWorkspace(ctx context.Context, userID uuid.UUID) (*models.Workspace, error)
+	Delete(ctx context.Context, id uuid.UUID) error
+	Update(ctx context.Context, id uuid.UUID, name, description string) error
 }
 
-func NewHandler(store *Store, checker rebac.Checker) *Handler {
-	return &Handler{store: store, checker: checker}
+type Handler struct {
+	store     StoreInterface
+	checker   rebac.Checker
+	userStore *admin.UserStore
+}
+
+func NewHandler(store StoreInterface, checker rebac.Checker, userStore *admin.UserStore) *Handler {
+	return &Handler{store: store, checker: checker, userStore: userStore}
 }
 
 func (h *Handler) HandleCreate(w http.ResponseWriter, r *http.Request) {
@@ -100,6 +113,12 @@ func (h *Handler) HandleGet(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) HandleDelete(w http.ResponseWriter, r *http.Request) {
+	user := auth.UserFromContext(r.Context())
+	if user == nil {
+		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
+		return
+	}
+
 	id, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		api.WriteError(w, http.StatusBadRequest, "INVALID_ID", "invalid workspace ID")
@@ -109,7 +128,59 @@ func (h *Handler) HandleDelete(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to delete workspace")
 		return
 	}
+
+	appAudit.LogEvent(r.Context(), user.ID.String(), "user", "workspace.delete", "workspace", id.String())
+
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) HandleUpdate(w http.ResponseWriter, r *http.Request) {
+	user := auth.UserFromContext(r.Context())
+	if user == nil {
+		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
+		return
+	}
+
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_ID", "invalid workspace ID")
+		return
+	}
+
+	var req struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_BODY", "invalid request body")
+		return
+	}
+
+	// Check user has manage permission
+	if h.checker != nil {
+		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
+			ResourceType: "workspace",
+			ResourceID:   id.String(),
+			Permission:   "manage",
+			SubjectType:  "user",
+			SubjectID:    user.ID.String(),
+		})
+		if err != nil || !allowed {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "manage permission required")
+			return
+		}
+	}
+
+	if err := h.store.Update(r.Context(), id, req.Name, req.Description); err != nil {
+		slog.Error("update workspace failed", "error", err, "workspace_id", id)
+		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to update workspace")
+		return
+	}
+
+	appAudit.LogEvent(r.Context(), user.ID.String(), "user", "workspace.update", "workspace", id.String())
+
+	ws, _ := h.store.GetByID(r.Context(), id)
+	api.WriteJSON(w, http.StatusOK, ws)
 }
 
 type AddMemberRequest struct {
@@ -143,6 +214,7 @@ func (h *Handler) RegisterRoutes(r chi.Router, userStore *admin.UserStore) {
 	r.Post("/workspaces", h.HandleCreate)
 	r.Get("/workspaces", h.HandleList)
 	r.Get("/workspaces/{id}", h.HandleGet)
+	r.Put("/workspaces/{id}", h.HandleUpdate)
 	r.Delete("/workspaces/{id}", h.HandleDelete)
 	r.Get("/workspaces/{id}/members", h.HandleListMembers)
 	r.Post("/workspaces/{id}/members", h.HandleAddMember)

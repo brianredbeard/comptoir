@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -13,15 +14,59 @@ import (
 	"github.com/redhat/chatplatform/internal/audit"
 	"github.com/redhat/chatplatform/internal/auth"
 	"github.com/redhat/chatplatform/pkg/api"
+	"github.com/redhat/chatplatform/pkg/models"
 )
 
 // Handler handles admin API endpoints
+// ProviderStoreInterface defines provider store methods
+type ProviderStoreInterface interface {
+	List(ctx context.Context) ([]*ModelProvider, error)
+	GetByID(ctx context.Context, id uuid.UUID) (*ModelProvider, error)
+	Create(ctx context.Context, p *ModelProvider) error
+	CreateFull(ctx context.Context, p *ModelProvider, encryptedCreds []byte) error
+	Update(ctx context.Context, p *ModelProvider) error
+	Delete(ctx context.Context, id uuid.UUID) error
+	SetEnabled(ctx context.Context, id uuid.UUID, enabled bool) error
+	GetCredentials(ctx context.Context, id uuid.UUID, vaultGetter VaultReader) (map[string]string, error)
+}
+
+// ModelStoreInterface defines model store methods
+type ModelStoreInterface interface {
+	ListModels(ctx context.Context, providerID uuid.UUID) ([]*ProviderModel, error)
+	CreateModels(ctx context.Context, providerID uuid.UUID, models []ModelConfig) error
+	RefreshModels(ctx context.Context, providerID uuid.UUID, discovered []ModelConfig, providerType ...string) (int, error)
+	ListEnabledModels(ctx context.Context) ([]*EnabledModel, error)
+	GetModelLimit(ctx context.Context, providerName, modelID string) (int, error)
+	UpdateModel(ctx context.Context, providerID uuid.UUID, modelID string, displayName string, maxContextTokens *int, isEnabled bool) error
+}
+
+// UserStoreInterface defines user store methods
+type UserStoreInterface interface {
+	ListUsers(ctx context.Context) ([]*models.User, error)
+	UpdateStatus(ctx context.Context, id uuid.UUID, status string) error
+	DeleteUser(ctx context.Context, id uuid.UUID) error
+	GetByIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]*models.User, error)
+	SearchByEmail(ctx context.Context, query string, limit int) ([]*models.User, error)
+}
+
+// ConfigStoreInterface defines config store methods
+type ConfigStoreInterface interface {
+	Get(ctx context.Context, key string) (*SystemConfig, error)
+	Set(ctx context.Context, key string, value json.RawMessage, updatedBy uuid.UUID) error
+	Delete(ctx context.Context, key string) error
+}
+
+// AuditStoreInterface defines audit query methods
+type AuditStoreInterface interface {
+	Query(ctx context.Context, filter audit.QueryFilter) ([]*audit.Event, error)
+}
+
 type Handler struct {
-	providers   *ProviderStore
-	models      *ModelStore
-	users       *UserStore
-	auditStore  *audit.Store
-	configStore *ConfigStore
+	providers   ProviderStoreInterface
+	models      ModelStoreInterface
+	users       UserStoreInterface
+	auditStore  AuditStoreInterface
+	configStore ConfigStoreInterface
 	wizard      *WizardHandler
 	vaultClient VaultClient
 }
@@ -43,7 +88,7 @@ type VaultClient interface {
 }
 
 // NewHandler creates a new admin handler
-func NewHandler(providers *ProviderStore, models *ModelStore, users *UserStore, auditStore *audit.Store, configStore *ConfigStore, wizard *WizardHandler, vaultClient VaultClient) *Handler {
+func NewHandler(providers ProviderStoreInterface, models ModelStoreInterface, users UserStoreInterface, auditStore AuditStoreInterface, configStore ConfigStoreInterface, wizard *WizardHandler, vaultClient VaultClient) *Handler {
 	return &Handler{
 		providers:   providers,
 		models:      models,
@@ -356,7 +401,7 @@ func (h *Handler) HandleRefreshModels(w http.ResponseWriter, r *http.Request) {
 		discovered[i] = ModelConfig{ModelID: id, DisplayName: id}
 	}
 
-	added, err := h.models.RefreshModels(r.Context(), id, discovered)
+	added, err := h.models.RefreshModels(r.Context(), id, discovered, provider.Type)
 	if err != nil {
 		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to refresh models")
 		return
@@ -406,25 +451,21 @@ func (h *Handler) HandleListProviderModels(w http.ResponseWriter, r *http.Reques
 
 // RegisterRoutes mounts admin routes with admin-only middleware
 func (h *Handler) RegisterRoutes(r chi.Router) {
-	r.Route("/admin", func(r chi.Router) {
-		r.Use(AdminOnly)
+	r.With(AdminOnly).Get("/admin/providers", h.HandleListProviders)
+	r.With(AdminOnly).Post("/admin/providers", h.HandleCreateProviderFull)
+	r.With(AdminOnly).Put("/admin/providers/{id}", h.HandleUpdateProvider)
+	r.With(AdminOnly).Delete("/admin/providers/{id}", h.HandleDeleteProvider)
+	r.With(AdminOnly).Post("/admin/providers/test", h.wizard.HandleTestProvider)
+	r.With(AdminOnly).Post("/admin/providers/{id}/refresh", h.HandleRefreshModels)
+	r.With(AdminOnly).Put("/admin/providers/{id}/enabled", h.HandleSetProviderEnabled)
+	r.With(AdminOnly).Get("/admin/providers/{id}/models", h.HandleListProviderModels)
 
-		r.Get("/providers", h.HandleListProviders)
-		r.Post("/providers", h.HandleCreateProviderFull)
-		r.Put("/providers/{id}", h.HandleUpdateProvider)
-		r.Delete("/providers/{id}", h.HandleDeleteProvider)
-		r.Post("/providers/test", h.wizard.HandleTestProvider)
-		r.Post("/providers/{id}/refresh", h.HandleRefreshModels)
-		r.Put("/providers/{id}/enabled", h.HandleSetProviderEnabled)
-		r.Get("/providers/{id}/models", h.HandleListProviderModels)
+	r.With(AdminOnly).Get("/admin/users", h.HandleListUsers)
+	r.With(AdminOnly).Post("/admin/users/{id}/suspend", h.HandleSuspendUser)
+	r.With(AdminOnly).Post("/admin/users/{id}/activate", h.HandleActivateUser)
+	r.With(AdminOnly).Delete("/admin/users/{id}", h.HandleDeleteUser)
+	r.With(AdminOnly).Get("/admin/audit", h.HandleQueryAudit)
 
-		r.Get("/users", h.HandleListUsers)
-		r.Post("/users/{id}/suspend", h.HandleSuspendUser)
-		r.Post("/users/{id}/activate", h.HandleActivateUser)
-		r.Delete("/users/{id}", h.HandleDeleteUser)
-		r.Get("/audit", h.HandleQueryAudit)
-
-		r.Get("/system/{key}", h.HandleGetConfig)
-		r.Put("/system/{key}", h.HandleSetConfig)
-	})
+	r.With(AdminOnly).Get("/admin/system/{key}", h.HandleGetConfig)
+	r.With(AdminOnly).Put("/admin/system/{key}", h.HandleSetConfig)
 }

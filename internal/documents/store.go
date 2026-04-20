@@ -6,12 +6,20 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redhat/chatplatform/pkg/models"
 )
 
+// PoolInterface abstracts pgxpool for testing
+type PoolInterface interface {
+	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
 type Store struct {
-	pool *pgxpool.Pool
+	pool PoolInterface
 }
 
 func NewStore(pool *pgxpool.Pool) *Store {

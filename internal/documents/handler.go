@@ -1,6 +1,7 @@
 package documents
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"net/http"
@@ -9,19 +10,32 @@ import (
 	"github.com/google/uuid"
 	"github.com/redhat/chatplatform/internal/audit"
 	"github.com/redhat/chatplatform/internal/auth"
-	"github.com/redhat/chatplatform/internal/platform/provider"
 	"github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/pkg/api"
 	"github.com/redhat/chatplatform/pkg/models"
 )
 
-type Handler struct {
-	store      *Store
-	checker    rebac.Checker
-	ragClient  *provider.RAGClient
+// StoreInterface defines document store methods
+type StoreInterface interface {
+	Create(ctx context.Context, doc *models.Document) error
+	GetByID(ctx context.Context, id uuid.UUID) (*models.Document, error)
+	ListByWorkspace(ctx context.Context, wsID uuid.UUID) ([]*models.Document, error)
+	UpdateStatus(ctx context.Context, id uuid.UUID, status string, chunkCount int) error
+	Delete(ctx context.Context, id uuid.UUID) error
 }
 
-func NewHandler(store *Store, checker rebac.Checker, ragClient *provider.RAGClient) *Handler {
+// RAGClientInterface defines RAG operations
+type RAGClientInterface interface {
+	IngestDocument(ctx context.Context, docID, filename string, content []byte, mimeType string) (int32, error)
+}
+
+type Handler struct {
+	store      StoreInterface
+	checker    rebac.Checker
+	ragClient  RAGClientInterface
+}
+
+func NewHandler(store StoreInterface, checker rebac.Checker, ragClient RAGClientInterface) *Handler {
 	return &Handler{store: store, checker: checker, ragClient: ragClient}
 }
 

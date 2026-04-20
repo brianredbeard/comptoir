@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redhat/chatplatform/internal/platform/vault"
 )
@@ -44,8 +46,15 @@ type CreateProviderRequest struct {
 }
 
 // ModelStore handles provider_models persistence
+// ModelPool abstracts pgxpool for testing
+type ModelPool interface {
+	Exec(ctx context.Context, sql string, arguments ...interface{}) (pgconn.CommandTag, error)
+	QueryRow(ctx context.Context, sql string, args ...interface{}) pgx.Row
+	Query(ctx context.Context, sql string, args ...interface{}) (pgx.Rows, error)
+}
+
 type ModelStore struct {
-	pool *pgxpool.Pool
+	pool ModelPool
 }
 
 // NewModelStore creates a new model store
@@ -152,15 +161,25 @@ func (s *ModelStore) GetModelLimit(ctx context.Context, providerName, modelID st
 	return 32768, nil // fallback default
 }
 
-// RefreshModels adds newly discovered models as disabled, preserving existing configuration
-func (s *ModelStore) RefreshModels(ctx context.Context, providerID uuid.UUID, discovered []ModelConfig) (int, error) {
+// RefreshModels adds newly discovered models, preserving existing configuration.
+// Internal providers (vllm, ramalama) default to enabled; external providers default to disabled.
+func (s *ModelStore) RefreshModels(ctx context.Context, providerID uuid.UUID, discovered []ModelConfig, providerType ...string) (int, error) {
+	// Internal providers auto-enable new models
+	defaultEnabled := false
+	if len(providerType) > 0 {
+		ptype := providerType[0]
+		if ptype == "vllm" || ptype == "ramalama" {
+			defaultEnabled = true
+		}
+	}
+
 	added := 0
 	for _, d := range discovered {
 		tag, err := s.pool.Exec(ctx, `
 			INSERT INTO provider_models (provider_id, model_id, display_name, is_enabled)
-			VALUES ($1, $2, $3, false)
+			VALUES ($1, $2, $3, $4)
 			ON CONFLICT (provider_id, model_id) DO NOTHING
-		`, providerID, d.ModelID, d.DisplayName)
+		`, providerID, d.ModelID, d.DisplayName, defaultEnabled)
 		if err != nil {
 			return added, fmt.Errorf("refresh model %s: %w", d.ModelID, err)
 		}
@@ -169,6 +188,21 @@ func (s *ModelStore) RefreshModels(ctx context.Context, providerID uuid.UUID, di
 		}
 	}
 	return added, nil
+}
+
+// UpdateModel updates an existing model's display name, context limit, and enabled state
+func (s *ModelStore) UpdateModel(ctx context.Context, providerID uuid.UUID, modelID string, displayName string, maxContextTokens *int, isEnabled bool) error {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE provider_models SET display_name=$3, max_context_tokens=$4, is_enabled=$5
+		WHERE provider_id=$1 AND model_id=$2
+	`, providerID, modelID, displayName, maxContextTokens, isEnabled)
+	if err != nil {
+		return fmt.Errorf("update model: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("model not found")
+	}
+	return nil
 }
 
 // StoreCredentials saves provider credentials to Vault (preferred) or encrypted DB fallback.

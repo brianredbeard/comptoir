@@ -1,6 +1,7 @@
 package mcpctrl
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -13,15 +14,24 @@ import (
 	"github.com/redhat/chatplatform/pkg/models"
 )
 
+// StoreInterface defines MCP store methods
+type StoreInterface interface {
+	Create(ctx context.Context, def *models.MCPServerDefinition) error
+	GetByID(ctx context.Context, id uuid.UUID) (*models.MCPServerDefinition, error)
+	List(ctx context.Context) ([]*models.MCPServerDefinition, error)
+	Update(ctx context.Context, def *models.MCPServerDefinition) error
+	Delete(ctx context.Context, id uuid.UUID) error
+}
+
 // Handler handles MCP server endpoints
 type Handler struct {
-	store   *Store
+	store   StoreInterface
 	checker rebac.Checker
 	proxy   ProxyConfig
 }
 
 // NewHandler creates a new MCP handler
-func NewHandler(store *Store, checker rebac.Checker) *Handler {
+func NewHandler(store StoreInterface, checker rebac.Checker) *Handler {
 	return &Handler{store: store, checker: checker, proxy: DefaultProxyConfig()}
 }
 

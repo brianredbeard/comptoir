@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/argon2"
 )
@@ -39,9 +40,16 @@ type PATWithToken struct {
 	Token string `json:"token"`
 }
 
+// PATPoolInterface abstracts pgxpool for testing
+type PATPoolInterface interface {
+	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
 // PATStore handles PAT persistence
 type PATStore struct {
-	pool *pgxpool.Pool
+	pool PATPoolInterface
 }
 
 // NewPATStore creates a new PAT store

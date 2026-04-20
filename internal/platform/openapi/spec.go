@@ -39,8 +39,13 @@ func Spec() map[string]interface{} {
 			"/documents":      pathItems("POST", "Upload document", "GET", "List documents", "documents"),
 			"/documents/{id}": pathItems("GET", "Get document status", "DELETE", "Delete document", "documents"),
 
-			"/prompts":      pathItems("POST", "Create prompt template", "GET", "List prompts", "prompts"),
-			"/prompts/{id}": pathItems("GET", "Get prompt", "DELETE", "Delete prompt", "prompts"),
+			"/prompts":          pathItems("POST", "Create prompt template", "GET", "List prompts", "prompts"),
+			"/prompts/commands": pathItem("GET", "List enabled slash commands", "prompts", 200),
+			"/prompts/{id}": map[string]interface{}{
+				"GET":    map[string]interface{}{"summary": "Get prompt", "tags": []string{"prompts"}},
+				"PUT":    map[string]interface{}{"summary": "Update prompt (creates new version)", "tags": []string{"prompts"}},
+				"DELETE": map[string]interface{}{"summary": "Delete prompt", "tags": []string{"prompts"}},
+			},
 
 			"/mcp/servers":              pathItems("POST", "Create MCP server", "GET", "List MCP servers", "mcp"),
 			"/mcp/servers/{id}":         pathItems("GET", "Get MCP server", "DELETE", "Delete MCP server", "mcp"),

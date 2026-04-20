@@ -8,12 +8,13 @@ import (
 
 // Config holds all application configuration
 type Config struct {
-	DB        DatabaseConfig
-	Keycloak  KeycloakConfig
-	SpiceDB   SpiceDBConfig
-	Vault     VaultConfig
-	OTLP      OTLPConfig
-	RAG       RAGConfig
+	DB         DatabaseConfig
+	Keycloak   KeycloakConfig
+	SpiceDB    SpiceDBConfig
+	Vault      VaultConfig
+	OTLP       OTLPConfig
+	RAG        RAGConfig
+	Upload     UploadConfig
 	ListenAddr string
 }
 
@@ -50,6 +51,10 @@ type OTLPConfig struct {
 
 type RAGConfig struct {
 	Addr string
+}
+
+type UploadConfig struct {
+	Dir string
 }
 
 // Load reads configuration from environment variables
@@ -90,6 +95,9 @@ func Load() (*Config, error) {
 		},
 		RAG: RAGConfig{
 			Addr: getEnvOrDefault("CHATPLATFORM_RAG_ADDR", "localhost:50052"),
+		},
+		Upload: UploadConfig{
+			Dir: getEnvOrDefault("CHATPLATFORM_UPLOAD_DIR", "data/uploads/"),
 		},
 		ListenAddr: getEnvOrDefault("CHATPLATFORM_LISTEN_ADDR", ":8080"),
 	}

@@ -5,12 +5,20 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// PoolInterface abstracts pgxpool for testing
+type PoolInterface interface {
+	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
 // Store handles audit log persistence
 type Store struct {
-	pool *pgxpool.Pool
+	pool PoolInterface
 }
 
 // NewStore creates a new audit store

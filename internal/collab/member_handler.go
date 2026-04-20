@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/redhat/chatplatform/internal/admin"
 	"github.com/redhat/chatplatform/internal/auth"
 	"github.com/redhat/chatplatform/internal/rebac"
@@ -43,15 +44,145 @@ func (h *Handler) HandleListMembers(w http.ResponseWriter, r *http.Request) {
 			api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "workspace not found")
 			return
 		}
-
-		// Query each role type and collect members
-		// This is a simplified implementation — production would use ReadRelationships
-		// For now, return owner only (user creating the workspace)
-		// TODO: Full implementation requires ReadRelationships to iterate all relations
 	}
 
-	// Stub: return empty for now. Full member listing requires SpiceDB ReadRelationships iteration
-	api.WriteJSON(w, http.StatusOK, map[string]interface{}{"members": []WorkspaceMember{}})
+	// If checker is nil, return owner only (graceful degradation)
+	if h.checker == nil {
+		ws, err := h.store.GetByID(r.Context(), uuid.MustParse(wsID))
+		if err != nil || ws == nil {
+			api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "workspace not found")
+			return
+		}
+		if h.userStore != nil {
+			users, _ := h.userStore.GetByIDs(r.Context(), []uuid.UUID{ws.OwnerID})
+			if u, ok := users[ws.OwnerID]; ok {
+				members := []WorkspaceMember{{
+					UserID:      ws.OwnerID.String(),
+					Email:       u.Email,
+					DisplayName: u.DisplayName,
+					Role:        "owner",
+				}}
+				api.WriteJSON(w, http.StatusOK, map[string]interface{}{"members": members})
+				return
+			}
+		}
+		api.WriteJSON(w, http.StatusOK, map[string]interface{}{"members": []WorkspaceMember{}})
+		return
+	}
+
+	// Query all relationships on this workspace
+	relationships, err := h.checker.ReadRelationships(r.Context(), rebac.ReadRelationshipsRequest{
+		ResourceType: "workspace",
+		ResourceID:   wsID,
+	})
+	if err != nil {
+		slog.Error("read relationships failed", "error", err, "workspace_id", wsID)
+		api.WriteError(w, http.StatusServiceUnavailable, "SPICEDB_UNAVAILABLE", "permission service unavailable")
+		return
+	}
+
+	// If no relationships found, return owner only
+	if len(relationships) == 0 {
+		ws, err := h.store.GetByID(r.Context(), uuid.MustParse(wsID))
+		if err != nil || ws == nil {
+			api.WriteJSON(w, http.StatusOK, map[string]interface{}{"members": []WorkspaceMember{}})
+			return
+		}
+		if h.userStore != nil {
+			users, _ := h.userStore.GetByIDs(r.Context(), []uuid.UUID{ws.OwnerID})
+			if u, ok := users[ws.OwnerID]; ok {
+				members := []WorkspaceMember{{
+					UserID:      ws.OwnerID.String(),
+					Email:       u.Email,
+					DisplayName: u.DisplayName,
+					Role:        "owner",
+				}}
+				api.WriteJSON(w, http.StatusOK, map[string]interface{}{"members": members})
+				return
+			}
+		}
+		api.WriteJSON(w, http.StatusOK, map[string]interface{}{"members": []WorkspaceMember{}})
+		return
+	}
+
+	// Collect unique user IDs and build role map
+	userIDs := make(map[uuid.UUID][]string) // userID -> []roles
+	for _, rel := range relationships {
+		// Filter to user subjects only (skip team#member for now)
+		if rel.SubjectType != "user" {
+			slog.Debug("skipping non-user subject", "subject_type", rel.SubjectType, "subject_id", rel.SubjectID)
+			continue
+		}
+		uid, err := uuid.Parse(rel.SubjectID)
+		if err != nil {
+			continue
+		}
+		userIDs[uid] = append(userIDs[uid], rel.Relation)
+	}
+
+	// Batch fetch user profiles
+	ids := make([]uuid.UUID, 0, len(userIDs))
+	for uid := range userIDs {
+		ids = append(ids, uid)
+	}
+
+	var members []WorkspaceMember
+	if h.userStore != nil && len(ids) > 0 {
+		users, err := h.userStore.GetByIDs(r.Context(), ids)
+		if err != nil {
+			slog.Error("get users failed", "error", err)
+			api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to fetch user data")
+			return
+		}
+
+		// Build member list with primary role per user
+		for uid, roles := range userIDs {
+			u, ok := users[uid]
+			if !ok {
+				continue
+			}
+			// Pick highest priority role
+			role := primaryRole(roles)
+			members = append(members, WorkspaceMember{
+				UserID:      uid.String(),
+				Email:       u.Email,
+				DisplayName: u.DisplayName,
+				Role:        role,
+			})
+		}
+	}
+
+	// Sort by role priority
+	sortMembersByRole(members)
+
+	api.WriteJSON(w, http.StatusOK, map[string]interface{}{"members": members})
+}
+
+// primaryRole returns the highest priority role from a list
+func primaryRole(roles []string) string {
+	priority := map[string]int{"owner": 4, "admin": 3, "editor": 2, "viewer": 1}
+	best := ""
+	bestPriority := 0
+	for _, role := range roles {
+		if p := priority[role]; p > bestPriority {
+			best = role
+			bestPriority = p
+		}
+	}
+	return best
+}
+
+// sortMembersByRole sorts members by role priority (owner > admin > editor > viewer)
+func sortMembersByRole(members []WorkspaceMember) {
+	priority := map[string]int{"owner": 4, "admin": 3, "editor": 2, "viewer": 1}
+	// Simple bubble sort since member lists are typically small
+	for i := 0; i < len(members)-1; i++ {
+		for j := i + 1; j < len(members); j++ {
+			if priority[members[i].Role] < priority[members[j].Role] {
+				members[i], members[j] = members[j], members[i]
+			}
+		}
+	}
 }
 
 // HandleRemoveMember removes a member from a workspace

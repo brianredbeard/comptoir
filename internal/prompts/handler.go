@@ -1,6 +1,7 @@
 package prompts
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -12,11 +13,21 @@ import (
 	"github.com/redhat/chatplatform/pkg/models"
 )
 
-type Handler struct {
-	store *Store
+// StoreInterface defines prompt store methods
+type StoreInterface interface {
+	Create(ctx context.Context, pt *models.PromptTemplate) error
+	GetByID(ctx context.Context, id uuid.UUID) (*models.PromptTemplate, error)
+	List(ctx context.Context, wsID *uuid.UUID) ([]*models.PromptTemplate, error)
+	Delete(ctx context.Context, id uuid.UUID) error
+	Update(ctx context.Context, id uuid.UUID, pt *models.PromptTemplate) error
+	ListCommands(ctx context.Context) ([]*models.PromptTemplate, error)
 }
 
-func NewHandler(store *Store) *Handler {
+type Handler struct {
+	store StoreInterface
+}
+
+func NewHandler(store StoreInterface) *Handler {
 	return &Handler{store: store}
 }
 
@@ -34,6 +45,29 @@ func (h *Handler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	pt.CreatedBy = &user.ID
 	pt.Version = 1
+
+	// Default empty variables if not provided
+	if len(pt.Variables) == 0 {
+		pt.Variables = []byte("[]")
+	}
+
+	// Auto-generate command if not provided
+	if pt.Command == nil || *pt.Command == "" {
+		cmd := generateCommand(pt.Name)
+		pt.Command = &cmd
+	}
+
+	// Validate command
+	if err := validateCommand(*pt.Command); err != nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_COMMAND", err.Error())
+		return
+	}
+
+	// Validate variables
+	if _, err := ParseAndValidateVariables(pt.Variables); err != nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_VARIABLES", err.Error())
+		return
+	}
 
 	if err := h.store.Create(r.Context(), &pt); err != nil {
 		slog.Error("create prompt failed", "error", err)
@@ -88,9 +122,63 @@ func (h *Handler) HandleDelete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (h *Handler) HandleUpdate(w http.ResponseWriter, r *http.Request) {
+	user := auth.UserFromContext(r.Context())
+	if user == nil {
+		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
+		return
+	}
+
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_ID", "invalid prompt ID")
+		return
+	}
+
+	var pt models.PromptTemplate
+	if err := json.NewDecoder(r.Body).Decode(&pt); err != nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_BODY", "invalid request body")
+		return
+	}
+
+	// Validate command if provided
+	if pt.Command != nil && *pt.Command != "" {
+		if err := validateCommand(*pt.Command); err != nil {
+			api.WriteError(w, http.StatusBadRequest, "INVALID_COMMAND", err.Error())
+			return
+		}
+	}
+
+	// Validate variables
+	if _, err := ParseAndValidateVariables(pt.Variables); err != nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_VARIABLES", err.Error())
+		return
+	}
+
+	if err := h.store.Update(r.Context(), id, &pt); err != nil {
+		slog.Error("update prompt failed", "error", err)
+		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to update prompt")
+		return
+	}
+
+	api.WriteJSON(w, http.StatusOK, pt)
+}
+
+func (h *Handler) HandleListCommands(w http.ResponseWriter, r *http.Request) {
+	pts, err := h.store.ListCommands(r.Context())
+	if err != nil {
+		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to list commands")
+		return
+	}
+
+	api.WriteJSON(w, http.StatusOK, map[string]interface{}{"prompts": pts})
+}
+
 func (h *Handler) RegisterRoutes(r chi.Router) {
 	r.Post("/prompts", h.HandleCreate)
 	r.Get("/prompts", h.HandleList)
+	r.Get("/prompts/commands", h.HandleListCommands)
 	r.Get("/prompts/{id}", h.HandleGet)
+	r.Put("/prompts/{id}", h.HandleUpdate)
 	r.Delete("/prompts/{id}", h.HandleDelete)
 }

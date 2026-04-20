@@ -37,6 +37,7 @@ type Checker interface {
 	LookupResources(ctx context.Context, req LookupRequest) (*LookupResult, error)
 	LookupSubjects(ctx context.Context, req LookupRequest) ([]string, error)
 	WriteRelationships(ctx context.Context, updates []RelationshipUpdate) error
+	ReadRelationships(ctx context.Context, req ReadRelationshipsRequest) ([]Relationship, error)
 }
 
 // Client implements Checker using SpiceDB
@@ -211,6 +212,49 @@ func (c *Client) WriteRelationships(ctx context.Context, updates []RelationshipU
 	}
 
 	return nil
+}
+
+// ReadRelationships reads all relationship tuples for a given resource
+func (c *Client) ReadRelationships(ctx context.Context, req ReadRelationshipsRequest) ([]Relationship, error) {
+	readReq := &v1.ReadRelationshipsRequest{
+		RelationshipFilter: &v1.RelationshipFilter{
+			ResourceType: req.ResourceType,
+			OptionalResourceId: req.ResourceID,
+		},
+		Consistency: &v1.Consistency{
+			Requirement: &v1.Consistency_FullyConsistent{FullyConsistent: true},
+		},
+	}
+
+	if req.Relation != "" {
+		readReq.RelationshipFilter.OptionalRelation = req.Relation
+	}
+
+	stream, err := c.client.ReadRelationships(ctx, readReq)
+	if err != nil {
+		return nil, fmt.Errorf("read relationships: %w", err)
+	}
+
+	var relationships []Relationship
+	for {
+		resp, err := stream.Recv()
+		if err != nil {
+			if err.Error() == "EOF" {
+				break
+			}
+			return nil, fmt.Errorf("stream error: %w", err)
+		}
+		rel := resp.Relationship
+		relationships = append(relationships, Relationship{
+			ResourceType: rel.Resource.ObjectType,
+			ResourceID:   rel.Resource.ObjectId,
+			Relation:     rel.Relation,
+			SubjectType:  rel.Subject.Object.ObjectType,
+			SubjectID:    rel.Subject.Object.ObjectId,
+		})
+	}
+
+	return relationships, nil
 }
 
 // Close closes the gRPC connection

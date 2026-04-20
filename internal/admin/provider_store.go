@@ -73,8 +73,8 @@ func (s *ProviderStore) Create(ctx context.Context, p *ModelProvider) error {
 
 func (s *ProviderStore) Update(ctx context.Context, p *ModelProvider) error {
 	_, err := s.pool.Exec(ctx, `
-		UPDATE model_providers SET name=$2, type=$3, endpoint_url=$4, vault_path=$5, is_enabled=$6, config=$7 WHERE id=$1
-	`, p.ID, p.Name, p.Type, p.EndpointURL, p.VaultPath, p.IsEnabled, p.Config)
+		UPDATE model_providers SET name=$2, endpoint_url=$3, vault_path=$4, is_enabled=$5, config=$6 WHERE id=$1
+	`, p.ID, p.Name, p.EndpointURL, p.VaultPath, p.IsEnabled, p.Config)
 	return err
 }
 
@@ -130,15 +130,23 @@ func (s *ProviderStore) CreateFull(ctx context.Context, p *ModelProvider, encryp
 	).Scan(&p.ID, &p.CreatedAt)
 }
 
-// UpdateProvider updates a provider without touching credentials
+// UpdateProvider updates a provider without touching credentials or type
 func (s *ProviderStore) UpdateProvider(ctx context.Context, p *ModelProvider) error {
 	_, err := s.pool.Exec(ctx, `
 		UPDATE model_providers
-		SET name=$2, type=$3, endpoint_url=$4, is_enabled=$5, config=$6,
-			default_max_context_tokens=$7, auth_method=$8
+		SET name=$2, endpoint_url=$3, is_enabled=$4, config=$5,
+			default_max_context_tokens=$6, auth_method=$7
 		WHERE id=$1
-	`, p.ID, p.Name, p.Type, p.EndpointURL, p.IsEnabled, p.Config,
+	`, p.ID, p.Name, p.EndpointURL, p.IsEnabled, p.Config,
 		p.DefaultMaxContextTokens, p.AuthMethod)
+	return err
+}
+
+// UpdateCredentials updates the vault_path and encrypted_credentials fields
+func (s *ProviderStore) UpdateCredentials(ctx context.Context, id uuid.UUID, vaultPath string, encryptedCreds []byte) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE model_providers SET vault_path=$2, encrypted_credentials=$3 WHERE id=$1
+	`, id, vaultPath, encryptedCreds)
 	return err
 }
 

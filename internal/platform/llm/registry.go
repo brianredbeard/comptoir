@@ -202,6 +202,9 @@ func createProvider(providerType string, creds map[string]string, endpoint strin
 			endpoint = creds["endpoint"]
 		}
 		if endpoint == "" {
+			endpoint = creds["base_url"]
+		}
+		if endpoint == "" {
 			return nil, fmt.Errorf("endpoint required for %s provider", providerType)
 		}
 		opts := []config.Option{config.WithBaseURL(endpoint)}

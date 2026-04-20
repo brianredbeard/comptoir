@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"time"
@@ -11,13 +12,21 @@ import (
 	"github.com/redhat/chatplatform/pkg/api"
 )
 
+// PATStoreInterface defines PAT store methods
+type PATStoreInterface interface {
+	Create(ctx context.Context, userID uuid.UUID, name string, scopes []string, expiresAt *time.Time) (*PATWithToken, error)
+	ListByUser(ctx context.Context, userID uuid.UUID) ([]*PAT, error)
+	Delete(ctx context.Context, id, userID uuid.UUID) error
+	ValidateToken(ctx context.Context, plaintext string) (uuid.UUID, []string, error)
+}
+
 // PATHandler handles PAT management endpoints
 type PATHandler struct {
-	store *PATStore
+	store PATStoreInterface
 }
 
 // NewPATHandler creates a new PAT handler
-func NewPATHandler(store *PATStore) *PATHandler {
+func NewPATHandler(store PATStoreInterface) *PATHandler {
 	return &PATHandler{store: store}
 }
 

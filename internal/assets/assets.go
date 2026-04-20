@@ -12,13 +12,20 @@ var distFS embed.FS
 
 // Handler returns an HTTP handler that serves the embedded React build.
 // Non-file paths (SPA routes) serve index.html.
-func Handler() http.Handler {
-	subFS, err := fs.Sub(distFS, "dist")
-	if err != nil {
-		panic("embedded dist directory not found: " + err.Error())
+// Accepts optional fs.FS for testing — if not provided, uses the embedded distFS.
+func Handler(fsys ...fs.FS) http.Handler {
+	var sourceFS fs.FS
+	if len(fsys) > 0 {
+		sourceFS = fsys[0]
+	} else {
+		var err error
+		sourceFS, err = fs.Sub(distFS, "dist")
+		if err != nil {
+			panic("embedded dist directory not found: " + err.Error())
+		}
 	}
 
-	fileServer := http.FileServer(http.FS(subFS))
+	fileServer := http.FileServer(http.FS(sourceFS))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
@@ -33,7 +40,7 @@ func Handler() http.Handler {
 		if path != "/" {
 			// Check if file exists in embedded FS
 			cleanPath := strings.TrimPrefix(path, "/")
-			if _, err := fs.Stat(subFS, cleanPath); err == nil {
+			if _, err := fs.Stat(sourceFS, cleanPath); err == nil {
 				fileServer.ServeHTTP(w, r)
 				return
 			}

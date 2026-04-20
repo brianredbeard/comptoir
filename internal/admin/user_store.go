@@ -55,6 +55,31 @@ func (s *UserStore) DeleteUser(ctx context.Context, id uuid.UUID) error {
 	return s.UpdateStatus(ctx, id, "deleted")
 }
 
+// GetByIDs returns a map of users by their IDs for O(1) lookup
+func (s *UserStore) GetByIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]*models.User, error) {
+	if len(ids) == 0 {
+		return make(map[uuid.UUID]*models.User), nil
+	}
+
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, email, display_name FROM users WHERE id = ANY($1)
+	`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("get users by IDs: %w", err)
+	}
+	defer rows.Close()
+
+	result := make(map[uuid.UUID]*models.User)
+	for rows.Next() {
+		u := &models.User{}
+		if err := rows.Scan(&u.ID, &u.Email, &u.DisplayName); err != nil {
+			return nil, err
+		}
+		result[u.ID] = u
+	}
+	return result, rows.Err()
+}
+
 // SearchByEmail searches for users by email (ILIKE substring match)
 func (s *UserStore) SearchByEmail(ctx context.Context, query string, limit int) ([]*models.User, error) {
 	if len(query) < 3 {

@@ -6,12 +6,20 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redhat/chatplatform/pkg/models"
 )
 
+// CollabPool abstracts pgxpool for testing
+type CollabPool interface {
+	Exec(ctx context.Context, sql string, arguments ...interface{}) (pgconn.CommandTag, error)
+	QueryRow(ctx context.Context, sql string, args ...interface{}) pgx.Row
+	Query(ctx context.Context, sql string, args ...interface{}) (pgx.Rows, error)
+}
+
 type Store struct {
-	pool *pgxpool.Pool
+	pool CollabPool
 }
 
 func NewStore(pool *pgxpool.Pool) *Store {
@@ -28,8 +36,8 @@ func (s *Store) Create(ctx context.Context, ws *models.Workspace) error {
 func (s *Store) GetByID(ctx context.Context, id uuid.UUID) (*models.Workspace, error) {
 	ws := &models.Workspace{}
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, name, description, owner_id, created_at FROM workspaces WHERE id = $1
-	`, id).Scan(&ws.ID, &ws.Name, &ws.Description, &ws.OwnerID, &ws.CreatedAt)
+		SELECT id, name, description, owner_id, cost_center, created_at FROM workspaces WHERE id = $1
+	`, id).Scan(&ws.ID, &ws.Name, &ws.Description, &ws.OwnerID, &ws.CostCenter, &ws.CreatedAt)
 	if err == pgx.ErrNoRows {
 		return nil, nil
 	}
@@ -44,7 +52,7 @@ func (s *Store) GetByIDs(ctx context.Context, ids []uuid.UUID) ([]*models.Worksp
 		return nil, nil
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, name, description, owner_id, created_at FROM workspaces WHERE id = ANY($1) ORDER BY name
+		SELECT id, name, description, owner_id, cost_center, created_at FROM workspaces WHERE id = ANY($1) ORDER BY name
 	`, ids)
 	if err != nil {
 		return nil, err
@@ -54,7 +62,7 @@ func (s *Store) GetByIDs(ctx context.Context, ids []uuid.UUID) ([]*models.Worksp
 	var wss []*models.Workspace
 	for rows.Next() {
 		ws := &models.Workspace{}
-		if err := rows.Scan(&ws.ID, &ws.Name, &ws.Description, &ws.OwnerID, &ws.CreatedAt); err != nil {
+		if err := rows.Scan(&ws.ID, &ws.Name, &ws.Description, &ws.OwnerID, &ws.CostCenter, &ws.CreatedAt); err != nil {
 			return nil, err
 		}
 		wss = append(wss, ws)
@@ -65,8 +73,8 @@ func (s *Store) GetByIDs(ctx context.Context, ids []uuid.UUID) ([]*models.Worksp
 func (s *Store) GetPersonalWorkspace(ctx context.Context, ownerID uuid.UUID) (*models.Workspace, error) {
 	ws := &models.Workspace{}
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, name, description, owner_id, created_at FROM workspaces WHERE owner_id = $1 ORDER BY created_at LIMIT 1
-	`, ownerID).Scan(&ws.ID, &ws.Name, &ws.Description, &ws.OwnerID, &ws.CreatedAt)
+		SELECT id, name, description, owner_id, cost_center, created_at FROM workspaces WHERE owner_id = $1 ORDER BY created_at LIMIT 1
+	`, ownerID).Scan(&ws.ID, &ws.Name, &ws.Description, &ws.OwnerID, &ws.CostCenter, &ws.CreatedAt)
 	if err == pgx.ErrNoRows {
 		return nil, nil
 	}
@@ -77,6 +85,19 @@ func (s *Store) GetPersonalWorkspace(ctx context.Context, ownerID uuid.UUID) (*m
 }
 
 func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM workspaces WHERE id = $1`, id)
+	// Move conversations to each owner's personal workspace (set workspace_id = NULL)
+	_, err := s.pool.Exec(ctx, `UPDATE conversations SET workspace_id = NULL WHERE workspace_id = $1`, id)
+	if err != nil {
+		return fmt.Errorf("move conversations: %w", err)
+	}
+	// Delete the workspace
+	_, err = s.pool.Exec(ctx, `DELETE FROM workspaces WHERE id = $1`, id)
+	return err
+}
+
+func (s *Store) Update(ctx context.Context, id uuid.UUID, name, description string) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE workspaces SET name=$2, description=$3, updated_at=NOW() WHERE id=$1
+	`, id, name, description)
 	return err
 }
