@@ -28,16 +28,29 @@ type EnabledModelResponse struct {
 	Provider string `json:"provider"`
 }
 
+// ConversationStoreInterface defines conversation store methods
+type ConversationStoreInterface interface {
+	Create(ctx context.Context, conv *models.Conversation) error
+	GetByID(ctx context.Context, id uuid.UUID) (*models.Conversation, error)
+	GetByIDs(ctx context.Context, ids []uuid.UUID) ([]*models.Conversation, error)
+	List(ctx context.Context, ownerID uuid.UUID, cursor *uuid.UUID, limit int) ([]*models.Conversation, error)
+	UpdateModelID(ctx context.Context, id uuid.UUID, modelID string) error
+	UpdateTitle(ctx context.Context, id uuid.UUID, title string) error
+	Fork(ctx context.Context, sourceID uuid.UUID, newOwnerID uuid.UUID, fromMessageID *uuid.UUID) (*models.Conversation, int, error)
+	SetWorkspace(ctx context.Context, convID uuid.UUID, workspaceID *uuid.UUID) error
+	DeleteByID(ctx context.Context, id uuid.UUID) error
+}
+
 // Handler handles conversation endpoints
 type Handler struct {
-	store       *Store
+	store       ConversationStoreInterface
 	registry    *llm.ProviderRegistry
 	checker     rebac.Checker
 	modelLister ModelLister
 }
 
 // NewHandler creates a new chat handler
-func NewHandler(store *Store, registry *llm.ProviderRegistry, checker rebac.Checker, modelLister ModelLister) *Handler {
+func NewHandler(store ConversationStoreInterface, registry *llm.ProviderRegistry, checker rebac.Checker, modelLister ModelLister) *Handler {
 	return &Handler{store: store, registry: registry, checker: checker, modelLister: modelLister}
 }
 

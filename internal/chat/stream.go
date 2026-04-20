@@ -49,6 +49,11 @@ type ErrorEvent struct {
 	Message string `json:"message"`
 }
 
+// WarningEvent represents a warning event (e.g., budget warnings)
+type WarningEvent struct {
+	Message string `json:"message"`
+}
+
 // WriteToken sends a token event
 func (s *SSEWriter) WriteToken(content string) error {
 	return s.writeEvent("token", TokenEvent{Content: content})
@@ -62,6 +67,11 @@ func (s *SSEWriter) WriteDone(event DoneEvent) error {
 // WriteError sends an error event
 func (s *SSEWriter) WriteError(code, message string) error {
 	return s.writeEvent("error", ErrorEvent{Code: code, Message: message})
+}
+
+// WriteWarning sends a warning event
+func (s *SSEWriter) WriteWarning(message string) error {
+	return s.writeEvent("warning", WarningEvent{Message: message})
 }
 
 func (s *SSEWriter) writeEvent(eventType string, data interface{}) error {
