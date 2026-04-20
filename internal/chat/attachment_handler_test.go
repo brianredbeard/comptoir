@@ -1,0 +1,231 @@
+package chat
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/redhat/chatplatform/internal/auth"
+	"github.com/redhat/chatplatform/pkg/models"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestAttachmentHandler_Upload(t *testing.T) {
+	tmpDir := t.TempDir()
+	store := &mockAttachmentStore{atts: make(map[uuid.UUID]*models.Attachment)}
+	handler := NewAttachmentHandler(store, nil, tmpDir)
+
+	user := &models.User{
+		ID:          uuid.New(),
+		Email:       "test@example.com",
+		DisplayName: "Test User",
+	}
+
+	t.Run("uploads file successfully", func(t *testing.T) {
+		convID := uuid.New()
+		body, contentType := createMultipartFile(t, "test.txt", "text/plain", []byte("file content"))
+
+		req := httptest.NewRequest("POST", "/api/v1/conversations/"+convID.String()+"/attachments", body)
+		req.Header.Set("Content-Type", contentType)
+		req = req.WithContext(auth.WithUser(context.Background(), user))
+
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", convID.String())
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+		w := httptest.NewRecorder()
+		handler.HandleUpload(w, req)
+
+		assert.Equal(t, http.StatusCreated, w.Code)
+
+		var result struct {
+			models.Attachment
+			URL string `json:"url"`
+		}
+		require.NoError(t, json.NewDecoder(w.Body).Decode(&result))
+		assert.Equal(t, "test.txt", result.Filename)
+		// MIME type will be application/octet-stream until Task 5 adds detection
+		assert.NotEmpty(t, result.MimeType)
+		assert.Equal(t, int64(12), result.SizeBytes)
+		assert.NotEmpty(t, result.StoragePath)
+		assert.Contains(t, result.URL, "/public/uploads/")
+
+		// Verify file was actually written
+		assert.FileExists(t, filepath.Join(tmpDir, result.StoragePath))
+	})
+
+	t.Run("rejects missing file", func(t *testing.T) {
+		convID := uuid.New()
+		req := httptest.NewRequest("POST", "/api/v1/conversations/"+convID.String()+"/attachments", bytes.NewReader([]byte{}))
+		req.Header.Set("Content-Type", "multipart/form-data")
+		req = req.WithContext(auth.WithUser(context.Background(), user))
+
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", convID.String())
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+		w := httptest.NewRecorder()
+		handler.HandleUpload(w, req)
+
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+	})
+
+	t.Run("rejects unauthenticated request", func(t *testing.T) {
+		convID := uuid.New()
+		body, contentType := createMultipartFile(t, "test.txt", "text/plain", []byte("content"))
+
+		req := httptest.NewRequest("POST", "/api/v1/conversations/"+convID.String()+"/attachments", body)
+		req.Header.Set("Content-Type", contentType)
+
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", convID.String())
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+		w := httptest.NewRecorder()
+		handler.HandleUpload(w, req)
+
+		assert.Equal(t, http.StatusUnauthorized, w.Code)
+	})
+}
+
+func TestAttachmentHandler_List(t *testing.T) {
+	store := &mockAttachmentStore{atts: make(map[uuid.UUID]*models.Attachment)}
+	handler := NewAttachmentHandler(store, nil, "")
+
+	convID := uuid.New()
+	att1 := &models.Attachment{ID: uuid.New(), ConversationID: convID, Filename: "file1.txt"}
+	att2 := &models.Attachment{ID: uuid.New(), ConversationID: convID, Filename: "file2.txt"}
+	store.atts[att1.ID] = att1
+	store.atts[att2.ID] = att2
+	store.pending = []*models.Attachment{att1, att2}
+
+	user := &models.User{ID: uuid.New()}
+
+	req := httptest.NewRequest("GET", "/api/v1/conversations/"+convID.String()+"/attachments", nil)
+	req = req.WithContext(auth.WithUser(context.Background(), user))
+
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", convID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	w := httptest.NewRecorder()
+	handler.HandleList(w, req)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+
+	var resp map[string]interface{}
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
+	atts := resp["attachments"].([]interface{})
+	assert.Len(t, atts, 2)
+}
+
+func TestAttachmentHandler_Delete(t *testing.T) {
+	tmpDir := t.TempDir()
+	convID := uuid.New()
+	attID := uuid.New()
+
+	storagePath := filepath.Join(convID.String(), attID.String(), "test.txt")
+	testFile := filepath.Join(tmpDir, storagePath)
+	require.NoError(t, os.MkdirAll(filepath.Dir(testFile), 0755))
+	require.NoError(t, os.WriteFile(testFile, []byte("content"), 0644))
+
+	store := &mockAttachmentStore{
+		atts: map[uuid.UUID]*models.Attachment{
+			attID: {
+				ID:             attID,
+				ConversationID: convID,
+				StoragePath:    storagePath,
+			},
+		},
+	}
+	handler := NewAttachmentHandler(store, nil, tmpDir)
+
+	user := &models.User{ID: uuid.New()}
+
+	req := httptest.NewRequest("DELETE", "/api/v1/conversations/"+convID.String()+"/attachments/"+attID.String(), nil)
+	req = req.WithContext(auth.WithUser(context.Background(), user))
+
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", convID.String())
+	rctx.URLParams.Add("attachmentId", attID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	w := httptest.NewRecorder()
+	handler.HandleDelete(w, req)
+
+	assert.Equal(t, http.StatusNoContent, w.Code)
+	assert.True(t, store.deleted)
+	// File should be removed from disk
+	assert.NoFileExists(t, testFile)
+}
+
+// Mock AttachmentStore for testing
+type mockAttachmentStore struct {
+	atts    map[uuid.UUID]*models.Attachment
+	pending []*models.Attachment
+	deleted bool
+}
+
+func (m *mockAttachmentStore) Create(ctx context.Context, att *models.Attachment) error {
+	att.ID = uuid.New()
+	m.atts[att.ID] = att
+	return nil
+}
+
+func (m *mockAttachmentStore) GetByID(ctx context.Context, id uuid.UUID) (*models.Attachment, error) {
+	att, ok := m.atts[id]
+	if !ok {
+		return nil, nil
+	}
+	return att, nil
+}
+
+func (m *mockAttachmentStore) ListByMessage(ctx context.Context, messageID uuid.UUID) ([]*models.Attachment, error) {
+	return nil, nil
+}
+
+func (m *mockAttachmentStore) ListPending(ctx context.Context, conversationID uuid.UUID) ([]*models.Attachment, error) {
+	return m.pending, nil
+}
+
+func (m *mockAttachmentStore) LinkToMessage(ctx context.Context, attachmentIDs []uuid.UUID, messageID uuid.UUID) error {
+	return nil
+}
+
+func (m *mockAttachmentStore) UpdateMode(ctx context.Context, id uuid.UUID, mode string) error {
+	if att, ok := m.atts[id]; ok {
+		att.Mode = mode
+	}
+	return nil
+}
+
+func (m *mockAttachmentStore) Delete(ctx context.Context, id uuid.UUID) error {
+	m.deleted = true
+	delete(m.atts, id)
+	return nil
+}
+
+// Helper to create multipart file upload request
+func createMultipartFile(t *testing.T, filename, _ string, content []byte) (*bytes.Buffer, string) {
+	body := &bytes.Buffer{}
+	writer := multipart.NewWriter(body)
+
+	part, err := writer.CreateFormFile("file", filename)
+	require.NoError(t, err)
+
+	_, err = io.Copy(part, bytes.NewReader(content))
+	require.NoError(t, err)
+
+	require.NoError(t, writer.Close())
+	return body, writer.FormDataContentType()
+}

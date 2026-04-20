@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/pashagolub/pgxmock/v3"
 	"github.com/redhat/chatplatform/internal/auth"
 	"github.com/redhat/chatplatform/pkg/models"
 	"github.com/stretchr/testify/assert"
@@ -140,4 +141,99 @@ func TestStoreCredentials_NilVault_FallsBackToEncrypted(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, vaultPath)
 	assert.NotNil(t, encrypted)
+}
+
+func TestHandleUpdateProvider_InvalidID(t *testing.T) {
+	h := &Handler{}
+
+	req := httptest.NewRequest("PUT", "/admin/providers/bad-uuid", bytes.NewReader([]byte("{}")))
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", "bad-uuid")
+	req = req.WithContext(context.WithValue(adminContext(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+
+	h.HandleUpdateProvider(w, req)
+
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestHandleUpdateProvider_InvalidBody(t *testing.T) {
+	h := &Handler{}
+	id := uuid.New()
+
+	req := httptest.NewRequest("PUT", "/admin/providers/"+id.String(), bytes.NewReader([]byte("bad")))
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", id.String())
+	req = req.WithContext(context.WithValue(adminContext(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+
+	h.HandleUpdateProvider(w, req)
+
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestRefreshModels_InternalProviderDefaultsEnabled(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	require.NoError(t, err)
+	defer mock.Close()
+
+	store := &ModelStore{pool: mock}
+	providerID := uuid.New()
+
+	// vLLM provider — models should default to enabled (true)
+	mock.ExpectExec("INSERT INTO provider_models").
+		WithArgs(providerID, "test-model", "test-model", true).
+		WillReturnResult(pgxmock.NewResult("INSERT", 1))
+
+	added, err := store.RefreshModels(context.Background(), providerID, []ModelConfig{
+		{ModelID: "test-model", DisplayName: "test-model"},
+	}, "vllm")
+
+	require.NoError(t, err)
+	assert.Equal(t, 1, added)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestRefreshModels_ExternalProviderDefaultsDisabled(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	require.NoError(t, err)
+	defer mock.Close()
+
+	store := &ModelStore{pool: mock}
+	providerID := uuid.New()
+
+	// OpenAI provider — models should default to disabled (false)
+	mock.ExpectExec("INSERT INTO provider_models").
+		WithArgs(providerID, "gpt-4o", "gpt-4o", false).
+		WillReturnResult(pgxmock.NewResult("INSERT", 1))
+
+	added, err := store.RefreshModels(context.Background(), providerID, []ModelConfig{
+		{ModelID: "gpt-4o", DisplayName: "gpt-4o"},
+	}, "openai")
+
+	require.NoError(t, err)
+	assert.Equal(t, 1, added)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestRefreshModels_RamalamaDefaultsEnabled(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	require.NoError(t, err)
+	defer mock.Close()
+
+	store := &ModelStore{pool: mock}
+	providerID := uuid.New()
+
+	// ramalama provider — models should default to enabled (true)
+	mock.ExpectExec("INSERT INTO provider_models").
+		WithArgs(providerID, "tinyllama:latest", "TinyLlama", true).
+		WillReturnResult(pgxmock.NewResult("INSERT", 1))
+
+	added, err := store.RefreshModels(context.Background(), providerID, []ModelConfig{
+		{ModelID: "tinyllama:latest", DisplayName: "TinyLlama"},
+	}, "ramalama")
+
+	require.NoError(t, err)
+	assert.Equal(t, 1, added)
+	require.NoError(t, mock.ExpectationsWereMet())
 }

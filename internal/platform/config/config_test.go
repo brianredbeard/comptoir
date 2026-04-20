@@ -63,3 +63,22 @@ func TestLoadDefaults(t *testing.T) {
 	assert.NotZero(t, cfg.DB.Port)
 	assert.NotEmpty(t, cfg.ListenAddr)
 }
+
+func TestUploadConfig(t *testing.T) {
+	t.Run("loads from env var", func(t *testing.T) {
+		os.Setenv("CHATPLATFORM_UPLOAD_DIR", "/custom/uploads")
+		defer os.Unsetenv("CHATPLATFORM_UPLOAD_DIR")
+
+		cfg, err := Load()
+		require.NoError(t, err)
+		assert.Equal(t, "/custom/uploads", cfg.Upload.Dir)
+	})
+
+	t.Run("defaults to data/uploads/", func(t *testing.T) {
+		os.Clearenv()
+
+		cfg, err := Load()
+		require.NoError(t, err)
+		assert.Equal(t, "data/uploads/", cfg.Upload.Dir)
+	})
+}

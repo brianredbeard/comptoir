@@ -1,0 +1,330 @@
+package collab
+
+import (
+	"bytes"
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/redhat/chatplatform/internal/auth"
+	"github.com/redhat/chatplatform/internal/rebac"
+	"github.com/redhat/chatplatform/pkg/models"
+	"github.com/stretchr/testify/assert"
+)
+
+func userContext(groups ...string) context.Context {
+	return auth.WithUser(context.Background(), &models.User{
+		ID:     uuid.New(),
+		Email:  "test@example.com",
+		Groups: groups,
+	})
+}
+
+// mockChecker implements rebac.Checker for testing
+type mockChecker struct {
+	checkResult  bool
+	checkErr     error
+	lookupResult []string
+	lookupErr    error
+	writeErr     error
+	readRels     []rebac.Relationship
+	readErr      error
+}
+
+func (m *mockChecker) Check(ctx context.Context, req rebac.CheckRequest) (bool, error) {
+	return m.checkResult, m.checkErr
+}
+
+func (m *mockChecker) LookupResources(ctx context.Context, req rebac.LookupRequest) (*rebac.LookupResult, error) {
+	if m.lookupErr != nil {
+		return nil, m.lookupErr
+	}
+	return &rebac.LookupResult{ResourceIDs: m.lookupResult}, nil
+}
+
+func (m *mockChecker) LookupSubjects(ctx context.Context, req rebac.LookupRequest) ([]string, error) {
+	return m.lookupResult, m.lookupErr
+}
+
+func (m *mockChecker) WriteRelationships(ctx context.Context, updates []rebac.RelationshipUpdate) error {
+	return m.writeErr
+}
+
+func (m *mockChecker) ReadRelationships(ctx context.Context, req rebac.ReadRelationshipsRequest) ([]rebac.Relationship, error) {
+	return m.readRels, m.readErr
+}
+
+func TestHandleUpdate_Unauthorized(t *testing.T) {
+	h := NewHandler(nil, nil, nil)
+
+	req := httptest.NewRequest("PUT", "/workspaces/"+uuid.New().String(), bytes.NewReader([]byte("{}")))
+	w := httptest.NewRecorder()
+
+	h.HandleUpdate(w, req)
+
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
+func TestHandleUpdate_Forbidden(t *testing.T) {
+	checker := &mockChecker{checkResult: false}
+	h := NewHandler(nil, checker, nil)
+
+	wsID := uuid.New()
+	req := httptest.NewRequest("PUT", "/workspaces/"+wsID.String(), bytes.NewReader([]byte(`{"name":"test"}`)))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", wsID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+
+	h.HandleUpdate(w, req)
+
+	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
+func TestHandleUpdate_InvalidID(t *testing.T) {
+	h := NewHandler(nil, nil, nil)
+
+	req := httptest.NewRequest("PUT", "/workspaces/bad-uuid", bytes.NewReader([]byte("{}")))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", "bad-uuid")
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+
+	h.HandleUpdate(w, req)
+
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+type mockWorkspaceStore struct {
+	ws        *models.Workspace
+	wss       []*models.Workspace
+	createErr error
+	updateErr error
+	deleteErr error
+}
+
+func (m *mockWorkspaceStore) Create(ctx context.Context, ws *models.Workspace) error {
+	if m.createErr != nil {
+		return m.createErr
+	}
+	ws.ID = uuid.New()
+	return nil
+}
+
+func (m *mockWorkspaceStore) GetByID(ctx context.Context, id uuid.UUID) (*models.Workspace, error) {
+	return m.ws, nil
+}
+
+func (m *mockWorkspaceStore) GetByIDs(ctx context.Context, ids []uuid.UUID) ([]*models.Workspace, error) {
+	return m.wss, nil
+}
+
+func (m *mockWorkspaceStore) GetPersonalWorkspace(ctx context.Context, userID uuid.UUID) (*models.Workspace, error) {
+	return m.ws, nil
+}
+
+func (m *mockWorkspaceStore) Delete(ctx context.Context, id uuid.UUID) error {
+	return m.deleteErr
+}
+
+func (m *mockWorkspaceStore) Update(ctx context.Context, id uuid.UUID, name, description string) error {
+	return m.updateErr
+}
+
+func TestHandleCreate(t *testing.T) {
+	t.Run("unauthorized", func(t *testing.T) {
+		h := NewHandler(nil, nil, nil)
+		req := httptest.NewRequest("POST", "/workspaces", nil)
+		w := httptest.NewRecorder()
+
+		h.HandleCreate(w, req)
+
+		assert.Equal(t, http.StatusUnauthorized, w.Code)
+	})
+
+	t.Run("creates workspace successfully", func(t *testing.T) {
+		store := &mockWorkspaceStore{}
+		h := NewHandler(store, nil, nil)
+
+		body := bytes.NewReader([]byte(`{"name":"Team Workspace"}`))
+		req := httptest.NewRequest("POST", "/workspaces", body)
+		req = req.WithContext(userContext())
+		w := httptest.NewRecorder()
+
+		h.HandleCreate(w, req)
+
+		assert.Equal(t, http.StatusCreated, w.Code)
+	})
+}
+
+func TestHandleList(t *testing.T) {
+	t.Run("unauthorized", func(t *testing.T) {
+		h := NewHandler(nil, nil, nil)
+		req := httptest.NewRequest("GET", "/workspaces", nil)
+		w := httptest.NewRecorder()
+
+		h.HandleList(w, req)
+
+		assert.Equal(t, http.StatusUnauthorized, w.Code)
+	})
+
+	t.Run("lists workspaces via ReBAC", func(t *testing.T) {
+		wsIDs := []string{uuid.New().String()}
+		checker := &mockChecker{lookupResult: wsIDs}
+		wss := []*models.Workspace{{ID: uuid.MustParse(wsIDs[0]), Name: "WS 1"}}
+		store := &mockWorkspaceStore{wss: wss}
+		h := NewHandler(store, checker, nil)
+
+		req := httptest.NewRequest("GET", "/workspaces", nil)
+		req = req.WithContext(userContext())
+		w := httptest.NewRecorder()
+
+		h.HandleList(w, req)
+
+		assert.Equal(t, http.StatusOK, w.Code)
+	})
+}
+
+func TestHandleGet(t *testing.T) {
+	t.Run("invalid ID", func(t *testing.T) {
+		h := NewHandler(nil, nil, nil)
+
+		req := httptest.NewRequest("GET", "/workspaces/bad", nil)
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", "bad")
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+
+		h.HandleGet(w, req)
+
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+	})
+
+	t.Run("returns workspace", func(t *testing.T) {
+		id := uuid.New()
+		ws := &models.Workspace{ID: id, Name: "Test WS"}
+		store := &mockWorkspaceStore{ws: ws}
+		h := NewHandler(store, nil, nil)
+
+		req := httptest.NewRequest("GET", "/workspaces/"+id.String(), nil)
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", id.String())
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+
+		h.HandleGet(w, req)
+
+		assert.Equal(t, http.StatusOK, w.Code)
+	})
+}
+
+func TestHandleDelete(t *testing.T) {
+	t.Run("unauthorized", func(t *testing.T) {
+		h := NewHandler(nil, nil, nil)
+		req := httptest.NewRequest("DELETE", "/workspaces/"+uuid.New().String(), nil)
+		w := httptest.NewRecorder()
+
+		h.HandleDelete(w, req)
+
+		assert.Equal(t, http.StatusUnauthorized, w.Code)
+	})
+
+	t.Run("invalid ID", func(t *testing.T) {
+		h := NewHandler(nil, nil, nil)
+		req := httptest.NewRequest("DELETE", "/workspaces/bad", nil)
+		req = req.WithContext(userContext())
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", "bad")
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+
+		h.HandleDelete(w, req)
+
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+	})
+
+	t.Run("deletes workspace successfully", func(t *testing.T) {
+		id := uuid.New()
+		store := &mockWorkspaceStore{}
+		h := NewHandler(store, nil, nil)
+
+		req := httptest.NewRequest("DELETE", "/workspaces/"+id.String(), nil)
+		req = req.WithContext(userContext())
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", id.String())
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+
+		h.HandleDelete(w, req)
+
+		assert.Equal(t, http.StatusNoContent, w.Code)
+	})
+
+	t.Run("store error returns 500", func(t *testing.T) {
+		id := uuid.New()
+		store := &mockWorkspaceStore{deleteErr: assert.AnError}
+		h := NewHandler(store, nil, nil)
+
+		req := httptest.NewRequest("DELETE", "/workspaces/"+id.String(), nil)
+		req = req.WithContext(userContext())
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", id.String())
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+
+		h.HandleDelete(w, req)
+
+		assert.Equal(t, http.StatusInternalServerError, w.Code)
+	})
+}
+
+func TestHandleAddMember(t *testing.T) {
+	t.Run("invalid workspace ID", func(t *testing.T) {
+		h := NewHandler(nil, nil, nil)
+		req := httptest.NewRequest("POST", "/workspaces/bad/members", nil)
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", "bad")
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+
+		h.HandleAddMember(w, req)
+
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+	})
+
+	t.Run("invalid body", func(t *testing.T) {
+		h := NewHandler(nil, nil, nil)
+		wsID := uuid.New()
+		req := httptest.NewRequest("POST", "/workspaces/"+wsID.String()+"/members", bytes.NewReader([]byte("bad")))
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", wsID.String())
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+
+		h.HandleAddMember(w, req)
+
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+	})
+
+	t.Run("adds member successfully", func(t *testing.T) {
+		store := &mockWorkspaceStore{}
+		h := NewHandler(store, nil, nil)
+
+		wsID := uuid.New()
+		body := bytes.NewReader([]byte(`{"user_id":"` + uuid.New().String() + `","role":"editor"}`))
+		req := httptest.NewRequest("POST", "/workspaces/"+wsID.String()+"/members", body)
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", wsID.String())
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+
+		h.HandleAddMember(w, req)
+
+		assert.Equal(t, http.StatusOK, w.Code)
+	})
+}

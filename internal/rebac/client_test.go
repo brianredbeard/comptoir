@@ -58,3 +58,21 @@ func TestNewClient_InvalidEndpoint(t *testing.T) {
 	assert.Error(t, err)
 	assert.False(t, allowed)
 }
+
+func TestReadRelationships_InterfaceImplementation(t *testing.T) {
+	// Verify ReadRelationships is part of Checker interface
+	var _ Checker = (*Client)(nil)
+}
+
+func TestReadRelationships_InvalidEndpoint(t *testing.T) {
+	client, err := NewClient("invalid:99999", "test-token", true)
+	require.NoError(t, err)
+	defer client.Close()
+
+	relationships, err := client.ReadRelationships(context.Background(), ReadRelationshipsRequest{
+		ResourceType: "workspace",
+		ResourceID:   "ws-123",
+	})
+	assert.Error(t, err)
+	assert.Nil(t, relationships)
+}

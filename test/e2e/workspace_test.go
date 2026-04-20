@@ -40,32 +40,70 @@ func TestE2E_Prompts_CRUD(t *testing.T) {
 	alice := newTestClient(apiURL)
 	require.NoError(t, alice.authenticate(keycloakURL, "alice", "alice"))
 
-	// Create prompt
+	// Create prompt with new fields
 	var pt struct {
-		ID      string `json:"id"`
-		Name    string `json:"name"`
-		Version int    `json:"version"`
+		ID        string `json:"id"`
+		Name      string `json:"name"`
+		Command   string `json:"command"`
+		Version   int    `json:"version"`
+		IsEnabled bool   `json:"is_enabled"`
 	}
 	resp, err := alice.doJSON("POST", "/api/v1/prompts",
 		map[string]interface{}{
-			"name":    "Test Prompt",
-			"content": "You are a helpful assistant.",
-			"tags":    []string{"test"},
+			"name":       "Test Prompt",
+			"command":    "test",
+			"content":    "You are a helpful assistant.",
+			"tags":       []string{"test"},
+			"variables":  []map[string]interface{}{},
+			"is_enabled": true,
 		}, &pt)
 	require.NoError(t, err)
 	assert.Equal(t, 201, resp.StatusCode)
 	assert.Equal(t, 1, pt.Version)
+	assert.Equal(t, "test", pt.Command)
+	assert.True(t, pt.IsEnabled)
 
-	// List prompts
+	// Update prompt — should create version 2
+	var pt2 struct {
+		ID      string `json:"id"`
+		Version int    `json:"version"`
+	}
+	resp, err = alice.doJSON("PUT", "/api/v1/prompts/"+pt.ID,
+		map[string]interface{}{
+			"content": "You are an extremely helpful assistant.",
+		}, &pt2)
+	require.NoError(t, err)
+	assert.Equal(t, 200, resp.StatusCode)
+	assert.Equal(t, 2, pt2.Version)
+
+	// List prompts — should show both versions
 	var list struct {
-		Prompts []struct{ ID string `json:"id"` } `json:"prompts"`
+		Prompts []struct {
+			ID      string `json:"id"`
+			Version int    `json:"version"`
+		} `json:"prompts"`
 	}
 	resp, err = alice.doJSON("GET", "/api/v1/prompts", nil, &list)
 	require.NoError(t, err)
 	assert.Equal(t, 200, resp.StatusCode)
-	assert.GreaterOrEqual(t, len(list.Prompts), 1)
+	assert.GreaterOrEqual(t, len(list.Prompts), 2, "should have at least 2 versions")
 
-	// Delete prompt
+	// List commands — should show only latest version per command
+	var commands struct {
+		Prompts []struct {
+			ID      string `json:"id"`
+			Command string `json:"command"`
+			Version int    `json:"version"`
+		} `json:"prompts"`
+	}
+	resp, err = alice.doJSON("GET", "/api/v1/prompts/commands", nil, &commands)
+	require.NoError(t, err)
+	assert.Equal(t, 200, resp.StatusCode)
+	assert.Equal(t, 1, len(commands.Prompts), "should have exactly 1 command (latest version)")
+	assert.Equal(t, "test", commands.Prompts[0].Command)
+	assert.Equal(t, 2, commands.Prompts[0].Version)
+
+	// Delete prompt (deletes all versions)
 	resp, err = alice.doJSON("DELETE", "/api/v1/prompts/"+pt.ID, nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 204, resp.StatusCode)

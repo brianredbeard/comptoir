@@ -1,0 +1,428 @@
+package documents
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/redhat/chatplatform/internal/auth"
+	"github.com/redhat/chatplatform/internal/rebac"
+	"github.com/redhat/chatplatform/pkg/models"
+	"github.com/stretchr/testify/assert"
+)
+
+type mockRAGClient struct {
+	ingestChunks int32
+	ingestErr    error
+}
+
+func (m *mockRAGClient) IngestDocument(ctx context.Context, docID, filename string, content []byte, mimeType string) (int32, error) {
+	if m.ingestErr != nil {
+		return 0, m.ingestErr
+	}
+	return m.ingestChunks, nil
+}
+
+func (m *mockRAGClient) RetrieveChunks(ctx context.Context, docID string, query string, topK int) ([]string, error) {
+	return nil, nil
+}
+
+func (m *mockRAGClient) Close() error {
+	return nil
+}
+
+type mockDocStore struct {
+	docs            map[uuid.UUID]*models.Document
+	createErr       error
+	listDocs        []*models.Document
+	listErr         error
+	deleteErr       error
+	statusUpdates   []string
+	updateStatusErr error
+}
+
+func (m *mockDocStore) Create(ctx context.Context, doc *models.Document) error {
+	if m.createErr != nil {
+		return m.createErr
+	}
+	doc.ID = uuid.New()
+	if m.docs == nil {
+		m.docs = make(map[uuid.UUID]*models.Document)
+	}
+	m.docs[doc.ID] = doc
+	return nil
+}
+
+func (m *mockDocStore) GetByID(ctx context.Context, id uuid.UUID) (*models.Document, error) {
+	if m.docs == nil {
+		return nil, nil
+	}
+	return m.docs[id], nil
+}
+
+func (m *mockDocStore) ListByWorkspace(ctx context.Context, wsID uuid.UUID) ([]*models.Document, error) {
+	if m.listErr != nil {
+		return nil, m.listErr
+	}
+	return m.listDocs, nil
+}
+
+func (m *mockDocStore) UpdateStatus(ctx context.Context, id uuid.UUID, status string, chunkCount int) error {
+	if m.updateStatusErr != nil {
+		return m.updateStatusErr
+	}
+	if m.statusUpdates == nil {
+		m.statusUpdates = make([]string, 0)
+	}
+	m.statusUpdates = append(m.statusUpdates, status)
+	return nil
+}
+
+func (m *mockDocStore) Delete(ctx context.Context, id uuid.UUID) error {
+	if m.deleteErr != nil {
+		return m.deleteErr
+	}
+	if m.docs != nil {
+		delete(m.docs, id)
+	}
+	return nil
+}
+
+type mockChecker struct {
+	checkResult bool
+}
+
+func (m *mockChecker) Check(ctx context.Context, req rebac.CheckRequest) (bool, error) {
+	return m.checkResult, nil
+}
+
+func (m *mockChecker) LookupResources(ctx context.Context, req rebac.LookupRequest) (*rebac.LookupResult, error) {
+	return nil, nil
+}
+
+func (m *mockChecker) LookupSubjects(ctx context.Context, req rebac.LookupRequest) ([]string, error) {
+	return nil, nil
+}
+
+func (m *mockChecker) WriteRelationships(ctx context.Context, updates []rebac.RelationshipUpdate) error {
+	return nil
+}
+
+func (m *mockChecker) ReadRelationships(ctx context.Context, req rebac.ReadRelationshipsRequest) ([]rebac.Relationship, error) {
+	return nil, nil
+}
+
+func userCtx() context.Context {
+	return auth.WithUser(context.Background(), &models.User{
+		ID:    uuid.New(),
+		Email: "test@example.com",
+	})
+}
+
+func TestHandleUpload(t *testing.T) {
+	t.Run("unauthorized", func(t *testing.T) {
+		h := NewHandler(nil, nil, nil)
+		req := httptest.NewRequest("POST", "/documents", nil)
+		w := httptest.NewRecorder()
+
+		h.HandleUpload(w, req)
+
+		assert.Equal(t, http.StatusUnauthorized, w.Code)
+	})
+
+	t.Run("missing workspace_id", func(t *testing.T) {
+		h := NewHandler(nil, nil, nil)
+		req := httptest.NewRequest("POST", "/documents", nil)
+		req = req.WithContext(userCtx())
+		w := httptest.NewRecorder()
+
+		h.HandleUpload(w, req)
+
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+	})
+
+	t.Run("invalid workspace_id", func(t *testing.T) {
+		h := NewHandler(nil, nil, nil)
+
+		body := &bytes.Buffer{}
+		writer := multipart.NewWriter(body)
+		writer.WriteField("workspace_id", "not-a-uuid")
+		writer.Close()
+
+		req := httptest.NewRequest("POST", "/documents", body)
+		req.Header.Set("Content-Type", writer.FormDataContentType())
+		req = req.WithContext(userCtx())
+		w := httptest.NewRecorder()
+
+		h.HandleUpload(w, req)
+
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+	})
+
+	t.Run("uploads file successfully", func(t *testing.T) {
+		store := &mockDocStore{}
+		h := NewHandler(store, nil, nil)
+
+		body := &bytes.Buffer{}
+		writer := multipart.NewWriter(body)
+		writer.WriteField("workspace_id", uuid.New().String())
+		part, _ := writer.CreateFormFile("file", "test.txt")
+		io.WriteString(part, "test content")
+		writer.Close()
+
+		req := httptest.NewRequest("POST", "/documents", body)
+		req.Header.Set("Content-Type", writer.FormDataContentType())
+		req = req.WithContext(userCtx())
+		w := httptest.NewRecorder()
+
+		h.HandleUpload(w, req)
+
+		assert.Equal(t, http.StatusCreated, w.Code)
+	})
+
+	t.Run("missing file in form", func(t *testing.T) {
+		store := &mockDocStore{}
+		h := NewHandler(store, nil, nil)
+
+		body := &bytes.Buffer{}
+		writer := multipart.NewWriter(body)
+		writer.WriteField("workspace_id", uuid.New().String())
+		writer.Close()
+
+		req := httptest.NewRequest("POST", "/documents", body)
+		req.Header.Set("Content-Type", writer.FormDataContentType())
+		req = req.WithContext(userCtx())
+		w := httptest.NewRecorder()
+
+		h.HandleUpload(w, req)
+
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+	})
+
+	t.Run("store create error", func(t *testing.T) {
+		store := &mockDocStore{createErr: assert.AnError}
+		h := NewHandler(store, nil, nil)
+
+		body := &bytes.Buffer{}
+		writer := multipart.NewWriter(body)
+		writer.WriteField("workspace_id", uuid.New().String())
+		part, _ := writer.CreateFormFile("file", "test.txt")
+		io.WriteString(part, "content")
+		writer.Close()
+
+		req := httptest.NewRequest("POST", "/documents", body)
+		req.Header.Set("Content-Type", writer.FormDataContentType())
+		req = req.WithContext(userCtx())
+		w := httptest.NewRecorder()
+
+		h.HandleUpload(w, req)
+
+		assert.Equal(t, http.StatusInternalServerError, w.Code)
+	})
+
+	t.Run("triggers RAG ingest when ragClient present", func(t *testing.T) {
+		store := &mockDocStore{}
+		ragClient := &mockRAGClient{ingestChunks: 5}
+		h := NewHandler(store, nil, ragClient)
+
+		body := &bytes.Buffer{}
+		writer := multipart.NewWriter(body)
+		writer.WriteField("workspace_id", uuid.New().String())
+		part, _ := writer.CreateFormFile("file", "test.pdf")
+		io.WriteString(part, "PDF content here")
+		writer.Close()
+
+		req := httptest.NewRequest("POST", "/documents", body)
+		req.Header.Set("Content-Type", writer.FormDataContentType())
+		req = req.WithContext(userCtx())
+		w := httptest.NewRecorder()
+
+		h.HandleUpload(w, req)
+
+		assert.Equal(t, http.StatusCreated, w.Code)
+
+		// Wait briefly for goroutine to execute
+		// (In production this is fire-and-forget async)
+		// The goroutine should call UpdateStatus
+		// We can't reliably test async goroutines in unit tests
+		// but at least we've exercised the code path where ragClient != nil
+	})
+}
+
+func TestHandleGet(t *testing.T) {
+	t.Run("invalid ID", func(t *testing.T) {
+		h := NewHandler(nil, nil, nil)
+		req := httptest.NewRequest("GET", "/documents/bad-id", nil)
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", "bad-id")
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+
+		h.HandleGet(w, req)
+
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+	})
+
+	t.Run("not found", func(t *testing.T) {
+		store := &mockDocStore{}
+		h := NewHandler(store, nil, nil)
+		id := uuid.New()
+
+		req := httptest.NewRequest("GET", "/documents/"+id.String(), nil)
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", id.String())
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+
+		h.HandleGet(w, req)
+
+		assert.Equal(t, http.StatusNotFound, w.Code)
+	})
+
+	t.Run("returns document", func(t *testing.T) {
+		id := uuid.New()
+		doc := &models.Document{ID: id, Filename: "test.pdf"}
+		store := &mockDocStore{docs: map[uuid.UUID]*models.Document{id: doc}}
+		h := NewHandler(store, nil, nil)
+
+		req := httptest.NewRequest("GET", "/documents/"+id.String(), nil)
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", id.String())
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+
+		h.HandleGet(w, req)
+
+		assert.Equal(t, http.StatusOK, w.Code)
+	})
+}
+
+func TestHandleList(t *testing.T) {
+	t.Run("missing workspace_id", func(t *testing.T) {
+		h := NewHandler(nil, nil, nil)
+		req := httptest.NewRequest("GET", "/documents", nil)
+		w := httptest.NewRecorder()
+
+		h.HandleList(w, req)
+
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+	})
+
+	t.Run("invalid workspace_id", func(t *testing.T) {
+		h := NewHandler(nil, nil, nil)
+		req := httptest.NewRequest("GET", "/documents?workspace_id=bad-id", nil)
+		w := httptest.NewRecorder()
+
+		h.HandleList(w, req)
+
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+	})
+
+	t.Run("lists documents", func(t *testing.T) {
+		docs := []*models.Document{{ID: uuid.New(), Filename: "doc1.pdf"}}
+		store := &mockDocStore{listDocs: docs}
+		h := NewHandler(store, nil, nil)
+
+		wsID := uuid.New()
+		req := httptest.NewRequest("GET", "/documents?workspace_id="+wsID.String(), nil)
+		w := httptest.NewRecorder()
+
+		h.HandleList(w, req)
+
+		assert.Equal(t, http.StatusOK, w.Code)
+	})
+
+	t.Run("store error returns 500", func(t *testing.T) {
+		store := &mockDocStore{listErr: assert.AnError}
+		h := NewHandler(store, nil, nil)
+
+		wsID := uuid.New()
+		req := httptest.NewRequest("GET", "/documents?workspace_id="+wsID.String(), nil)
+		w := httptest.NewRecorder()
+
+		h.HandleList(w, req)
+
+		assert.Equal(t, http.StatusInternalServerError, w.Code)
+	})
+}
+
+func TestHandleDelete(t *testing.T) {
+	t.Run("invalid ID", func(t *testing.T) {
+		h := NewHandler(nil, nil, nil)
+		req := httptest.NewRequest("DELETE", "/documents/bad", nil)
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", "bad")
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+
+		h.HandleDelete(w, req)
+
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+	})
+
+	t.Run("deletes document", func(t *testing.T) {
+		id := uuid.New()
+		store := &mockDocStore{docs: map[uuid.UUID]*models.Document{id: {}}}
+		h := NewHandler(store, nil, nil)
+
+		req := httptest.NewRequest("DELETE", "/documents/"+id.String(), nil)
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", id.String())
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+
+		h.HandleDelete(w, req)
+
+		assert.Equal(t, http.StatusNoContent, w.Code)
+	})
+
+	t.Run("store error returns 500", func(t *testing.T) {
+		id := uuid.New()
+		store := &mockDocStore{deleteErr: assert.AnError}
+		h := NewHandler(store, nil, nil)
+
+		req := httptest.NewRequest("DELETE", "/documents/"+id.String(), nil)
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", id.String())
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+
+		h.HandleDelete(w, req)
+
+		assert.Equal(t, http.StatusInternalServerError, w.Code)
+	})
+}
+
+func TestRegisterRoutes(t *testing.T) {
+	h := NewHandler(&mockDocStore{}, nil, nil)
+	r := chi.NewRouter()
+
+	h.RegisterRoutes(r)
+
+	// Verify routes were registered
+	// We can't easily inspect chi.Router's internal route table,
+	// but we can verify that calling the routes doesn't panic
+	routes := []struct {
+		method string
+		path   string
+	}{
+		{"POST", "/documents"},
+		{"GET", "/documents"},
+		{"GET", "/documents/123"},
+		{"DELETE", "/documents/123"},
+	}
+
+	for _, route := range routes {
+		req := httptest.NewRequest(route.method, route.path, nil)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		// Just verify it doesn't panic - actual responses tested elsewhere
+		assert.NotEqual(t, 0, w.Code)
+	}
+}
