@@ -12,6 +12,7 @@ import { Table, Thead, Tr, Th, Tbody, Td } from '@patternfly/react-table';
 import { Layout } from '../components/Layout';
 import { PromptModal } from '../components/PromptModal';
 import { promptsApi, PromptTemplate, PromptVariable } from '../api/prompts';
+import { HelpTooltip } from '../components/help/HelpTooltip';
 
 export function PromptsPage() {
   const [prompts, setPrompts] = useState<PromptTemplate[]>([]);
@@ -109,7 +110,13 @@ export function PromptsPage() {
         <Toolbar>
           <ToolbarContent>
             <ToolbarItem>
-              <h1>Prompt Templates</h1>
+              <h1 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                Prompt Templates
+                <HelpTooltip
+                  sectionId="prompt-templates"
+                  description="Create reusable message patterns with variables. Use slash commands like /code-review to invoke templates in chat."
+                />
+              </h1>
             </ToolbarItem>
             <ToolbarItem variant="separator" />
             <ToolbarItem>

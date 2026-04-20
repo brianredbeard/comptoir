@@ -6,6 +6,7 @@ import { UserList } from '../components/admin/UserList';
 import { AuditLog } from '../components/admin/AuditLog';
 import { UsageDashboard } from '../components/admin/UsageDashboard';
 import { ModerationQueue } from '../components/admin/ModerationQueue';
+import { HelpTooltip } from '../components/help/HelpTooltip';
 
 export function AdminPage() {
   const [activeTab, setActiveTab] = useState(0);
@@ -13,7 +14,13 @@ export function AdminPage() {
   return (
     <Layout>
       <PageSection>
-        <h1 style={{ marginBottom: '1rem' }}>Administration</h1>
+        <h1 style={{ marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          Administration
+          <HelpTooltip
+            sectionId="administration"
+            description="Manage AI providers, models, users, audit logs, usage costs, and flagged content. Admin access required."
+          />
+        </h1>
         <Tabs activeKey={activeTab} onSelect={(_e, key) => setActiveTab(key as number)}>
           <Tab eventKey={0} title={<TabTitleText>Providers</TabTitleText>}>
             <div style={{ padding: '1rem 0' }}><ProviderList /></div>

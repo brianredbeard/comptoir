@@ -5,6 +5,7 @@ import {
 } from '@patternfly/react-core';
 import { Layout } from '../components/Layout';
 import { tokensApi, PAT } from '../api/tokens';
+import { HelpTooltip } from '../components/help/HelpTooltip';
 
 export function TokensPage() {
   const [tokens, setTokens] = useState<PAT[]>([]);
@@ -36,7 +37,13 @@ export function TokensPage() {
     <Layout>
       <PageSection>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
-          <h1>Personal Access Tokens</h1>
+          <h1 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            Personal Access Tokens
+            <HelpTooltip
+              sectionId="personal-access-tokens"
+              description="Create API tokens for programmatic access. Treat them like passwords and copy immediately — they're shown only once."
+            />
+          </h1>
           <Button variant="primary" onClick={() => setShowCreate(true)}>Create Token</Button>
         </div>
 

@@ -9,6 +9,7 @@ import { AdminPage } from './pages/AdminPage';
 import { DocumentsPage } from './pages/DocumentsPage';
 import { PromptsPage } from './pages/PromptsPage';
 import { TokensPage } from './pages/TokensPage';
+import { HelpPage } from './pages/HelpPage';
 
 function AppContent() {
   const { user, loading } = useAuth();
@@ -31,6 +32,7 @@ function AppContent() {
   if (path === '/documents') return <DocumentsPage />;
   if (path === '/prompts') return <PromptsPage />;
   if (path === '/tokens') return <TokensPage />;
+  if (path === '/help') return <HelpPage />;
 
   return <ChatPage />;
 }

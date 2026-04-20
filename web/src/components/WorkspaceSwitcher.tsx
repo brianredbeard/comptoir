@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { MenuToggle, Select, SelectList, SelectOption, Button, TextInput, Modal, ModalBody, ModalHeader, ModalFooter } from '@patternfly/react-core';
 import { workspacesApi, Workspace } from '../api/workspaces';
+import { HelpTooltip } from './help/HelpTooltip';
 
 interface WorkspaceSwitcherProps {
   value: string | null;
@@ -59,6 +60,10 @@ export function WorkspaceSwitcher({ value, onChange }: WorkspaceSwitcherProps) {
           </SelectList>
         </Select>
         <Button variant="link" size="sm" onClick={() => setShowCreate(true)}>+ New</Button>
+        <HelpTooltip
+          sectionId="workspaces"
+          description="Workspaces are collaborative spaces for organizing conversations with team members. Assign roles: owner, admin, editor, viewer."
+        />
       </div>
 
       {showCreate && (

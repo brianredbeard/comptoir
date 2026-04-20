@@ -12,6 +12,7 @@ import { ChatInput } from '../components/ChatInput';
 import { ModelPicker } from '../components/ModelPicker';
 import { HealthBanner } from '../components/HealthBanner';
 import { Layout } from '../components/Layout';
+import { HelpTooltip } from '../components/help/HelpTooltip';
 
 function ChatPanel({ conversationId, workspaceId, onMessagesChange, refreshUsageFn, onHasMessagesChange, prefillContent, onPrefillConsumed }: {
   conversationId: string;
@@ -181,9 +182,15 @@ export function ChatPage() {
       {activeConvId ? (
         <>
           <div style={{ borderBottom: '1px solid #d2d2d2' }}>
-            <Flex style={{ padding: '0.5rem 1rem' }}>
+            <Flex style={{ padding: '0.5rem 1rem', gap: '0.5rem', alignItems: 'center' }}>
               <FlexItem>
                 <ModelPicker value={selectedModel} onChange={handleModelChange} />
+              </FlexItem>
+              <FlexItem>
+                <HelpTooltip
+                  sectionId="models"
+                  description="Switch between different AI models. Model availability depends on administrator configuration."
+                />
               </FlexItem>
             </Flex>
             <ContextIndicator

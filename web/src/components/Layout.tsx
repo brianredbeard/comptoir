@@ -16,6 +16,7 @@ import {
   ToolbarItem,
   Button,
 } from '@patternfly/react-core';
+import { OutlinedQuestionCircleIcon } from '@patternfly/react-icons';
 import { useAuth } from '../auth/AuthProvider';
 
 interface LayoutProps {
@@ -57,6 +58,12 @@ export function Layout({ sidebar, children }: LayoutProps) {
                     </NavItem>
                     <NavItem isActive={currentPath === '/tokens'}>
                       <a href="/tokens">Tokens</a>
+                    </NavItem>
+                    <NavItem isActive={currentPath === '/help'}>
+                      <a href="/help" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                        <OutlinedQuestionCircleIcon />
+                        Help
+                      </a>
                     </NavItem>
                     {isAdmin && (
                       <NavItem isActive={currentPath === '/admin'}>

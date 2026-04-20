@@ -18,6 +18,7 @@ import { VariableForm } from './VariableForm';
 import { Document, documentsApi } from '../api/documents';
 import { PromptTemplate, promptsApi } from '../api/prompts';
 import { useAlerts } from '../contexts/AlertProvider';
+import { HelpTooltip } from './help/HelpTooltip';
 
 interface ChatInputProps {
   conversationId?: string;
@@ -493,11 +494,19 @@ export function ChatInput({ conversationId, workspaceId, onSend, onInsert, disab
               isDisabled={disabled || !conversationId}
               aria-label="Attach file"
             />
+            <HelpTooltip
+              sectionId="file-attachments"
+              description="Upload files to provide additional context for AI responses. Supports PDF, DOCX, images, and more."
+            />
             <Switch
               id="insert-mode-toggle"
               label="Insert"
               isChecked={insertMode}
               onChange={(_e, checked) => setInsertMode(checked)}
+            />
+            <HelpTooltip
+              sectionId="conversations"
+              description="Insert mode lets you add messages as Assistant or System without triggering AI. Use / for commands, # for docs, ALT+Enter to stage."
             />
             <Button
               variant="primary"

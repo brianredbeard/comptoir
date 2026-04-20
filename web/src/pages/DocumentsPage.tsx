@@ -3,6 +3,7 @@ import { Button, Label, PageSection } from '@patternfly/react-core';
 import { Layout } from '../components/Layout';
 import { WorkspaceSwitcher } from '../components/WorkspaceSwitcher';
 import { documentsApi, Document } from '../api/documents';
+import { HelpTooltip } from '../components/help/HelpTooltip';
 
 export function DocumentsPage() {
   const [documents, setDocuments] = useState<Document[]>([]);
@@ -27,7 +28,13 @@ export function DocumentsPage() {
     <Layout>
       <PageSection>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
-          <h1>Documents</h1>
+          <h1 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            Documents
+            <HelpTooltip
+              sectionId="documents-rag"
+              description="Upload documents for AI knowledge retrieval (RAG). Attach them to messages using # in chat."
+            />
+          </h1>
           <WorkspaceSwitcher value={workspaceId} onChange={setWorkspaceId} />
         </div>
 

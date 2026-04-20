@@ -156,6 +156,7 @@ One TSX component per documentation section, composed into the main `HelpPage`. 
 - Shift+Enter: newline without sending
 - `/`: open slash command picker (prompt templates and saved queries)
 - `#`: open document picker (attach workspace documents for RAG)
+- ALT+Enter: add a message, file, or document to the conversation without sending to the AI (staging content)
 - Insert toggle: inject message as Assistant/System role without AI response
 
 **FAQ**
