@@ -1,13 +1,19 @@
 import { useEffect, useState } from 'react';
-import { Button, Label, Modal, ModalBody, ModalFooter, ModalHeader, Switch } from '@patternfly/react-core';
-import { adminApi, type Provider } from '../../api/admin';
+import { Button, Label, Modal, ModalBody, ModalFooter, ModalHeader, Switch, TextInput } from '@patternfly/react-core';
+import { ChevronDownIcon, ChevronRightIcon } from '@patternfly/react-icons';
+import { adminApi, type Provider, type ProviderModel } from '../../api/admin';
 import { ProviderWizard, type WizardData } from './ProviderWizard';
+import { ProviderEditModal } from './ProviderEditModal';
 
 export function ProviderList(): React.JSX.Element {
   const [providers, setProviders] = useState<Provider[]>([]);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Provider | null>(null);
+  const [editTarget, setEditTarget] = useState<Provider | null>(null);
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
+  const [expandedProviders, setExpandedProviders] = useState<Map<string, ProviderModel[]>>(new Map());
+  const [editingModel, setEditingModel] = useState<{ providerId: string; modelId: string } | null>(null);
+  const [editValues, setEditValues] = useState<{ displayName: string; maxContextTokens: string }>({ displayName: '', maxContextTokens: '' });
 
   const reload = (): void => {
     adminApi.listProviders().then(setProviders).catch(console.error);
@@ -64,6 +70,80 @@ export function ProviderList(): React.JSX.Element {
       .catch(console.error);
   };
 
+  const handleExpandProvider = (providerId: string): void => {
+    if (expandedProviders.has(providerId)) {
+      const next = new Map(expandedProviders);
+      next.delete(providerId);
+      setExpandedProviders(next);
+    } else {
+      adminApi.listProviderModels(providerId).then(models => {
+        const next = new Map(expandedProviders);
+        next.set(providerId, models);
+        setExpandedProviders(next);
+      }).catch(console.error);
+    }
+  };
+
+  const handleToggleModel = (providerId: string, modelId: string, currentState: boolean): void => {
+    const models = expandedProviders.get(providerId);
+    if (!models) return;
+    const model = models.find(m => m.model_id === modelId);
+    if (!model) return;
+
+    adminApi.updateModel(providerId, modelId, {
+      display_name: model.display_name,
+      max_context_tokens: model.max_context_tokens,
+      is_enabled: !currentState,
+    }).then(() => {
+      const updated = models.map(m =>
+        m.model_id === modelId ? { ...m, is_enabled: !currentState } : m
+      );
+      const next = new Map(expandedProviders);
+      next.set(providerId, updated);
+      setExpandedProviders(next);
+    }).catch(console.error);
+  };
+
+  const handleEditModel = (providerId: string, modelId: string): void => {
+    const models = expandedProviders.get(providerId);
+    if (!models) return;
+    const model = models.find(m => m.model_id === modelId);
+    if (!model) return;
+
+    setEditingModel({ providerId, modelId });
+    setEditValues({
+      displayName: model.display_name,
+      maxContextTokens: model.max_context_tokens?.toString() || '',
+    });
+  };
+
+  const handleSaveModel = (): void => {
+    if (!editingModel) return;
+    const { providerId, modelId } = editingModel;
+    const models = expandedProviders.get(providerId);
+    if (!models) return;
+    const model = models.find(m => m.model_id === modelId);
+    if (!model) return;
+
+    const maxTokens = editValues.maxContextTokens ? parseInt(editValues.maxContextTokens, 10) : undefined;
+
+    adminApi.updateModel(providerId, modelId, {
+      display_name: editValues.displayName,
+      max_context_tokens: maxTokens,
+      is_enabled: model.is_enabled,
+    }).then(() => {
+      const updated = models.map(m =>
+        m.model_id === modelId
+          ? { ...m, display_name: editValues.displayName, max_context_tokens: maxTokens }
+          : m
+      );
+      const next = new Map(expandedProviders);
+      next.set(providerId, updated);
+      setExpandedProviders(next);
+      setEditingModel(null);
+    }).catch(console.error);
+  };
+
   return (
     <div>
       <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '1rem' }}>
@@ -71,10 +151,19 @@ export function ProviderList(): React.JSX.Element {
       </div>
 
       <ProviderWizard isOpen={wizardOpen} onClose={() => setWizardOpen(false)} onSave={handleWizardSave} />
+      {editTarget && (
+        <ProviderEditModal
+          isOpen={true}
+          provider={editTarget}
+          onClose={() => setEditTarget(null)}
+          onSave={() => { reload(); setEditTarget(null); }}
+        />
+      )}
 
       <table style={{ width: '100%', borderCollapse: 'collapse' }}>
         <thead>
           <tr style={{ borderBottom: '2px solid #d2d2d2', textAlign: 'left' }}>
+            <th style={{ padding: '0.5rem', width: '30px' }}></th>
             <th style={{ padding: '0.5rem' }}>Name</th>
             <th style={{ padding: '0.5rem' }}>Type</th>
             <th style={{ padding: '0.5rem' }}>Status</th>
@@ -82,43 +171,107 @@ export function ProviderList(): React.JSX.Element {
           </tr>
         </thead>
         <tbody>
-          {providers.map((p) => (
-            <tr key={p.id} style={{ borderBottom: '1px solid #d2d2d2' }}>
-              <td style={{ padding: '0.5rem' }}>{p.name}</td>
-              <td style={{ padding: '0.5rem' }}>
-                <Label color="blue">{p.type}</Label>
-              </td>
-              <td style={{ padding: '0.5rem' }}>
-                <Switch
-                  id={`toggle-${p.id}`}
-                  label={p.is_enabled ? 'Enabled' : 'Disabled'}
-                  isChecked={p.is_enabled}
-                  onChange={() => handleToggleEnabled(p)}
-                />
-              </td>
-              <td style={{ padding: '0.5rem' }}>
-                <Button
-                  variant="link"
-                  size="sm"
-                  isLoading={refreshingId === p.id}
-                  onClick={() => handleRefresh(p.id)}
-                >
-                  Refresh Models
-                </Button>
-                <Button
-                  variant="link"
-                  isDanger
-                  size="sm"
-                  onClick={() => setDeleteTarget(p)}
-                >
-                  Delete
-                </Button>
-              </td>
-            </tr>
-          ))}
+          {providers.map((p) => {
+            const isExpanded = expandedProviders.has(p.id);
+            const models = expandedProviders.get(p.id) || [];
+            return (
+              <>
+                <tr key={p.id} style={{ borderBottom: '1px solid #d2d2d2' }}>
+                  <td style={{ padding: '0.5rem', cursor: 'pointer' }} onClick={() => handleExpandProvider(p.id)}>
+                    {isExpanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
+                  </td>
+                  <td style={{ padding: '0.5rem' }}>{p.name}</td>
+                  <td style={{ padding: '0.5rem' }}>
+                    <Label color="blue">{p.type}</Label>
+                  </td>
+                  <td style={{ padding: '0.5rem' }}>
+                    <Switch
+                      id={`toggle-${p.id}`}
+                      label={p.is_enabled ? 'Enabled' : 'Disabled'}
+                      isChecked={p.is_enabled}
+                      onChange={() => handleToggleEnabled(p)}
+                    />
+                  </td>
+                  <td style={{ padding: '0.5rem' }}>
+                    <Button variant="link" size="sm" onClick={() => setEditTarget(p)}>
+                      Edit
+                    </Button>
+                    <Button
+                      variant="link"
+                      size="sm"
+                      isLoading={refreshingId === p.id}
+                      onClick={() => handleRefresh(p.id)}
+                    >
+                      Refresh Models
+                    </Button>
+                    <Button
+                      variant="link"
+                      isDanger
+                      size="sm"
+                      onClick={() => setDeleteTarget(p)}
+                    >
+                      Delete
+                    </Button>
+                  </td>
+                </tr>
+                {isExpanded && models.length > 0 && (
+                  <tr key={`${p.id}-models`}>
+                    <td></td>
+                    <td colSpan={4} style={{ padding: '0 0.5rem 0.5rem 2rem' }}>
+                      <div style={{ backgroundColor: '#f5f5f5', padding: '0.5rem', borderRadius: '4px' }}>
+                        <strong style={{ fontSize: '0.9rem' }}>Models</strong>
+                        {models.map(m => {
+                          const isEditing = editingModel?.providerId === p.id && editingModel?.modelId === m.model_id;
+                          return (
+                            <div key={m.model_id} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.25rem 0', borderBottom: '1px solid #e0e0e0' }}>
+                              <Switch
+                                id={`model-${m.id}`}
+                                aria-label={`Toggle ${m.model_id}`}
+                                isChecked={m.is_enabled}
+                                onChange={() => handleToggleModel(p.id, m.model_id, m.is_enabled)}
+                              />
+                              {isEditing ? (
+                                <>
+                                  <TextInput
+                                    value={editValues.displayName}
+                                    onChange={(_e, v) => setEditValues({ ...editValues, displayName: v })}
+                                    style={{ width: '200px', fontSize: '0.85rem' }}
+                                    aria-label="Display name"
+                                  />
+                                  <TextInput
+                                    value={editValues.maxContextTokens}
+                                    onChange={(_e, v) => setEditValues({ ...editValues, maxContextTokens: v.replace(/\D/g, '') })}
+                                    placeholder="Max tokens (e.g., 32768)"
+                                    style={{ width: '150px', fontSize: '0.85rem' }}
+                                    aria-label="Max context tokens"
+                                  />
+                                  <Button size="sm" onClick={handleSaveModel}>Save</Button>
+                                  <Button size="sm" variant="link" onClick={() => setEditingModel(null)}>Cancel</Button>
+                                </>
+                              ) : (
+                                <>
+                                  <span style={{ flex: 1, fontSize: '0.85rem' }}>{m.display_name}</span>
+                                  <span style={{ fontSize: '0.85rem', color: '#6a6e73', minWidth: '120px' }}>
+                                    {m.max_context_tokens ? `${m.max_context_tokens.toLocaleString()} tokens` : 'No limit set'}
+                                  </span>
+                                  <Button variant="link" size="sm" onClick={() => handleEditModel(p.id, m.model_id)}>
+                                    Edit
+                                  </Button>
+                                </>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </td>
+                  </tr>
+                )}
+              </>
+            );
+          })}
           {providers.length === 0 && (
             <tr>
-              <td colSpan={4} style={{ padding: '2rem', textAlign: 'center', color: '#6a6e73' }}>
+              <td colSpan={5} style={{ padding: '2rem', textAlign: 'center', color: '#6a6e73' }}>
                 No providers configured
               </td>
             </tr>

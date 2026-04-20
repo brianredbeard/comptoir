@@ -1,5 +1,8 @@
 import { Bullseye, Spinner } from '@patternfly/react-core';
 import { AuthProvider, useAuth } from './auth/AuthProvider';
+import { AlertProvider } from './contexts/AlertProvider';
+import { SessionExpiredModal } from './components/SessionExpiredModal';
+import { SharedConversationView } from './components/SharedConversationView';
 import { LoginPage } from './pages/LoginPage';
 import { ChatPage } from './pages/ChatPage';
 import { AdminPage } from './pages/AdminPage';
@@ -23,6 +26,7 @@ function AppContent() {
 
   // Simple URL-based routing
   const path = window.location.pathname;
+  if (path.startsWith('/shared/')) return <SharedConversationView />;
   if (path === '/admin') return <AdminPage />;
   if (path === '/documents') return <DocumentsPage />;
   if (path === '/prompts') return <PromptsPage />;
@@ -34,7 +38,10 @@ function AppContent() {
 export function App() {
   return (
     <AuthProvider>
-      <AppContent />
+      <AlertProvider>
+        <AppContent />
+        <SessionExpiredModal />
+      </AlertProvider>
     </AuthProvider>
   );
 }

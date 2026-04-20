@@ -8,12 +8,20 @@ import {
   DropdownItem,
   DropdownList,
   MenuToggle,
+  Modal,
+  ModalBody,
+  ModalHeader,
+  ModalFooter,
+  FormGroup,
+  TextInput,
+  TextArea,
 } from '@patternfly/react-core';
 import { PlusCircleIcon, CommentsIcon, EllipsisVIcon } from '@patternfly/react-icons';
 import { Conversation } from '../api/client';
 import { Workspace, workspacesApi } from '../api/workspaces';
 import { ConversationContextMenu } from './ConversationContextMenu';
 import { WorkspaceMemberModal } from './WorkspaceMemberModal';
+import { SavedQueriesList } from './SavedQueriesList';
 
 interface GroupedConversationListProps {
   conversations: Conversation[];
@@ -24,6 +32,7 @@ interface GroupedConversationListProps {
   onDelete: (id: string) => void;
   onDeleteWorkspace?: (workspaceId: string) => void;
   onUpdate?: () => void;
+  onFillInput?: (content: string) => void;
 }
 
 interface ConversationGroup {
@@ -42,15 +51,40 @@ export function GroupedConversationList({
   onDelete,
   onDeleteWorkspace,
   onUpdate,
+  onFillInput,
 }: GroupedConversationListProps): React.JSX.Element {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [expandedSections, setExpandedSections] = useState<Set<string>>(new Set(['personal']));
   const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState<string | null>(null);
   const [memberModalOpen, setMemberModalOpen] = useState<string | null>(null);
+  const [editWorkspaceId, setEditWorkspaceId] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editDescription, setEditDescription] = useState('');
 
   useEffect(() => {
     workspacesApi.list().then(setWorkspaces).catch(console.error);
   }, []);
+
+  const reloadWorkspaces = (): void => {
+    workspacesApi.list().then(setWorkspaces).catch(console.error);
+  };
+
+  const handleEditWorkspace = (workspaceId: string): void => {
+    const ws = workspaces.find(w => w.id === workspaceId);
+    if (ws) {
+      setEditWorkspaceId(workspaceId);
+      setEditName(ws.name);
+      setEditDescription(ws.description || '');
+      setWorkspaceMenuOpen(null);
+    }
+  };
+
+  const handleSaveWorkspace = async (): Promise<void> => {
+    if (!editWorkspaceId) return;
+    await workspacesApi.update(editWorkspaceId, { name: editName, description: editDescription });
+    reloadWorkspaces();
+    setEditWorkspaceId(null);
+  };
 
   if (conversations.length === 0) {
     return (
@@ -115,13 +149,51 @@ export function GroupedConversationList({
     });
   };
 
+  const [createWsOpen, setCreateWsOpen] = useState(false);
+  const [newWsName, setNewWsName] = useState('');
+
+  const handleCreateWorkspace = async (): Promise<void> => {
+    if (!newWsName.trim()) return;
+    await workspacesApi.create({ name: newWsName.trim() });
+    setNewWsName('');
+    setCreateWsOpen(false);
+    reloadWorkspaces();
+  };
+
+  // Show workspaces that have no conversations yet
+  workspaces.forEach(ws => {
+    if (!grouped.has(ws.id) && groups.every(g => g.workspaceId !== ws.id)) {
+      groups.push({
+        workspaceId: ws.id,
+        workspaceName: ws.name,
+        conversations: [],
+        isExpanded: expandedSections.has(ws.id),
+      });
+    }
+  });
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      <div style={{ padding: '0.5rem' }}>
+      <div style={{ padding: '0.5rem', display: 'flex', gap: '0.5rem' }}>
         <Button variant="primary" icon={<PlusCircleIcon />} onClick={onCreate} isBlock size="sm">
           New Chat
         </Button>
+        <Button variant="secondary" onClick={() => setCreateWsOpen(!createWsOpen)} size="sm" title="Create workspace">
+          +W
+        </Button>
       </div>
+      {createWsOpen && (
+        <div style={{ padding: '0.5rem', display: 'flex', gap: '0.25rem' }}>
+          <TextInput
+            value={newWsName}
+            onChange={(_e, v) => setNewWsName(v)}
+            placeholder="Workspace name"
+            onKeyDown={(e) => { if (e.key === 'Enter') handleCreateWorkspace(); }}
+            aria-label="New workspace name"
+          />
+          <Button variant="primary" size="sm" onClick={handleCreateWorkspace}>Create</Button>
+        </div>
+      )}
       <div style={{ flex: 1, overflowY: 'auto' }}>
         {groups.map(group => {
           const sectionId = group.workspaceId || 'personal';
@@ -186,6 +258,9 @@ export function GroupedConversationList({
                       <DropdownItem onClick={() => { setMemberModalOpen(sectionId); setWorkspaceMenuOpen(null); }}>
                         Manage members
                       </DropdownItem>
+                      <DropdownItem onClick={() => { handleEditWorkspace(sectionId); }}>
+                        Edit workspace
+                      </DropdownItem>
                       <DropdownItem onClick={() => { onDeleteWorkspace?.(sectionId); setWorkspaceMenuOpen(null); }}>
                         Delete workspace
                       </DropdownItem>
@@ -201,10 +276,43 @@ export function GroupedConversationList({
                   onClose={() => setMemberModalOpen(null)}
                 />
               )}
+              {editWorkspaceId === sectionId && (
+                <Modal
+                  isOpen={true}
+                  onClose={() => setEditWorkspaceId(null)}
+                  variant="small"
+                  aria-label="Edit workspace"
+                >
+                  <ModalHeader title="Edit Workspace" />
+                  <ModalBody>
+                    <FormGroup label="Workspace name" fieldId="ws-name" isRequired>
+                      <TextInput
+                        id="ws-name"
+                        value={editName}
+                        onChange={(_e, v) => setEditName(v)}
+                      />
+                    </FormGroup>
+                    <FormGroup label="Description" fieldId="ws-desc">
+                      <TextArea
+                        id="ws-desc"
+                        value={editDescription}
+                        onChange={(_e, v) => setEditDescription(v)}
+                        rows={3}
+                      />
+                    </FormGroup>
+                  </ModalBody>
+                  <ModalFooter>
+                    <Button variant="primary" onClick={handleSaveWorkspace}>Save</Button>
+                    <Button variant="link" onClick={() => setEditWorkspaceId(null)}>Cancel</Button>
+                  </ModalFooter>
+                </Modal>
+              )}
             </div>
           );
         })}
       </div>
+
+      {onFillInput && <SavedQueriesList onSelectQuery={onFillInput} />}
     </div>
   );
 }

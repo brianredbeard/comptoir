@@ -1,18 +1,26 @@
 import { useState } from 'react';
-import { Label, Button, Checkbox } from '@patternfly/react-core';
-import { UserIcon, RobotIcon, TimesIcon } from '@patternfly/react-icons';
+import { Label, Button, Checkbox, Tooltip } from '@patternfly/react-core';
+import { UserIcon, RobotIcon, TimesIcon, CopyIcon, BookmarkIcon } from '@patternfly/react-icons';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Message, api } from '../api/client';
+import { AttachmentDisplay } from './AttachmentDisplay';
+import { RetryControls } from './RetryControls';
+import { MessageVote } from './MessageVote';
+import { useAlerts } from '../contexts/AlertProvider';
 
 interface MessageListProps {
   messages: Message[];
   conversationId?: string;
   onUpdate?: () => void;
   onRefreshUsage?: () => Promise<void>;
+  onRegenerate?: (modelId?: string) => void;
+  isStreaming?: boolean;
+  onSaveAsShortcut?: (content: string) => void;
 }
 
-export function MessageList({ messages, conversationId, onUpdate, onRefreshUsage }: MessageListProps): React.JSX.Element {
+export function MessageList({ messages, conversationId, onUpdate, onRefreshUsage, onRegenerate, isStreaming, onSaveAsShortcut }: MessageListProps): React.JSX.Element {
+  const { addAlert } = useAlerts();
   const [selectMode, setSelectMode] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [expandedMessages, setExpandedMessages] = useState<Set<string>>(new Set());
@@ -87,10 +95,14 @@ export function MessageList({ messages, conversationId, onUpdate, onRefreshUsage
           </Button>
         )}
       </div>
-      {messages.map(msg => {
+      {messages.map((msg, index) => {
         const roleInfo = getRoleLabel(msg.role);
         const isExpanded = expandedMessages.has(msg.id);
         const isLong = isLongMessage(msg.content);
+
+        // Find last assistant message
+        const lastAssistantIndex = messages.map((m, i) => m.role === 'assistant' ? i : -1).filter(i => i >= 0).pop() ?? -1;
+        const isLastAssistant = msg.role === 'assistant' && index === lastAssistantIndex;
 
         return (
           <div
@@ -106,13 +118,13 @@ export function MessageList({ messages, conversationId, onUpdate, onRefreshUsage
             }}
             onMouseEnter={(e) => {
               if (!selectMode && conversationId) {
-                const btn = e.currentTarget.querySelector('.delete-btn') as HTMLElement;
-                if (btn) btn.style.display = 'block';
+                const actions = e.currentTarget.querySelector('.message-actions') as HTMLElement;
+                if (actions) actions.style.display = 'flex';
               }
             }}
             onMouseLeave={(e) => {
-              const btn = e.currentTarget.querySelector('.delete-btn') as HTMLElement;
-              if (btn) btn.style.display = 'none';
+              const actions = e.currentTarget.querySelector('.message-actions') as HTMLElement;
+              if (actions) actions.style.display = 'none';
             }}
           >
             {selectMode && (
@@ -125,6 +137,11 @@ export function MessageList({ messages, conversationId, onUpdate, onRefreshUsage
             <Label color={roleInfo.color} icon={roleInfo.icon}>
               {roleInfo.text}
             </Label>
+            {msg.role === 'assistant' && msg.model_id && (
+              <Label color="grey" style={{ fontSize: '0.75rem', marginLeft: '0.5rem' }}>
+                {msg.model_id}
+              </Label>
+            )}
             <div style={{ flex: 1, lineHeight: 1.6, position: 'relative' }}>
               <div style={{
                 maxHeight: isLong && !isExpanded ? '10rem' : 'none',
@@ -136,31 +153,93 @@ export function MessageList({ messages, conversationId, onUpdate, onRefreshUsage
                   <span style={{ whiteSpace: 'pre-wrap' }}>{msg.content}</span>
                 )}
               </div>
+              {msg.attachments && msg.attachments.length > 0 && (
+                <AttachmentDisplay attachments={msg.attachments} />
+              )}
               {isLong && (
                 <Button variant="link" size="sm" onClick={() => toggleExpand(msg.id)}>
                   {isExpanded ? 'Show less' : 'Show more'}
                 </Button>
               )}
+              {isLastAssistant && onRegenerate && (
+                <RetryControls
+                  onRetry={() => onRegenerate()}
+                  onRetryWith={(modelId) => onRegenerate(modelId)}
+                  disabled={isStreaming}
+                />
+              )}
+              {msg.role === 'assistant' && conversationId && (
+                <MessageVote
+                  conversationId={conversationId}
+                  messageId={msg.id}
+                  currentVote={null}
+                  onVoteChange={onUpdate}
+                />
+              )}
             </div>
             {!selectMode && conversationId && (
-              <button
-                className="delete-btn"
-                onClick={() => handleDelete(msg.id)}
+              <div
+                className="message-actions"
                 style={{
                   display: 'none',
                   position: 'absolute',
                   top: '0.5rem',
                   right: '0.5rem',
-                  background: 'none',
-                  border: 'none',
-                  cursor: 'pointer',
-                  padding: '4px',
-                  color: '#6a6e73',
+                  gap: '0.25rem',
+                  alignItems: 'center',
                 }}
-                aria-label="Delete message"
               >
-                <TimesIcon />
-              </button>
+                <Tooltip content="Copy message">
+                  <button
+                    onClick={async () => {
+                      try {
+                        const htmlContent = `<div>${msg.content}</div>`;
+                        const blob = new Blob([htmlContent], { type: 'text/html' });
+                        const textBlob = new Blob([msg.content], { type: 'text/plain' });
+                        await navigator.clipboard.write([
+                          new ClipboardItem({ 'text/html': blob, 'text/plain': textBlob }),
+                        ]);
+                        addAlert('success', 'Copied to clipboard');
+                      } catch {
+                        await navigator.clipboard.writeText(msg.content);
+                        addAlert('success', 'Copied to clipboard');
+                      }
+                    }}
+                    style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '4px', color: '#6a6e73' }}
+                    aria-label="Copy message"
+                  >
+                    <CopyIcon />
+                  </button>
+                </Tooltip>
+                {onSaveAsShortcut && (
+                  <Tooltip content="Save as shortcut">
+                    <button
+                      onClick={() => {
+                        const name = prompt('Name for this shortcut:');
+                        if (name) {
+                          api.createSavedQuery(name, msg.content, true)
+                            .then(() => {
+                              addAlert('success', 'Saved as shortcut');
+                              onSaveAsShortcut(msg.content);
+                            })
+                            .catch(() => addAlert('danger', 'Failed to save shortcut'));
+                        }
+                      }}
+                      style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '4px', color: '#6a6e73' }}
+                      aria-label="Save as shortcut"
+                    >
+                      <BookmarkIcon />
+                    </button>
+                  </Tooltip>
+                )}
+                <button
+                  onClick={() => handleDelete(msg.id)}
+                  style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '4px', color: '#6a6e73' }}
+                  aria-label="Delete message"
+                >
+                  <TimesIcon />
+                </button>
+              </div>
             )}
           </div>
         );

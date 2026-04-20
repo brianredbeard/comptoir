@@ -17,6 +17,7 @@ import {
 import { EllipsisVIcon } from '@patternfly/react-icons';
 import { Conversation, api } from '../api/client';
 import { Workspace } from '../api/workspaces';
+import { ShareModal } from './ShareModal';
 
 interface ConversationContextMenuProps {
   conversation: Conversation;
@@ -37,6 +38,7 @@ export function ConversationContextMenu({
   const [renaming, setRenaming] = useState(false);
   const [moveModalOpen, setMoveModalOpen] = useState(false);
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
   const [newTitle, setNewTitle] = useState(conversation.title);
   const [selectedWorkspace, setSelectedWorkspace] = useState('');
 
@@ -114,6 +116,30 @@ export function ConversationContextMenu({
           <DropdownItem onClick={(e) => { e?.stopPropagation(); handleFork(); }}>
             Fork
           </DropdownItem>
+          <DropdownItem onClick={(e) => { e?.stopPropagation(); setShareModalOpen(true); setMenuOpen(false); }}>
+            Share
+          </DropdownItem>
+          <DropdownItem onClick={(e) => {
+            e?.stopPropagation();
+            setMenuOpen(false);
+            const format = prompt('Download format: markdown, json, or pdf', 'markdown');
+            if (format && ['markdown', 'json', 'pdf'].includes(format)) {
+              api.exportConversation(conversation.id, format as 'markdown' | 'json' | 'pdf')
+                .then(async resp => {
+                  const blob = await resp.blob();
+                  const ext = format === 'markdown' ? 'md' : format;
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `conversation-${conversation.title}.${ext}`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                })
+                .catch(err => console.error('Download failed:', err));
+            }
+          }}>
+            Download
+          </DropdownItem>
           <DropdownItem onClick={(e) => { e?.stopPropagation(); setDeleteModalOpen(true); setMenuOpen(false); }}>
             Delete
           </DropdownItem>
@@ -165,6 +191,13 @@ export function ConversationContextMenu({
           <Button variant="link" onClick={() => setDeleteModalOpen(false)}>Cancel</Button>
         </ModalFooter>
       </Modal>
+
+      {/* Share modal */}
+      <ShareModal
+        conversationId={conversation.id}
+        isOpen={shareModalOpen}
+        onClose={() => setShareModalOpen(false)}
+      />
     </>
   );
 }

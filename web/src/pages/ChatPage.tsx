@@ -3,26 +3,36 @@ import { PageSection, Spinner, Bullseye, Flex, FlexItem, MenuToggle, Select, Sel
 import { promptsApi, PromptTemplate } from '../api/prompts';
 import { useConversations } from '../hooks/useConversations';
 import { useChat } from '../hooks/useChat';
+import { useHealth } from '../hooks/useHealth';
 import { GroupedConversationList } from '../components/GroupedConversationList';
 import { ContextIndicator } from '../components/ContextIndicator';
 import { MessageList } from '../components/MessageList';
 import { StreamingMessage } from '../components/StreamingMessage';
 import { ChatInput } from '../components/ChatInput';
 import { ModelPicker } from '../components/ModelPicker';
+import { HealthBanner } from '../components/HealthBanner';
 import { Layout } from '../components/Layout';
 
-function ChatPanel({ conversationId, onMessagesChange, refreshUsageFn }: {
+function ChatPanel({ conversationId, workspaceId, onMessagesChange, refreshUsageFn, onHasMessagesChange, prefillContent, onPrefillConsumed }: {
   conversationId: string;
+  workspaceId?: string;
   onMessagesChange: () => void;
   refreshUsageFn?: () => Promise<void>;
+  onHasMessagesChange?: (hasMessages: boolean) => void;
+  prefillContent?: string;
+  onPrefillConsumed?: () => void;
 }) {
-  const { messages, streamingContent, isStreaming, loadMessages, sendMessage } = useChat({
+  const { messages, streamingContent, isStreaming, loadMessages, sendMessage, regenerate } = useChat({
     conversationId,
     onMessagesChange,
   });
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => { loadMessages(); }, [loadMessages]);
+
+  useEffect(() => {
+    onHasMessagesChange?.(messages.length > 0);
+  }, [messages.length, onHasMessagesChange]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -47,14 +57,21 @@ function ChatPanel({ conversationId, onMessagesChange, refreshUsageFn }: {
           conversationId={conversationId}
           onUpdate={onMessagesChange}
           onRefreshUsage={refreshUsageFn}
+          onRegenerate={regenerate}
+          isStreaming={isStreaming}
+          onSaveAsShortcut={() => {}}
         />
         <StreamingMessage content={streamingContent} isStreaming={isStreaming} />
         <div ref={messagesEndRef} />
       </PageSection>
       <ChatInput
+        conversationId={conversationId}
+        workspaceId={workspaceId}
         onSend={sendMessage}
         onInsert={handleInsert}
         disabled={isStreaming}
+        prefillContent={prefillContent}
+        onPrefillConsumed={onPrefillConsumed}
       />
     </div>
   );
@@ -62,9 +79,15 @@ function ChatPanel({ conversationId, onMessagesChange, refreshUsageFn }: {
 
 export function ChatPage() {
   const { conversations, loading: convsLoading, create, remove, refresh } = useConversations();
+  const health = useHealth();
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [selectedModel, setSelectedModel] = useState('default');
   const [refreshUsage, setRefreshUsage] = useState<(() => Promise<void>) | null>(null);
+  const [activeConvHasMessages, setActiveConvHasMessages] = useState(false);
+  const [prefillContent, setPrefillContent] = useState<string>('');
+
+  const activeConv = conversations.find(c => c.id === activeConvId);
+  const workspaceId = activeConv?.workspace_id;
 
   const handleModelChange = (modelId: string) => {
     setSelectedModel(modelId);
@@ -85,9 +108,14 @@ export function ChatPage() {
   useEffect(() => { promptsApi.list().then(setPrompts).catch(console.error); }, []);
 
   const handleCreate = async () => {
+    // Don't create a new chat if the active one has no messages yet
+    if (activeConvId && !activeConvHasMessages) {
+      return;
+    }
     const systemPrompt = prompts.find(p => p.id === selectedPrompt)?.content;
     const conv = await create('New Chat', selectedModel, systemPrompt);
     setActiveConvId(conv.id);
+    setActiveConvHasMessages(false);
   };
 
   const handleCreateInWorkspace = async (workspaceId: string) => {
@@ -117,7 +145,7 @@ export function ChatPage() {
   };
 
   const handleDeleteWorkspace = async (workspaceId: string) => {
-    if (!confirm('Delete this workspace? Conversations will be moved to Personal.')) return;
+    if (!confirm('Delete this workspace? All conversations will be moved to each owner\'s Personal workspace. Members will lose access. This action is logged in the audit trail.')) return;
     await fetch(`/api/v1/workspaces/${workspaceId}`, {
       method: 'DELETE',
       credentials: 'include',
@@ -135,6 +163,7 @@ export function ChatPage() {
       onDelete={handleDelete}
       onDeleteWorkspace={handleDeleteWorkspace}
       onUpdate={refresh}
+      onFillInput={setPrefillContent}
     />
   );
 
@@ -148,6 +177,7 @@ export function ChatPage() {
 
   return (
     <Layout sidebar={sidebar}>
+      <HealthBanner db={health.db} spicedb={health.spicedb} providers={health.providers} />
       {activeConvId ? (
         <>
           <div style={{ borderBottom: '1px solid #d2d2d2' }}>
@@ -162,7 +192,15 @@ export function ChatPage() {
               onRefreshUsage={(fn) => setRefreshUsage(() => fn)}
             />
           </div>
-          <ChatPanel conversationId={activeConvId} onMessagesChange={refresh} refreshUsageFn={refreshUsage ?? undefined} />
+          <ChatPanel
+            conversationId={activeConvId}
+            workspaceId={workspaceId}
+            onMessagesChange={refresh}
+            refreshUsageFn={refreshUsage ?? undefined}
+            onHasMessagesChange={setActiveConvHasMessages}
+            prefillContent={prefillContent}
+            onPrefillConsumed={() => setPrefillContent('')}
+          />
         </>
       ) : (
         <Bullseye>

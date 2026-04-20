@@ -29,6 +29,32 @@ export interface AuditEvent {
   trace_id: string;
 }
 
+export interface ProviderModel {
+  id: string;
+  provider_id: string;
+  model_id: string;
+  display_name: string;
+  is_enabled: boolean;
+  max_context_tokens?: number;
+  cost_per_input_token?: number;
+  cost_per_output_token?: number;
+  created_at: string;
+}
+
+export interface UpdateProviderRequest {
+  name: string;
+  endpoint_url: string;
+  auth_method: string;
+  config?: Record<string, unknown>;
+  credentials?: Record<string, string>;
+}
+
+export interface UpdateModelRequest {
+  display_name: string;
+  max_context_tokens?: number;
+  is_enabled: boolean;
+}
+
 async function adminRequest<T>(path: string, options?: RequestInit): Promise<T> {
   const resp = await fetch(`${BASE_URL}/admin${path}`, {
     ...options,
@@ -68,6 +94,9 @@ export const adminApi = {
   updateProvider: (id: string, data: Partial<Provider>) =>
     adminRequest<Provider>(`/providers/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
 
+  updateProviderFull: (id: string, data: UpdateProviderRequest) =>
+    adminRequest<Provider>(`/providers/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+
   createProviderFull: (data: CreateProviderFullRequest) =>
     adminRequest<Provider>('/providers', { method: 'POST', body: JSON.stringify(data) }),
 
@@ -89,6 +118,15 @@ export const adminApi = {
   deleteProvider: (id: string) =>
     fetch(`${BASE_URL}/admin/providers/${id}`, { method: 'DELETE', credentials: 'include' }),
 
+  listProviderModels: (id: string) =>
+    adminRequest<{ models: ProviderModel[] | null }>(`/providers/${id}/models`).then(r => r.models ?? []),
+
+  updateModel: (providerId: string, modelId: string, data: UpdateModelRequest) =>
+    adminRequest<{ status: string }>(`/providers/${providerId}/models/${modelId}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+
   listUsers: () =>
     adminRequest<{ users: AdminUser[] | null }>('/users').then(r => r.users ?? []),
 
@@ -103,3 +141,15 @@ export const adminApi = {
     return adminRequest<{ events: AuditEvent[] | null }>(`/audit${query}`).then(r => r.events ?? []);
   },
 };
+
+// Moderation API
+export function listFlags(status: string = 'pending') {
+  return adminRequest<{ flags: any[] }>(`/moderation?status=${status}`);
+}
+
+export function resolveFlag(id: string, status: string, note?: string) {
+  return adminRequest(`/moderation/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status, note }),
+  });
+}

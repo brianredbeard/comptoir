@@ -33,6 +33,13 @@ export const workspacesApi = {
       body: JSON.stringify(data),
     }).then(r => r.json()),
 
+  update: (id: string, data: { name: string; description?: string }) =>
+    fetch(`${BASE}/workspaces/${id}`, {
+      method: 'PUT', credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    }).then(r => r.json()),
+
   listMembers: (workspaceId: string) =>
     fetch(`${BASE}/workspaces/${workspaceId}/members`, { credentials: 'include' })
       .then(r => r.json())

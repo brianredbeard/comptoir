@@ -1,3 +1,5 @@
+import { Attachment } from './attachments';
+
 const BASE_URL = '/api/v1';
 
 export interface ApiError {
@@ -22,6 +24,12 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
     const err: ApiError = await resp.json().catch(() => ({
       error: { code: resp.status === 401 ? 'UNAUTHORIZED' : 'UNKNOWN', message: resp.statusText },
     }));
+
+    // Fire session-expired event on 401
+    if (resp.status === 401) {
+      window.dispatchEvent(new CustomEvent('session-expired'));
+    }
+
     throw new Error(err.error.message);
   }
 
@@ -52,6 +60,7 @@ export interface Message {
   content: string;
   model_id?: string;
   created_at: string;
+  attachments?: Attachment[];
 }
 
 export interface Model {
@@ -122,4 +131,70 @@ export const api = {
 
   getConversationUsage: (conversationId: string) =>
     request<{ used_tokens: number; limit: number; model: string }>(`/conversations/${conversationId}/usage`),
+
+  // Sharing
+  shareConversation: (conversationId: string, visibility: 'public' | 'authenticated', messageId?: string) =>
+    request<{ link: { id: string; token: string; visibility: string; created_at: string } }>(`/conversations/${conversationId}/share`, {
+      method: 'POST',
+      body: JSON.stringify({ visibility, message_id: messageId }),
+    }),
+
+  listShares: (conversationId: string) =>
+    request<{ links: Array<{ id: string; token: string; visibility: string; created_at: string }> }>(`/conversations/${conversationId}/shares`),
+
+  revokeShare: (shareId: string) =>
+    fetch(`${BASE_URL}/shares/${shareId}`, {
+      method: 'DELETE',
+      credentials: 'include',
+    }),
+
+  exportConversation: (conversationId: string, format: 'markdown' | 'json' | 'pdf') =>
+    fetch(`${BASE_URL}/conversations/${conversationId}/export?format=${format}`, {
+      credentials: 'include',
+    }),
+
+  // Votes
+  voteMessage: (conversationId: string, messageId: string, vote: 'up' | 'down', category?: string, feedback?: string) =>
+    request(`/conversations/${conversationId}/messages/${messageId}/vote`, {
+      method: 'POST',
+      body: JSON.stringify({ vote, category, feedback }),
+    }),
+
+  removeVote: (conversationId: string, messageId: string) =>
+    fetch(`${BASE_URL}/conversations/${conversationId}/messages/${messageId}/vote`, {
+      method: 'DELETE',
+      credentials: 'include',
+    }),
+
+  getVote: (conversationId: string, messageId: string) =>
+    request<{ vote: { id: string; vote: string; category?: string; feedback?: string } | null }>(`/conversations/${conversationId}/messages/${messageId}/vote`),
+
+  // Flags
+  flagMessage: (conversationId: string, messageId: string, reason?: string) =>
+    request(`/conversations/${conversationId}/messages/${messageId}/flag`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+
+  // Saved queries
+  listSavedQueries: (pinned?: boolean) =>
+    request<{ queries: Array<{ id: string; name: string; content: string; is_pinned: boolean; created_at: string }> }>(`/saved-queries${pinned ? '?pinned=true' : ''}`),
+
+  createSavedQuery: (name: string, content: string, isPinned: boolean = false) =>
+    request<{ query: { id: string; name: string; content: string; is_pinned: boolean; created_at: string } }>('/saved-queries', {
+      method: 'POST',
+      body: JSON.stringify({ name, content, is_pinned: isPinned }),
+    }),
+
+  updateSavedQuery: (id: string, name: string, isPinned: boolean) =>
+    request(`/saved-queries/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ name, is_pinned: isPinned }),
+    }),
+
+  deleteSavedQuery: (id: string) =>
+    fetch(`${BASE_URL}/saved-queries/${id}`, {
+      method: 'DELETE',
+      credentials: 'include',
+    }),
 };

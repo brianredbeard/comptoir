@@ -4,6 +4,8 @@ import { Layout } from '../components/Layout';
 import { ProviderList } from '../components/admin/ProviderList';
 import { UserList } from '../components/admin/UserList';
 import { AuditLog } from '../components/admin/AuditLog';
+import { UsageDashboard } from '../components/admin/UsageDashboard';
+import { ModerationQueue } from '../components/admin/ModerationQueue';
 
 export function AdminPage() {
   const [activeTab, setActiveTab] = useState(0);
@@ -21,6 +23,12 @@ export function AdminPage() {
           </Tab>
           <Tab eventKey={2} title={<TabTitleText>Audit Log</TabTitleText>}>
             <div style={{ padding: '1rem 0' }}><AuditLog /></div>
+          </Tab>
+          <Tab eventKey={3} title={<TabTitleText>Usage & Costs</TabTitleText>}>
+            <div style={{ padding: '1rem 0' }}><UsageDashboard /></div>
+          </Tab>
+          <Tab eventKey={4} title={<TabTitleText>Moderation</TabTitleText>}>
+            <div style={{ padding: '1rem 0' }}><ModerationQueue /></div>
           </Tab>
         </Tabs>
       </PageSection>
