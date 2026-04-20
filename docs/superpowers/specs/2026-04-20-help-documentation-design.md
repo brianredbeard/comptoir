@@ -12,16 +12,20 @@ Add a comprehensive in-app help system to the Chat Platform with two components:
 
 A full-page view using PatternFly's `PageSection` with a two-column layout:
 
-- **Left column (~250px, sticky):** `JumpLinks` sidebar listing all documentation sections as anchor links. Scrolls with page context — the active section highlights as the user scrolls.
+- **Left column (~250px, sticky):** `JumpLinks` sidebar listing all documentation sections as anchor links. Scrolls with page context — the active section highlights as the user scrolls. **Admin-only sections must be conditionally rendered in the JumpLinks sidebar** — if the user is not in the `platform-admins` group, the "Administration" link must not appear.
 - **Right column (fluid):** Scrollable content area. Each feature area is rendered as a `Card` with an `id` attribute for anchor linking. Cards use `TextContent` for prose, `TextList` for steps, and `DescriptionList` for reference tables.
 
 Accessible from the sidebar navigation via a `?` icon link at the bottom of the nav list.
+
+**Hash routing on mount:** Since this is an SPA, navigating to `/help#section-id` from another page will not auto-scroll on initial render. `HelpPage.tsx` must include a `useEffect` that checks `window.location.hash` on mount and calls `element.scrollIntoView()` once content has rendered.
 
 ### 2. Contextual Help Tooltips
 
 Small `?` icon buttons (PatternFly `Button` variant="plain" with `OutlinedQuestionCircleIcon`) placed next to key UI elements. On click, they show a `Popover` with:
 - 1-2 sentence description of the feature
 - A "Learn more" link that navigates to `/help#section-id`
+
+**Popover positioning:** Use `position="auto"` on all `Popover` instances. Tooltips appear in varied locations (nav bars, dropdowns, sticky footers) where hardcoding a direction like `"right"` would cause clipping or layout shifts in tighter UI areas.
 
 ### 3. Content Components
 
@@ -59,8 +63,11 @@ One TSX component per documentation section, composed into the main `HelpPage`. 
 
 **Conversations**
 - Creating a new conversation (New Chat button)
-- Sending messages (text input, Enter to send)
+- Sending messages (text input, Enter to send, Shift+Enter for newline)
 - Streaming responses (real-time token-by-token display)
+- Inline commands: `/` to invoke prompt templates and saved queries, `#` to attach workspace documents for RAG context
+- Insert mode: the "Insert" toggle injects messages into chat history as Assistant or System role without triggering an AI response (useful for seeding context)
+- Draft persistence: unsent text is automatically saved as a local draft and restored when you return to the conversation
 - Renaming conversations (context menu or inline edit)
 - Deleting conversations (context menu with confirmation)
 - Forking conversations (branch from any message)
@@ -145,7 +152,11 @@ One TSX component per documentation section, composed into the main `HelpPage`. 
 - **Moderation Queue:** Reviewing flagged messages, resolving flags (dismiss, warn, action taken)
 
 **Keyboard Shortcuts**
-- Table of available keyboard shortcuts (Enter to send, Shift+Enter for newline, etc.)
+- Enter: send message
+- Shift+Enter: newline without sending
+- `/`: open slash command picker (prompt templates and saved queries)
+- `#`: open document picker (attach workspace documents for RAG)
+- Insert toggle: inject message as Assistant/System role without AI response
 
 **FAQ**
 - "How do I change the AI model?" — Use the model picker dropdown in the chat header
@@ -168,6 +179,7 @@ One TSX component per documentation section, composed into the main `HelpPage`. 
 | Share option | `ConversationContextMenu.tsx` | `#sharing-export` |
 | Document upload area | `DocumentsPage.tsx` | `#documents-rag` |
 | PAT create form | `TokensPage.tsx` | `#personal-access-tokens` |
+| Chat input area (insert mode) | `ChatInput.tsx` | `#conversations` |
 | Provider wizard | `AdminPage.tsx` | `#administration` |
 | Usage dashboard | `AdminPage.tsx` (Usage tab) | `#administration` |
 
@@ -200,7 +212,9 @@ One TSX component per documentation section, composed into the main `HelpPage`. 
 - **Single page with JumpLinks** over tabs — keeps all content discoverable in one scroll, matches PatternFly documentation patterns
 - **TSX with PatternFly primitives** over Markdown — normative for PatternFly applications, provides consistent typography and layout
 - **Admin section conditionally rendered** — uses the existing `useAuth` hook to check for `platform-admins` group membership, hides admin docs from regular users
-- **HelpTooltip as a reusable component** — accepts `sectionId` and `description` props, renders a `?` icon with a `Popover` containing the description and a "Learn more" link to `/help#sectionId`
+- **HelpTooltip as a reusable component** — accepts `sectionId` and `description` props, renders a `?` icon with a `Popover` (position="auto") containing the description and a "Learn more" link to `/help#sectionId`
+- **Hash scroll on mount** — `useEffect` in HelpPage checks `window.location.hash` and calls `scrollIntoView()` to handle SPA navigation with fragment identifiers
+- **JumpLinks mirrors content visibility** — admin-only content sections and their corresponding JumpLinks entries share the same conditional render guard
 - **FAQ uses ExpandableSection** — PatternFly's accordion pattern for progressive disclosure of Q&A content
 - **Content is inline, not fetched** — documentation is part of the build. No runtime content loading, no CMS. Simple and reliable.
 
