@@ -1,6 +1,6 @@
 # UI Overhaul & Provider Management — Design Specification
 
-**Status:** PARTIAL — Sections 2-3 implemented, remainder pending
+**Status:** PARTIAL — Sections 1-5, 7 implemented, Sections 6, 8-13 pending
 **Date:** 2026-04-17
 **Type:** Feature
 
@@ -8,15 +8,15 @@
 
 | Section | Status | Plan |
 |---------|--------|------|
-| 1. Chat Sidebar Overhaul | Not started | — |
-| 2. Provider Management Wizard | **VERIFIED** | [provider-wizard-model-governance](../../plans/2026-04-17-provider-wizard-model-governance.md) |
-| 3. Model Governance & Cost Controls | **VERIFIED** (schema + context enforcement) | Same as Section 2 |
-| 4. Message Management | Not started | — |
-| 5. Workspace Member Management | Not started | — |
-| 6. Prompt Template Management | Not started | — |
-| 7. Document Attachment | Not started | — |
+| 1. Chat Sidebar Overhaul | **VERIFIED** | [chat-sidebar-overhaul](../../plans/2026-04-17-chat-sidebar-overhaul.md) |
+| 2. Provider Management Wizard | **VERIFIED** | [provider-wizard-model-governance](../../plans/2026-04-17-provider-wizard-model-governance.md), [admin-crud-completeness](../../../docs/plans/2026-04-18-admin-crud-completeness.md) |
+| 3. Model Governance & Cost Controls | **VERIFIED** (schema + context enforcement + inline edit) | Same as Section 2 |
+| 4. Message Management | **VERIFIED** | [message-management](../../plans/2026-04-18-message-management.md) |
+| 5. Workspace Member Management | **VERIFIED** | [chat-sidebar-overhaul](../../plans/2026-04-17-chat-sidebar-overhaul.md), [admin-crud-completeness](../../../docs/plans/2026-04-18-admin-crud-completeness.md) |
+| 6. Prompt Template Management | Partial (CRUD exists, slash commands not started) | — |
+| 7. Document Attachment | **VERIFIED** | [file-attachment-mime](../../../docs/plans/2026-04-18-file-attachment-mime.md) |
 | 8. Cost Center Accounting | Not started (schema defined, not implemented) | — |
-| 9. Error Handling | Partial (context limit error implemented) | — |
+| 9. Error Handling | Partial (context limit error, upload errors implemented) | — |
 | 10. Sharing & Export | Not started (US-2.20 – US-2.24) | — |
 | 11. Model Switching & Regeneration | Partial (US-2.25 done, US-2.26–2.28 pending) | — |
 | 12. Feedback & Moderation | Not started (US-2.29 – US-2.33) | — |
@@ -29,7 +29,13 @@ Comprehensive redesign addressing critical UI gaps identified in user story test
 
 ---
 
-## 1. Chat Sidebar Overhaul
+## 1. Chat Sidebar Overhaul ✅ IMPLEMENTED
+
+> **Implemented in:** [2026-04-17-chat-sidebar-overhaul.md](../../plans/2026-04-17-chat-sidebar-overhaul.md)
+>
+> **Frontend:** `GroupedConversationList.tsx` (workspace-grouped sidebar with collapsible sections), `ConversationContextMenu.tsx` (rename, move, fork, delete), `WorkspaceSwitcher.tsx`, `WorkspaceMemberModal.tsx` (member management with role assignment). Personal workspace always first, conversations with `workspace_id = NULL` under Personal.
+>
+> **Backend:** Workspace CRUD (`internal/collab/`), conversation move/fork endpoints, SpiceDB ReBAC for workspace permissions. `POST /conversations/{id}/fork`, `PUT /conversations/{id}/workspace`, workspace member endpoints.
 
 ### Grouped Conversation View
 
@@ -197,7 +203,13 @@ Examples: `Production Inference / granite-3b`, `OpenAI / gpt-4o-mini`
 
 ---
 
-## 4. Message Management
+## 4. Message Management ✅ IMPLEMENTED
+
+> **Implemented in:** [2026-04-18-message-management.md](../../plans/2026-04-18-message-management.md)
+>
+> **Backend:** `HandleDeleteMessage` (soft-delete with `deleted_at`), `HandleInsertMessage` (save without AI response, role selector), `HandleGetUsage` (token count and limit). Migration 000014 adds `deleted_at` column. Audit logging for message operations.
+>
+> **Frontend:** `MessageList.tsx` — hover delete button, multi-select mode with bulk delete, collapsible long messages (Show more/less). `ChatInput.tsx` — Insert mode toggle with role selector (User/Assistant/System), ALT+Enter shortcut. `ContextIndicator.tsx` — token usage bar with color thresholds.
 
 ### Delete Individual Messages
 
@@ -235,7 +247,13 @@ Examples: `Production Inference / granite-3b`, `OpenAI / gpt-4o-mini`
 
 ---
 
-## 5. Workspace Member Management
+## 5. Workspace Member Management ✅ IMPLEMENTED
+
+> **Implemented in:** [2026-04-17-chat-sidebar-overhaul.md](../../plans/2026-04-17-chat-sidebar-overhaul.md) (modal UI), [2026-04-18-admin-crud-completeness.md](../../../docs/plans/2026-04-18-admin-crud-completeness.md) (backend member list enrichment)
+>
+> **Backend:** `internal/collab/member_handler.go` — `GET/POST/DELETE /workspaces/:id/members`. SpiceDB `ReadRelationships` for member list queries, enriched with user data (display_name, email) via `admin.UserStore`. `GET /users/search?email=` for member lookup.
+>
+> **Frontend:** `WorkspaceMemberModal.tsx` — add/remove members with role assignment (viewer/editor), owner shown but not removable. Triggered from workspace group header menu.
 
 ### Member Modal
 
@@ -307,7 +325,15 @@ Phase 2 (later): typed variables with select, number, date pickers.
 
 ---
 
-## 7. Document Attachment
+## 7. Document Attachment ✅ IMPLEMENTED
+
+> **Implemented in:** [2026-04-18-file-attachment-mime.md](../../../docs/plans/2026-04-18-file-attachment-mime.md)
+>
+> **Backend:** `internal/chat/attachment_handler.go` — `POST/GET/DELETE /conversations/{id}/attachments`, `PATCH .../mode` (Full/RAG toggle). `internal/chat/mime.go` — MIME detection with extension fallback, text/code extraction with language-aware code block wrapping. `internal/chat/attachment_rag.go` — RAG sidecar ingestion for large files. PDF text extraction via `ledongthuc/pdf`. Migration 000016 creates `message_attachments` table. Files stored at `data/uploads/` and served via `/public/uploads/`.
+>
+> **Frontend:** `ChatInput.tsx` — drag-and-drop zone overlay, paperclip upload button (file chooser), clipboard paste handling with MIME-correct extensions. `AttachmentChips.tsx` — pending attachment display with filename, size, Full/RAG mode toggle, remove button (memoized). `AttachmentDisplay.tsx` — inline image previews in message bubbles, non-image attachment metadata strips with download links. `DocumentPicker.tsx` — `#` command autocomplete dropdown for workspace documents (debounced, cached).
+>
+> **Message flow:** `SendMessageRequest` extended with `attachment_ids`. On send, attachments linked to message. Full-mode attachment content (text, code blocks) injected into LLM context. RAG-mode attachments ingested to sidecar and retrieved via filtered chunk queries. `HandleListMessages` enriches messages with attachment data.
 
 ### `#` Command in Chat
 
@@ -428,22 +454,22 @@ PatternFly `AlertGroup` with auto-dismiss for transient errors:
 
 ## 10. User Stories Added
 
-### Message Management
-- **US-2.7:** Alice deletes a single message from a conversation
-- **US-2.8:** Alice selects and deletes multiple messages
-- **US-2.9:** Alice sees context usage indicator (tokens used / limit)
-- **US-2.10:** Context indicator turns yellow at 80%, red at 95%
-- **US-2.11:** Alice collapses or deletes thinking blocks
-- **US-2.12:** Deleted messages are soft-deleted; admin sees them in audit
-- **US-2.13:** Alice inserts a message with ALT+Enter without triggering AI response
-- **US-2.14:** Alice inserts an assistant/system message for few-shot examples
+### Message Management ✅ VERIFIED
+- **US-2.7:** ✅ Alice deletes a single message from a conversation
+- **US-2.8:** ✅ Alice selects and deletes multiple messages
+- **US-2.9:** ✅ Alice sees context usage indicator (tokens used / limit)
+- **US-2.10:** ✅ Context indicator turns yellow at 80%, red at 95%
+- **US-2.11:** Partial — long messages collapsible (Show more/less); thinking blocks not yet distinct
+- **US-2.12:** ✅ Deleted messages are soft-deleted; admin sees them in audit
+- **US-2.13:** ✅ Alice inserts a message with ALT+Enter without triggering AI response
+- **US-2.14:** ✅ Alice inserts an assistant/system message for few-shot examples
 
-### Chat Power Features
-- **US-2.15:** Alice types `/` to invoke a slash command prompt template
-- **US-2.16:** Alice types `#` to attach a document to the current message
-- **US-2.17:** Small attached files inject as full context; large files use RAG
-- **US-2.18:** Alice switches models mid-conversation (per-message model picker)
-- **US-2.19:** Alice forks a conversation from a specific message
+### Chat Power Features — Partially Implemented
+- **US-2.15:** Alice types `/` to invoke a slash command prompt template — Not started
+- **US-2.16:** ✅ Alice types `#` to attach a document to the current message
+- **US-2.17:** ✅ Small attached files inject as full context; large files use RAG
+- **US-2.18:** ✅ Alice switches models mid-conversation (per-conversation model picker)
+- **US-2.19:** ✅ Alice forks a conversation from a specific message
 
 ### Cost Management
 - **US-6.9:** Admin sets cost-per-token rates when configuring a model
@@ -493,11 +519,13 @@ PatternFly `AlertGroup` with auto-dismiss for transient errors:
 |-------|--------|--------|
 | `provider_models` | **New table** — model allowlist with per-model context limits and cost rates | ✅ Migration 000013 |
 | `model_providers` | Add `default_max_context_tokens`, `encrypted_credentials`, `auth_method` columns | ✅ Migration 000013 |
+| `messages` | Add `deleted_at` column for soft-delete | ✅ Migration 000014 |
+| `workspaces` | Add `updated_at` column | ✅ Migration 000015 |
+| `message_attachments` | **New table** — file attachments linked to messages with MIME category, extracted content, Full/RAG mode | ✅ Migration 000016 |
+| `messages` | Add `model_id` per-message (already exists) | ✅ Exists |
 | `token_usage` | **New table** — per-request token accounting with cost center | Not started |
 | `workspaces` | Add `cost_center` column | Not started |
 | `users` | Add `default_cost_center`, `monthly_budget_usd`, `budget_reset_day` columns | Not started |
-| `messages` | Add `deleted_at` column for soft-delete | Not started |
-| `messages` | Add `model_id` per-message (already exists) | ✅ Exists |
 | `message_votes` | **New table** — user votes (up/down + category) per message | Not started |
 | `message_flags` | **New table** — moderation flags with status, reporter, notes | Not started |
 | `shared_links` | **New table** — conversation/message share tokens with expiry | Not started |
@@ -508,11 +536,12 @@ PatternFly `AlertGroup` with auto-dismiss for transient errors:
 | Path | Purpose | Status |
 |------|---------|--------|
 | `/api/v1/*` | Authenticated API endpoints | Active |
-| `/public/*` | Conspicuously public content (no auth required) — shared conversation links, public embed views | Reserved |
+| `/public/uploads/*` | Uploaded file serving (images, documents) — no auth required | ✅ Active |
+| `/public/conversations/*` | Shared conversation links (US-2.20, US-2.21) — no auth required | Reserved |
 | `/healthz` | Health check | Active |
 | `/metrics` | Prometheus metrics | Active |
 
-**`/public` convention:** Any content served under `/public` is intentionally accessible without authentication. This makes security audits trivial — grep for `/public` to find all unauthenticated surface area. Shared conversation links (US-2.20, US-2.21) will use `/public/conversations/{shareToken}`.
+**`/public` convention:** Any content served under `/public` is intentionally accessible without authentication. This makes security audits trivial — grep for `/public` to find all unauthenticated surface area. `/public/uploads/` serves files from `data/uploads/` (configurable via `CHATPLATFORM_UPLOAD_DIR`). Registered before the `/*` SPA wildcard in chi router to avoid the catch-all swallowing it.
 
 ## What We're NOT Building (YAGNI)
 

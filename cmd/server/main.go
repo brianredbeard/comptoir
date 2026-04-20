@@ -27,6 +27,9 @@ import (
 	"github.com/redhat/chatplatform/internal/mcpctrl"
 	"github.com/redhat/chatplatform/internal/prompts"
 	appRebac "github.com/redhat/chatplatform/internal/rebac"
+	"github.com/redhat/chatplatform/internal/sharing"
+	"github.com/redhat/chatplatform/internal/feedback"
+	"github.com/redhat/chatplatform/internal/saved"
 	"github.com/redhat/chatplatform/internal/platform/config"
 	"github.com/redhat/chatplatform/internal/platform/db"
 	"github.com/redhat/chatplatform/internal/platform/openapi"
@@ -34,6 +37,8 @@ import (
 	"github.com/redhat/chatplatform/internal/platform/llm"
 	"github.com/redhat/chatplatform/internal/platform/provider"
 	"github.com/redhat/chatplatform/internal/platform/vault"
+	"github.com/redhat/chatplatform/internal/uploads"
+	"github.com/redhat/chatplatform/internal/usage"
 	"github.com/redhat/chatplatform/pkg/api"
 	"github.com/redhat/chatplatform/pkg/models"
 )
@@ -113,24 +118,6 @@ func run(logger *slog.Logger) error {
 		api.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 
-	r.Get("/readyz", func(w http.ResponseWriter, r *http.Request) {
-		dbStatus := "ok"
-		if err := pool.HealthCheck(r.Context()); err != nil {
-			dbStatus = "error"
-		}
-
-		status := http.StatusOK
-		if dbStatus != "ok" {
-			status = http.StatusServiceUnavailable
-		}
-
-		api.WriteJSON(w, status, map[string]interface{}{
-			"status": map[string]string{
-				"db": dbStatus,
-			},
-		})
-	})
-
 	// Prometheus metrics
 	r.Handle("/metrics", promhttp.Handler())
 
@@ -200,8 +187,53 @@ func run(logger *slog.Logger) error {
 	auditLogger := audit.NewLogger(auditStoreGlobal, 1000)
 	defer auditLogger.Close()
 
+	// Set up upload directory
+	if err := uploads.EnsureDir(cfg.Upload.Dir); err != nil {
+		return fmt.Errorf("creating upload directory: %w", err)
+	}
+
 	// Set up provider registry for chat (any-llm-go)
 	providerRegistry := llm.NewRegistry(pool.Pool, vaultClient)
+
+	// Register /readyz now that all components are initialized
+	r.Get("/readyz", func(w http.ResponseWriter, req *http.Request) {
+		dbStatus := "ok"
+		if err := pool.HealthCheck(req.Context()); err != nil {
+			dbStatus = "error"
+		}
+
+		spicedbStatus := "ok"
+		if rebacClient == nil {
+			spicedbStatus = "unavailable"
+		} else {
+			// Try a simple health check
+			_, err := rebacClient.ReadRelationships(req.Context(), appRebac.ReadRelationshipsRequest{
+				ResourceType: "conversation",
+				ResourceID:   "health-check",
+			})
+			if err != nil {
+				spicedbStatus = "error"
+			}
+		}
+
+		providersStatus := "ok"
+		if providerRegistry == nil {
+			providersStatus = "unavailable"
+		}
+
+		status := http.StatusOK
+		if dbStatus != "ok" {
+			status = http.StatusServiceUnavailable
+		}
+
+		api.WriteJSON(w, status, map[string]interface{}{
+			"status": map[string]string{
+				"db":        dbStatus,
+				"spicedb":   spicedbStatus,
+				"providers": providersStatus,
+			},
+		})
+	})
 
 	// Set up RAG client (separate gRPC connection to Python sidecar)
 	var ragClient *provider.RAGClient
@@ -221,7 +253,17 @@ func run(logger *slog.Logger) error {
 	modelLister := chat.NewDBModelLister(pool.Pool)
 	chatHandler := chat.NewHandler(chatStore, providerRegistry, rebacClient, modelLister)
 	modelLimitStore := admin.NewModelStore(pool.Pool)
-	msgHandler := chat.NewMessageHandler(msgStore, chatStore, providerRegistry, rebacClient, ragClient, modelLimitStore)
+	attStore := chat.NewAttachmentStore(pool.Pool)
+	usageStore := usage.NewStore(pool.Pool)
+	msgHandler := chat.NewMessageHandler(msgStore, chatStore, providerRegistry, rebacClient, ragClient, modelLimitStore).WithAttachmentStore(attStore).WithUsageStore(usageStore)
+	attHandler := chat.NewAttachmentHandler(attStore, rebacClient, cfg.Upload.Dir)
+	if ragClient != nil {
+		attHandler = attHandler.WithRAGClient(ragClient)
+	}
+
+	// Set up sharing module
+	sharingStore := sharing.NewStore(pool.Pool)
+	sharingHandler := sharing.NewHandler(sharingStore, rebacClient).WithStores(chatStore, msgStore)
 
 	// API routes
 	r.Route("/api/v1", func(r chi.Router) {
@@ -239,6 +281,7 @@ func run(logger *slog.Logger) error {
 			r.Use(authMiddleware)
 			chatHandler.RegisterRoutes(r)
 			msgHandler.RegisterMessageRoutes(r)
+			attHandler.RegisterAttachmentRoutes(r)
 			patHandler.RegisterPATRoutes(r)
 
 			// MCP server management
@@ -256,7 +299,7 @@ func run(logger *slog.Logger) error {
 
 			// Workspaces
 			collabStore := collab.NewStore(pool.Pool)
-			collabHandler := collab.NewHandler(collabStore, rebacClient)
+			collabHandler := collab.NewHandler(collabStore, rebacClient, adminUserStore)
 			collabHandler.RegisterRoutes(r, adminUserStore)
 
 			// Prompts
@@ -264,15 +307,45 @@ func run(logger *slog.Logger) error {
 			promptHandler := prompts.NewHandler(promptStore)
 			promptHandler.RegisterRoutes(r)
 
-			// Admin endpoints
+			// Feedback endpoints (votes and flags)
+			voteStore := feedback.NewVoteStore(pool.Pool)
+			flagStore := feedback.NewFlagStore(pool.Pool)
+			feedbackHandler := feedback.NewHandler(voteStore).WithFlagStore(flagStore)
+			feedbackHandler.RegisterVoteRoutes(r)
+
+			// Admin and usage handlers
 			providerStore := admin.NewProviderStore(pool.Pool)
 			modelStore := admin.NewModelStore(pool.Pool)
 			configStore := admin.NewConfigStore(pool.Pool)
 			wizardHandler := admin.NewWizardHandler(providerRegistry)
 			adminHandler := admin.NewHandler(providerStore, modelStore, adminUserStore, auditStoreGlobal, configStore, wizardHandler, vaultClient)
+			usageHandler := usage.NewHandler(usageStore)
+
+			// Admin endpoints (delegate to original pattern)
 			adminHandler.RegisterRoutes(r)
+
+			// Usage analytics (inside /admin group)
+			usageHandler.RegisterRoutes(r)
+
+			// Moderation routes
+			feedbackHandler.RegisterAdminRoutes(r)
+
+			// Sharing endpoints
+			sharingHandler.RegisterRoutes(r)
+			sharingHandler.RegisterAuthenticatedShareRoutes(r)
+
+			// Saved queries endpoints
+			savedStore := saved.NewStore(pool.Pool)
+			savedHandler := saved.NewHandler(savedStore)
+			savedHandler.RegisterRoutes(r)
 		})
 	})
+
+	// Public sharing routes BEFORE the SPA wildcard catch-all
+	r.Get("/public/conversations/{token}", sharingHandler.HandlePublicView)
+
+	// Serve uploaded files BEFORE the SPA wildcard catch-all
+	r.Handle("/public/uploads/*", http.StripPrefix("/public/uploads", uploads.Handler(cfg.Upload.Dir)))
 
 	// Serve embedded React frontend for non-API paths
 	r.Handle("/*", assets.Handler())

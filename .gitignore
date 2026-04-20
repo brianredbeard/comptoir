@@ -42,3 +42,6 @@ web/dist/
 web/node_modules/
 chatplatform.log
 .playwright-cli/
+
+# Uploads
+data/uploads/
