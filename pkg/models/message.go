@@ -19,4 +19,5 @@ type Message struct {
 	ParentID       *uuid.UUID     `json:"parent_id,omitempty" db:"parent_id"`
 	CreatedAt      time.Time      `json:"created_at" db:"created_at"`
 	DeletedAt      *time.Time     `json:"deleted_at,omitempty" db:"deleted_at"`
+	Attachments    []*Attachment  `json:"attachments,omitempty" db:"-"`
 }
