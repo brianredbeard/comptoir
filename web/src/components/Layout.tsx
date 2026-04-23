@@ -30,7 +30,8 @@ export function Layout({ sidebar, children }: LayoutProps) {
   const { capabilities } = useCapabilities();
   const currentPath = window.location.pathname;
 
-  const isAdmin = user?.groups?.includes('platform-admins');
+  const isLocalMode = capabilities?.Collaboration === false;
+  const isAdmin = isLocalMode || user?.groups?.includes('platform-admins');
   const hasSidebar = !!sidebar;
 
   const masthead = (
