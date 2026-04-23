@@ -76,6 +76,25 @@ func LogEventWithDetail(ctx context.Context, actorID, actorType, action, resourc
 	})
 }
 
+// PrincipalDetail builds audit detail payload from principal context.
+// Accepts extra fields to merge with principal metadata.
+// Returns nil-safe map ready for LogEventWithDetail.
+func PrincipalDetail(ctx context.Context, extra map[string]any) map[string]any {
+	detail := make(map[string]any)
+
+	// Merge extra fields first
+	for k, v := range extra {
+		detail[k] = v
+	}
+
+	// Add principal metadata if available
+	// Note: We can't import internal/auth here due to import cycle.
+	// Handlers call this helper and pass principal fields directly via extra map.
+	// Expected keys: "principal_type", "principal_id", "auth_method"
+
+	return detail
+}
+
 // ClientIP extracts client IP from request
 func ClientIP(r *http.Request) string {
 	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {

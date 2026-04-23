@@ -40,6 +40,13 @@ type ChargebackMetadata struct {
 	CostCenter          *string
 }
 
+// ActorMetadata holds actor principal information for audit and accounting
+type ActorMetadata struct {
+	PrincipalType string
+	PrincipalID   string
+	AuthMethod    string
+}
+
 // resolveChargebackMetadata determines workspace and cost-center attribution
 func (s *Store) resolveChargebackMetadata(ctx context.Context, userID uuid.UUID, workspaceID *uuid.UUID) (ChargebackMetadata, error) {
 	if workspaceID == nil {
@@ -83,7 +90,20 @@ func (s *Store) resolveChargebackMetadata(ctx context.Context, userID uuid.UUID,
 // Record inserts a usage record with cost calculation.
 // Falls back to zero cost if pricing lookup fails (provider may return aliased model IDs).
 // Use ValidatePricing for upfront rejection of unpriced models.
+// Deprecated: Use RecordWithActor to include principal metadata.
 func (s *Store) Record(ctx context.Context, userID uuid.UUID, workspaceID *uuid.UUID, providerName, modelID string, conversationID, messageID uuid.UUID, inputTokens, outputTokens int) error {
+	// Default actor metadata for backward compatibility
+	actorMeta := ActorMetadata{
+		PrincipalType: "user",
+		PrincipalID:   userID.String(),
+		AuthMethod:    "unknown",
+	}
+	return s.RecordWithActor(ctx, userID, workspaceID, providerName, modelID, conversationID, messageID, inputTokens, outputTokens, actorMeta)
+}
+
+// RecordWithActor inserts a usage record with actor principal metadata.
+// Falls back to zero cost if pricing lookup fails.
+func (s *Store) RecordWithActor(ctx context.Context, userID uuid.UUID, workspaceID *uuid.UUID, providerName, modelID string, conversationID, messageID uuid.UUID, inputTokens, outputTokens int, actor ActorMetadata) error {
 	inputRate, outputRate, providerID, err := s.LookupCostRates(ctx, providerName, modelID)
 	if err != nil {
 		// Model not found or aliased by provider — record with zero cost rather than dropping the row
@@ -112,10 +132,13 @@ func (s *Store) Record(ctx context.Context, userID uuid.UUID, workspaceID *uuid.
 			input_tokens,
 			output_tokens,
 			cost_usd,
-			cost_center
+			cost_center,
+			actor_principal_type,
+			actor_principal_id,
+			auth_method
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-	`, userID, workspaceID, meta.WorkspaceIDSnapshot, meta.WorkspaceName, providerID, modelID, conversationID, messageID, inputTokens, outputTokens, costUSD, meta.CostCenter)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+	`, userID, workspaceID, meta.WorkspaceIDSnapshot, meta.WorkspaceName, providerID, modelID, conversationID, messageID, inputTokens, outputTokens, costUSD, meta.CostCenter, actor.PrincipalType, actor.PrincipalID, actor.AuthMethod)
 	if err != nil {
 		return fmt.Errorf("record usage: %w", err)
 	}

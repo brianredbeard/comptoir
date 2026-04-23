@@ -39,13 +39,61 @@ func TestUsageStore_Record(t *testing.T) {
 		WillReturnRows(pgxmock.NewRows([]string{"name", "cost_center"}).
 			AddRow("Test Workspace", &testCostCenter))
 
-	// Mock INSERT with calculated cost
+	// Mock INSERT with calculated cost and actor metadata
 	expectedCost := float64(100)*inputRate + float64(200)*outputRate
 	mock.ExpectExec("INSERT INTO token_usage").
-		WithArgs(userID, &workspaceID, &workspaceID, "Test Workspace", providerID, "gpt-4o", pgxmock.AnyArg(), pgxmock.AnyArg(), 100, 200, expectedCost, &testCostCenter).
+		WithArgs(userID, &workspaceID, &workspaceID, "Test Workspace", providerID, "gpt-4o", pgxmock.AnyArg(), pgxmock.AnyArg(), 100, 200, expectedCost, &testCostCenter, "user", userID.String(), "unknown").
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
 	err = store.Record(context.Background(), userID, &workspaceID, "TestProvider", "gpt-4o", uuid.New(), uuid.New(), 100, 200)
+	require.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestRecordUsage_PersistsActorAndBillingMetadata(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	require.NoError(t, err)
+	defer mock.Close()
+
+	store := &Store{pool: mock}
+
+	userID := uuid.New()
+	workspaceID := uuid.New()
+	providerID := uuid.New()
+	inputRate := 0.00001
+	outputRate := 0.00002
+
+	// Mock LookupCostRates
+	rateRows := pgxmock.NewRows([]string{"cost_per_input_token", "cost_per_output_token", "id"}).
+		AddRow(&inputRate, &outputRate, providerID)
+	mock.ExpectQuery("SELECT (.+) FROM provider_models").
+		WithArgs("Provider", "model-x").
+		WillReturnRows(rateRows)
+
+	// Mock chargeback metadata
+	costCenter := "CC-123"
+	mock.ExpectQuery("SELECT ws.name, COALESCE").
+		WithArgs(userID, workspaceID).
+		WillReturnRows(pgxmock.NewRows([]string{"name", "cost_center"}).
+			AddRow("Test Workspace", &costCenter))
+
+	// Mock INSERT - now includes actor metadata
+	expectedCost := float64(50)*inputRate + float64(75)*outputRate
+	mock.ExpectExec("INSERT INTO token_usage").
+		WithArgs(
+			userID, &workspaceID, &workspaceID, "Test Workspace", providerID, "model-x",
+			pgxmock.AnyArg(), pgxmock.AnyArg(), 50, 75, expectedCost, &costCenter,
+			"user", "auth0|user123", "session", // actor metadata
+		).
+		WillReturnResult(pgxmock.NewResult("INSERT", 1))
+
+	actorMeta := ActorMetadata{
+		PrincipalType: "user",
+		PrincipalID:   "auth0|user123",
+		AuthMethod:    "session",
+	}
+
+	err = store.RecordWithActor(context.Background(), userID, &workspaceID, "Provider", "model-x", uuid.New(), uuid.New(), 50, 75, actorMeta)
 	require.NoError(t, err)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
@@ -339,6 +387,9 @@ func TestUsageStore_Record_SnapshotsWorkspaceMetadata(t *testing.T) {
 			200,
 			0.005,
 			&costCenter,
+			"user",
+			userID.String(),
+			"unknown",
 		).
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
@@ -383,6 +434,9 @@ func TestUsageStore_Record_UsesUserDefaultCostCenterForPersonalChats(t *testing.
 			20,
 			0.0,
 			&userCostCenter,
+			"user",
+			userID.String(),
+			"unknown",
 		).
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
