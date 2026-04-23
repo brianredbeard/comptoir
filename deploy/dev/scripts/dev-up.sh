@@ -195,41 +195,42 @@ echo "    HTTP:    http://berstuk:8443"
 echo "    Metrics: http://berstuk:9090"
 
 # --- AI Sidecar (RAG / Embeddings) ---
+# Sidecar is application code — always rebuild from source (no stale container reuse)
 SIDECAR_CONTAINER="chatplatform-ai-sidecar"
 SIDECAR_IMAGE="chatplatform-ai-sidecar:dev"
 DB_URL="postgresql://chatplatform:devpassword@chatplatform-postgres:5432/chatplatform"
 
 if $PODMAN container exists "$SIDECAR_CONTAINER" 2>/dev/null; then
-    echo "==> Container $SIDECAR_CONTAINER already exists, starting if stopped"
-    $PODMAN start "$SIDECAR_CONTAINER" 2>/dev/null || true
-else
-    echo "==> Syncing ai-sidecar source to ${PODMAN_CONNECTION}..."
+    echo "==> Removing existing sidecar container (will rebuild from source)"
+    $PODMAN rm -f "$SIDECAR_CONTAINER" 2>/dev/null || true
+fi
+
+echo "==> Syncing ai-sidecar source to ${PODMAN_CONNECTION}..."
     rsync -az --delete -e "ssh -i $SSH_KEY" \
         "$PROJECT_ROOT/ai-sidecar/" \
         "$SSH_HOST:~/.local/share/chatplatform/ai-sidecar/"
 
-    # Also sync proto files (needed for gRPC stubs)
-    rsync -az -e "ssh -i $SSH_KEY" \
-        "$PROJECT_ROOT/proto/" \
-        "$SSH_HOST:~/.local/share/chatplatform/ai-sidecar/proto/"
+# Also sync proto files (needed for gRPC stubs)
+rsync -az -e "ssh -i $SSH_KEY" \
+    "$PROJECT_ROOT/proto/" \
+    "$SSH_HOST:~/.local/share/chatplatform/ai-sidecar/proto/"
 
-    echo "==> Building ai-sidecar image on ${PODMAN_CONNECTION}..."
-    ssh -i "$SSH_KEY" "$SSH_HOST" "cd $REMOTE_BASE/ai-sidecar && podman build -t $SIDECAR_IMAGE ."
+echo "==> Building ai-sidecar image on ${PODMAN_CONNECTION}..."
+ssh -i "$SSH_KEY" "$SSH_HOST" "cd $REMOTE_BASE/ai-sidecar && podman build -t $SIDECAR_IMAGE ."
 
-    echo "==> Creating AI sidecar container"
+echo "==> Creating AI sidecar container"
 
-    $PODMAN run -d \
-        --name "$SIDECAR_CONTAINER" \
-        --network "$NETWORK" \
-        --publish 50052:50052 \
-        --env CHATPLATFORM_DATABASE_URL="$DB_URL" \
-        --env CHATPLATFORM_SIDECAR_PORT=50052 \
-        --env CHATPLATFORM_RAG_EMBEDDING_PROVIDER=local \
-        --env CHATPLATFORM_RAG_LOCAL_BACKEND=torch \
-        --env CHATPLATFORM_RAG_EMBEDDING_MODEL=sentence-transformers/all-MiniLM-L6-v2 \
-        "$SIDECAR_IMAGE"
+$PODMAN run -d \
+    --name "$SIDECAR_CONTAINER" \
+    --network "$NETWORK" \
+    --publish 50052:50052 \
+    --env CHATPLATFORM_DATABASE_URL="$DB_URL" \
+    --env CHATPLATFORM_SIDECAR_PORT=50052 \
+    --env CHATPLATFORM_RAG_EMBEDDING_PROVIDER=local \
+    --env CHATPLATFORM_RAG_LOCAL_BACKEND=torch \
+    "$SIDECAR_IMAGE"
 
-    echo "==> Waiting for AI sidecar to be ready (up to 60s)..."
+echo "==> Waiting for AI sidecar to be ready (up to 60s)..."
     for i in $(seq 1 30); do
         # Check if container is still running
         if ! $PODMAN container inspect "$SIDECAR_CONTAINER" --format '{{.State.Running}}' 2>/dev/null | grep -q true; then
@@ -248,10 +249,9 @@ else
         fi
         sleep 2
     done
-fi
 
 echo "==> AI sidecar available at ${PODMAN_CONNECTION}:50052 (gRPC)"
-echo "    Embedding model: all-MiniLM-L6-v2 (local ONNX)"
+echo "    Embedding model: sentence-transformers/all-MiniLM-L6-v2 (local torch)"
 
 echo ""
 echo "============================================"
