@@ -1,22 +1,44 @@
 [Unit]
-Description=Chat Platform API Server
-After=chatplatform-postgres.service chatplatform-keycloak.service
+Description=Chat Platform API Server (STANDARD mode deployment)
+After=chatplatform-postgres.service chatplatform-keycloak.service chatplatform-spicedb.service
 
 [Container]
 Image=quay.io/redhat/chatplatform-api:latest
 ContainerName=chatplatform-api
 Network=chatplatform.network
 PublishPort=8080:8080
+
+# Runtime mode and providers
+Environment=CHATPLATFORM_MODE=standard
+Environment=CHATPLATFORM_AUTH_PROVIDER=oidc
+Environment=CHATPLATFORM_AUTHZ_PROVIDER=spicedb
+Environment=CHATPLATFORM_SESSION_PROVIDER=postgres
+Environment=CHATPLATFORM_DB_PROVIDER=postgres
+Environment=CHATPLATFORM_RAG_PROVIDER=sidecar
+
+# Database connection
 Environment=CHATPLATFORM_DB_HOST=chatplatform-postgres
 Environment=CHATPLATFORM_DB_PORT=5432
 Environment=CHATPLATFORM_DB_NAME=chatplatform
 Environment=CHATPLATFORM_DB_USER=chatplatform
 Environment=CHATPLATFORM_DB_SSLMODE=disable
+
+# Keycloak/OIDC
 Environment=CHATPLATFORM_KEYCLOAK_URL=http://chatplatform-keycloak:8080
 Environment=CHATPLATFORM_KEYCLOAK_REALM=chatplatform
 Environment=CHATPLATFORM_KEYCLOAK_CLIENT_ID=chatplatform-app
+
+# SpiceDB
+Environment=CHATPLATFORM_SPICEDB_ENDPOINT=chatplatform-spicedb:50051
+Environment=CHATPLATFORM_SPICEDB_TOKEN=chatplatform-dev-token
+Environment=CHATPLATFORM_SPICEDB_INSECURE=true
+
+# RAG sidecar
 Environment=CHATPLATFORM_RAG_ADDR=chatplatform-sidecar:50052
+
+# Server config
 Environment=CHATPLATFORM_LISTEN_ADDR=:8080
+Environment=CHATPLATFORM_EXTERNAL_URL=http://localhost:8080
 HealthCmd=wget -qO- http://localhost:8080/healthz || exit 1
 HealthInterval=10s
 HealthRetries=5

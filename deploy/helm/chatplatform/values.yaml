@@ -1,3 +1,15 @@
+# Runtime configuration
+mode: scaled  # local, standard, or scaled
+externalURL: https://chat.example.com  # Required for OIDC redirects and ingress
+
+# Provider overrides (defaults based on mode if not specified)
+providers:
+  auth: oidc      # local or oidc
+  authz: spicedb  # local or spicedb
+  session: postgres  # memory or postgres
+  db: postgres    # sqlite or postgres
+  rag: sidecar    # disabled or sidecar
+
 api:
   replicas: 1
   image:
@@ -43,6 +55,12 @@ keycloak:
   clientId: chatplatform-app
   existingSecret: chatplatform-oidc-credentials
   secretKey: client-secret
+
+spicedb:
+  endpoint: spicedb:50051
+  existingSecret: chatplatform-spicedb-credentials
+  secretKey: token
+  insecure: false
 
 vault:
   enabled: false

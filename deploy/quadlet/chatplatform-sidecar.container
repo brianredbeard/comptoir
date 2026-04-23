@@ -1,6 +1,8 @@
 [Unit]
-Description=Chat Platform AI Sidecar
+Description=Chat Platform AI Sidecar (STANDARD mode - optional, only needed when RAG enabled)
 After=chatplatform-postgres.service
+
+# To disable RAG: Set CHATPLATFORM_RAG_PROVIDER=disabled in API container and do not start this service
 
 [Container]
 Image=quay.io/redhat/chatplatform-ai-sidecar:latest

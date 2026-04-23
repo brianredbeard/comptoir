@@ -1,5 +1,5 @@
 [Unit]
-Description=Chat Platform PostgreSQL + pgvector
+Description=Chat Platform PostgreSQL + pgvector (STANDARD/SCALED mode)
 After=chatplatform-network.service
 Requires=chatplatform-network.service
 

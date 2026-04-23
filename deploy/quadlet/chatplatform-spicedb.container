@@ -1,5 +1,5 @@
 [Unit]
-Description=Chat Platform SpiceDB Authorization Service
+Description=Chat Platform SpiceDB Authorization Service (STANDARD/SCALED mode)
 After=chatplatform-postgres.service
 Requires=chatplatform-postgres.service
 

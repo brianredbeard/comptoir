@@ -1,5 +1,5 @@
 [Unit]
-Description=Chat Platform Keycloak Identity Provider
+Description=Chat Platform Keycloak Identity Provider (STANDARD/SCALED mode)
 After=chatplatform-network.service
 Requires=chatplatform-network.service
 

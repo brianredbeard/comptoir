@@ -2,14 +2,33 @@
 
 Enterprise-focused, self-hosted, privacy-first AI chat web interface. Designed as an open source Red Hat product.
 
-## Architecture
+## Deployment Modes
 
-- **Go API Server** — Modular monolith serving REST API, WebSocket, and static frontend assets
+This platform supports three deployment modes with different runtime requirements:
+
+| Mode | Target | Auth | Database | Collaboration | RAG |
+|------|--------|------|----------|---------------|-----|
+| **LOCAL** | Single user, single machine | Local accounts | SQLite | No | No |
+| **STANDARD** | Small team, self-hosted | Keycloak/OIDC | Postgres | Yes | Optional |
+| **SCALED** | Enterprise, Kubernetes/OpenShift | Keycloak/OIDC | Postgres | Yes | Optional |
+
+**See deployment guides:**
+- [LOCAL mode](docs/guides/local-mode.md) - Minimal dependencies, single binary/container
+- [STANDARD mode](docs/guides/standard-deployment.md) - Podman Quadlet for self-hosted teams
+- [SCALED mode](docs/guides/scaled-deployment.md) - Kubernetes/OpenShift with horizontal scaling
+
+---
+
+## Architecture (STANDARD/SCALED)
+
+- **Go API Server** — Modular monolith serving REST API and static frontend assets
 - **Python AI Sidecar** — Model provider abstraction (vLLM, ramalama, OpenAI, Anthropic), RAG pipeline, embeddings
-- **PostgreSQL 16 + pgvector** — Single data layer for relational data, vector embeddings, and full-text search
+- **PostgreSQL 16 + pgvector** — Relational data, vector embeddings, persistent sessions
 - **SpiceDB** — Relationship-based access control (Zanzibar-style)
 - **Keycloak** — OIDC identity provider
 - **React + PatternFly** — Frontend (Red Hat design system)
+
+LOCAL mode uses: SQLite, local auth, in-memory sessions, no SpiceDB/Keycloak/RAG.
 
 See `docs/superpowers/specs/2026-04-15-enterprise-chat-platform-design.md` for the full design specification.
 
