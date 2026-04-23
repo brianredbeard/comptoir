@@ -8,6 +8,7 @@ import (
 	ragpb "github.com/redhat/chatplatform/internal/platform/provider/gen/chatplatform/rag/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 )
 
 // RAGClient wraps the gRPC RAGService client
@@ -39,16 +40,21 @@ func (r *RAGClient) Close() error {
 	return nil
 }
 
-// IsHealthy returns true if the RAG service responds to a health check
+// IsHealthy returns true if the RAG sidecar's gRPC health service reports SERVING
 func (r *RAGClient) IsHealthy() bool {
-	if r.conn == nil || r.client == nil {
+	if r.conn == nil {
 		return false
 	}
-	// Simple health check: try a minimal RPC with short timeout
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
-	_, err := r.client.Embed(ctx, &ragpb.EmbedRequest{Texts: []string{"health"}})
-	return err == nil
+	healthClient := healthpb.NewHealthClient(r.conn)
+	resp, err := healthClient.Check(ctx, &healthpb.HealthCheckRequest{
+		Service: "chatplatform.rag.v1.RAGService",
+	})
+	if err != nil {
+		return false
+	}
+	return resp.Status == healthpb.HealthCheckResponse_SERVING
 }
 
 // IngestDocument sends a document for ingestion (chunk, embed, store)

@@ -94,7 +94,7 @@ func Load() (*Config, error) {
 			Endpoint: os.Getenv("CHATPLATFORM_OTLP_ENDPOINT"),
 		},
 		RAG: RAGConfig{
-			Addr: getEnvOrDefault("CHATPLATFORM_RAG_ADDR", "localhost:50052"),
+			Addr: os.Getenv("CHATPLATFORM_RAG_ADDR"),
 		},
 		Upload: UploadConfig{
 			Dir: getEnvOrDefault("CHATPLATFORM_UPLOAD_DIR", "data/uploads/"),

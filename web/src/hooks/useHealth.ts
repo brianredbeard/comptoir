@@ -4,6 +4,7 @@ interface HealthStatus {
   db: string;
   spicedb: string;
   providers: string;
+  rag: string;
 }
 
 export function useHealth() {
@@ -11,6 +12,7 @@ export function useHealth() {
     db: 'ok',
     spicedb: 'ok',
     providers: 'ok',
+    rag: 'unknown',
   });
 
   useEffect(() => {

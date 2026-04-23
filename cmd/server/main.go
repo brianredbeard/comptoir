@@ -59,7 +59,7 @@ func run(logger *slog.Logger) error {
 
 	// Load .env.dev if present — Overload ensures file values win over stale shell env vars.
 	// In production, .env.dev won't exist and this is a silent no-op.
-	_ = godotenv.Overload(".env.dev")
+	_ = godotenv.Load(".env.dev")
 
 	// Load configuration
 	cfg, err := config.Load()
@@ -195,6 +195,18 @@ func run(logger *slog.Logger) error {
 	// Set up provider registry for chat (any-llm-go)
 	providerRegistry := llm.NewRegistry(pool.Pool, vaultClient)
 
+	// Set up RAG client (separate gRPC connection to Python sidecar)
+	var ragClient *provider.RAGClient
+	if cfg.RAG.Addr != "" {
+		ragClient, err = provider.NewRAGClient(cfg.RAG.Addr)
+		if err != nil {
+			slog.Warn("RAG sidecar connection failed (RAG features disabled)", "error", err)
+		}
+		if ragClient != nil {
+			defer ragClient.Close()
+		}
+	}
+
 	// Register /readyz now that all components are initialized
 	r.Get("/readyz", func(w http.ResponseWriter, req *http.Request) {
 		dbStatus := "ok"
@@ -206,7 +218,6 @@ func run(logger *slog.Logger) error {
 		if rebacClient == nil {
 			spicedbStatus = "unavailable"
 		} else {
-			// Try a simple health check
 			_, err := rebacClient.ReadRelationships(req.Context(), appRebac.ReadRelationshipsRequest{
 				ResourceType: "conversation",
 				ResourceID:   "health-check",
@@ -221,6 +232,17 @@ func run(logger *slog.Logger) error {
 			providersStatus = "unavailable"
 		}
 
+		ragStatus := "unavailable"
+		if cfg.RAG.Addr != "" {
+			if ragClient != nil && ragClient.IsHealthy() {
+				ragStatus = "ok"
+			} else if ragClient != nil {
+				ragStatus = "error"
+			} else {
+				ragStatus = "error"
+			}
+		}
+
 		status := http.StatusOK
 		if dbStatus != "ok" {
 			status = http.StatusServiceUnavailable
@@ -231,21 +253,10 @@ func run(logger *slog.Logger) error {
 				"db":        dbStatus,
 				"spicedb":   spicedbStatus,
 				"providers": providersStatus,
+				"rag":       ragStatus,
 			},
 		})
 	})
-
-	// Set up RAG client (separate gRPC connection to Python sidecar)
-	var ragClient *provider.RAGClient
-	if cfg.RAG.Addr != "" {
-		ragClient, err = provider.NewRAGClient(cfg.RAG.Addr)
-		if err != nil {
-			slog.Warn("RAG sidecar connection failed (RAG features disabled)", "error", err)
-		}
-		if ragClient != nil {
-			defer ragClient.Close()
-		}
-	}
 
 	// Set up chat module
 	chatStore := chat.NewStore(pool.Pool)
