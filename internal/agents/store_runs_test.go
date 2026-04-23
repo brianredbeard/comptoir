@@ -215,7 +215,7 @@ func TestStore_GetRun(t *testing.T) {
 	runID := uuid.New()
 
 	rows := pgxmock.NewRows([]string{"id", "workspace_id", "install_id", "status", "trigger_type", "trigger_ref", "initiated_by", "started_at", "completed_at", "error_message", "artifacts", "event_history", "billing_workspace_id", "created_at"}).
-		AddRow(runID, wsID, nil, "pending", "manual", nil, nil, nil, nil, "", nil, json.RawMessage("[]"), wsID, time.Now())
+		AddRow(runID, wsID, nil, "pending", "manual", nil, nil, nil, nil, nil, nil, json.RawMessage("[]"), wsID, time.Now())
 
 	mock.ExpectQuery("SELECT (.+) FROM agent_runs").
 		WithArgs(wsID, runID).
@@ -237,8 +237,8 @@ func TestStore_ListRunsByWorkspace(t *testing.T) {
 	wsID := uuid.New()
 
 	rows := pgxmock.NewRows([]string{"id", "workspace_id", "install_id", "status", "trigger_type", "trigger_ref", "initiated_by", "started_at", "completed_at", "error_message", "artifacts", "event_history", "billing_workspace_id", "created_at"}).
-		AddRow(uuid.New(), wsID, nil, "pending", "manual", nil, nil, nil, nil, "", nil, json.RawMessage("[]"), wsID, time.Now()).
-		AddRow(uuid.New(), wsID, nil, "completed", "schedule", nil, nil, timePtr(time.Now()), timePtr(time.Now()), "", nil, json.RawMessage("[]"), wsID, time.Now())
+		AddRow(uuid.New(), wsID, nil, "pending", "manual", nil, nil, nil, nil, nil, nil, json.RawMessage("[]"), wsID, time.Now()).
+		AddRow(uuid.New(), wsID, nil, "completed", "schedule", nil, nil, timePtr(time.Now()), timePtr(time.Now()), nil, nil, json.RawMessage("[]"), wsID, time.Now())
 
 	mock.ExpectQuery("SELECT (.+) FROM agent_runs WHERE workspace_id").
 		WithArgs(wsID).
