@@ -2,6 +2,7 @@ package audit
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"net/http"
 	"strings"
@@ -48,6 +49,31 @@ func LogEvent(ctx context.Context, actorID, actorType, action, resourceType, res
 	}
 
 	logger.Log(ctx, event)
+}
+
+// LogEventWithDetail emits an audit event with structured detail payload
+func LogEventWithDetail(ctx context.Context, actorID, actorType, action, resourceType, resourceID string, detail any) {
+	logger := LoggerFromContext(ctx)
+	if logger == nil {
+		return
+	}
+
+	var payload json.RawMessage
+	if detail != nil {
+		encoded, err := json.Marshal(detail)
+		if err == nil {
+			payload = encoded
+		}
+	}
+
+	logger.Log(ctx, &Event{
+		ActorID:      actorID,
+		ActorType:    actorType,
+		Action:       action,
+		ResourceType: resourceType,
+		ResourceID:   resourceID,
+		Detail:       payload,
+	})
 }
 
 // ClientIP extracts client IP from request

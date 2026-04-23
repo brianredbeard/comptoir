@@ -3,6 +3,7 @@ package chat
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -14,9 +15,11 @@ import (
 )
 
 type mockMsgStore struct {
-	msgs      []*models.Message
-	createErr error
-	usage     int
+	msgs           []*models.Message
+	deletedMsgs    []DeletedMessageResult
+	createErr      error
+	usage          int
+	deletedTotal   int
 }
 
 func (m *mockMsgStore) Create(ctx context.Context, msg *models.Message) error {
@@ -35,6 +38,35 @@ func (m *mockMsgStore) BelongsToConversation(ctx context.Context, mid, cid uuid.
 func (m *mockMsgStore) SoftDelete(ctx context.Context, id uuid.UUID) error { return nil }
 func (m *mockMsgStore) GetConversationUsage(ctx context.Context, cid uuid.UUID) (int, error) {
 	return m.usage, nil
+}
+func (m *mockMsgStore) ListDeletedMessages(ctx context.Context, limit, offset int) ([]DeletedMessageResult, int, error) {
+	return m.deletedMsgs, m.deletedTotal, nil
+}
+
+type mockUsageStore struct {
+	baseBudget         *float64
+	resetDay           int
+	currentSpend       float64
+	overrideUSD        *float64
+	validatePricingErr error
+	recordCalled       bool
+}
+
+func (m *mockUsageStore) Record(ctx context.Context, userID uuid.UUID, workspaceID *uuid.UUID, providerName, modelID string, conversationID, messageID uuid.UUID, inputTokens, outputTokens int) error {
+	m.recordCalled = true
+	return nil
+}
+
+func (m *mockUsageStore) ValidatePricing(ctx context.Context, fullModelID string) error {
+	return m.validatePricingErr
+}
+
+func (m *mockUsageStore) GetUserBudget(ctx context.Context, userID uuid.UUID) (budget *float64, resetDay int, currentSpend float64, err error) {
+	return m.baseBudget, m.resetDay, m.currentSpend, nil
+}
+
+func (m *mockUsageStore) GetActiveOverrideAmount(ctx context.Context, userID uuid.UUID) (*float64, error) {
+	return m.overrideUSD, nil
 }
 
 type mockAttStore struct{}
@@ -111,6 +143,30 @@ func TestHandleSendMessage(t *testing.T) {
 		h.HandleSendMessage(w, req)
 		assert.Equal(t, http.StatusBadRequest, w.Code)
 	})
+
+	t.Run("rejects unpriced model before streaming", func(t *testing.T) {
+		id := uuid.New()
+		conv := &models.Conversation{ID: id, ModelID: "openai/gpt-4o"}
+		store := &mockConvStore{convs: map[uuid.UUID]*models.Conversation{id: conv}}
+		usageStore := &mockUsageStore{validatePricingErr: errors.New("pricing not configured")}
+
+		h := NewMessageHandler(&mockMsgStore{}, store, nil, &mockCheckerChat{allowed: true}, nil, nil).
+			WithUsageStore(usageStore)
+
+		req := httptest.NewRequest("POST", "/conversations/"+id.String()+"/messages", bytes.NewReader([]byte(`{"content":"hello"}`)))
+		req.Header.Set("Accept", "text/event-stream")
+		req = req.WithContext(chatUserCtx())
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", id.String())
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+
+		h.HandleSendMessage(w, req)
+
+		assert.Equal(t, http.StatusFailedDependency, w.Code)
+		assert.Contains(t, w.Body.String(), "MODEL_PRICING_UNCONFIGURED")
+		assert.False(t, usageStore.recordCalled)
+	})
 }
 
 func TestHandleListMessages(t *testing.T) {
@@ -165,5 +221,89 @@ func TestHandleGetUsage(t *testing.T) {
 		w := httptest.NewRecorder()
 		h.HandleGetUsage(w, req)
 		assert.Equal(t, http.StatusOK, w.Code)
+	})
+}
+
+// TestCheckUserBudget_WithOverride verifies budget override integration.
+// This tests the complete checkUserBudget flow called by HandleSendMessage (line 222)
+// and HandleRegenerateMessage (line 765). Both handlers call checkUserBudget which queries
+// GetActiveOverrideAmount from the usage store. This test validates:
+// 1. Override amount is retrieved via GetActiveOverrideAmount
+// 2. Override takes precedence over base budget
+// 3. Budget enforcement uses the correct amount
+func TestCheckUserBudget_WithOverride(t *testing.T) {
+	t.Run("uses override when active and spend exceeds base budget", func(t *testing.T) {
+		baseBudget := 10.0
+		overrideBudget := 100.0
+		currentSpend := 50.0
+
+		usageStore := &mockUsageStore{
+			baseBudget:   &baseBudget,
+			resetDay:     1,
+			currentSpend: currentSpend,
+			overrideUSD:  &overrideBudget,
+		}
+
+		exceeded, warning := checkUserBudget(context.Background(), usageStore, uuid.New())
+
+		// Should NOT be exceeded because override ($100) > spend ($50)
+		// Would be exceeded if base budget ($10) was used
+		assert.False(t, exceeded, "Should not exceed when override is active")
+		assert.Empty(t, warning, "Should not warn when under 80% of override")
+	})
+
+	t.Run("falls back to base budget when no override", func(t *testing.T) {
+		baseBudget := 100.0
+		currentSpend := 90.0
+
+		usageStore := &mockUsageStore{
+			baseBudget:   &baseBudget,
+			resetDay:     1,
+			currentSpend: currentSpend,
+			overrideUSD:  nil,
+		}
+
+		exceeded, warning := checkUserBudget(context.Background(), usageStore, uuid.New())
+
+		assert.False(t, exceeded)
+		assert.Contains(t, warning, "Approaching monthly budget limit")
+	})
+}
+
+func TestHandleListDeletedMessages(t *testing.T) {
+	// Note: Admin-only access is enforced by admin.AdminOnly middleware at route level
+	// These handler tests verify business logic assuming auth has passed
+
+	t.Run("returns empty list when no deleted messages", func(t *testing.T) {
+		h := NewMessageHandler(&mockMsgStore{deletedMsgs: []DeletedMessageResult{}, deletedTotal: 0}, nil, nil, nil, nil, nil)
+		req := httptest.NewRequest("GET", "/admin/messages/deleted", nil)
+		w := httptest.NewRecorder()
+		h.HandleListDeletedMessages(w, req)
+		assert.Equal(t, http.StatusOK, w.Code)
+		assert.Contains(t, w.Body.String(), `"messages":[]`)
+		assert.Contains(t, w.Body.String(), `"total":0`)
+	})
+
+	t.Run("returns deleted messages with pagination", func(t *testing.T) {
+		msgID := uuid.New()
+		convID := uuid.New()
+		deletedMsgs := []DeletedMessageResult{
+			{
+				ID:                msgID,
+				ConversationID:    convID,
+				ConversationTitle: "Test Chat",
+				Role:              "user",
+				Content:           "deleted content",
+				DeletedAt:         "2026-04-21T01:00:00Z",
+				UserEmail:         "test@example.com",
+			},
+		}
+		h := NewMessageHandler(&mockMsgStore{deletedMsgs: deletedMsgs, deletedTotal: 1}, nil, nil, nil, nil, nil)
+		req := httptest.NewRequest("GET", "/admin/messages/deleted?limit=50&offset=0", nil)
+		w := httptest.NewRecorder()
+		h.HandleListDeletedMessages(w, req)
+		assert.Equal(t, http.StatusOK, w.Code)
+		assert.Contains(t, w.Body.String(), `"total":1`)
+		assert.Contains(t, w.Body.String(), "deleted content")
 	})
 }

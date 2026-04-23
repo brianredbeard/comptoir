@@ -89,6 +89,7 @@ If the test fails, verify ramalama is running and the endpoint URL is correct.
 - Set **Display Name** (e.g., "TinyLlama" instead of `tinyllama:latest`)
 - Set **Max Context** tokens (TinyLlama supports 2048)
 - Set the **Default Context Limit** at the top
+- **Set pricing to `0`** — for local models that should remain billable at zero cost, configure explicit `0` token rates. Do not leave pricing fields blank; blank rates are treated as unconfigured.
 
 Click **Save** to create the provider.
 

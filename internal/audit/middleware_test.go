@@ -171,3 +171,22 @@ func TestClientIP(t *testing.T) {
 		assert.Equal(t, "", ip)
 	})
 }
+
+func TestLogEventWithDetail(t *testing.T) {
+	logger := &Logger{
+		eventCh: make(chan *Event, 10),
+	}
+	ctx := WithLogger(context.Background(), logger)
+
+	LogEventWithDetail(ctx, "user-123", "user", "admin.budget.set", "user", "res-456", map[string]any{
+		"monthly_budget_usd": 100.0,
+		"budget_reset_day":   15,
+	})
+
+	select {
+	case event := <-logger.eventCh:
+		assert.JSONEq(t, `{"budget_reset_day":15,"monthly_budget_usd":100}`, string(event.Detail))
+	default:
+		assert.Fail(t, "event should be in channel")
+	}
+}

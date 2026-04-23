@@ -2,12 +2,17 @@ package usage
 
 import (
 	"encoding/csv"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/redhat/chatplatform/internal/admin"
+	"github.com/redhat/chatplatform/internal/audit"
+	"github.com/redhat/chatplatform/internal/auth"
 	"github.com/redhat/chatplatform/pkg/api"
 )
 
@@ -39,6 +44,7 @@ func (h *Handler) HandleQueryByUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userID := r.URL.Query().Get("user_id")
+	providerID := r.URL.Query().Get("provider_id")
 
 	query := `
 		SELECT COALESCE(u.display_name, u.email) as label,
@@ -53,8 +59,15 @@ func (h *Handler) HandleQueryByUser(w http.ResponseWriter, r *http.Request) {
 	args := []interface{}{dateStart, dateEnd}
 
 	if userID != "" {
-		query += " AND tu.user_id = $3"
+		query += fmt.Sprintf(" AND tu.user_id = $%d", len(args)+1)
 		args = append(args, userID)
+	}
+	if providerID != "" {
+		providerUUID, err := uuid.Parse(providerID)
+		if err == nil {
+			query += fmt.Sprintf(" AND tu.provider_id = $%d", len(args)+1)
+			args = append(args, providerUUID)
+		}
 	}
 
 	query += " GROUP BY u.id, u.display_name, u.email ORDER BY total_cost_usd DESC"
@@ -89,25 +102,35 @@ func (h *Handler) HandleQueryByWorkspace(w http.ResponseWriter, r *http.Request)
 	}
 
 	workspaceID := r.URL.Query().Get("workspace_id")
+	providerID := r.URL.Query().Get("provider_id")
 
 	query := `
-		SELECT COALESCE(ws.name, 'Personal') as label,
+		SELECT COALESCE(tu.workspace_name, 'Personal') as label,
 		       SUM(tu.input_tokens)::int as input_tokens,
 		       SUM(tu.output_tokens)::int as output_tokens,
 		       COALESCE(SUM(tu.cost_usd), 0) as total_cost_usd,
 		       COUNT(*)::int as request_count
 		FROM token_usage tu
-		LEFT JOIN workspaces ws ON tu.workspace_id = ws.id
 		WHERE tu.created_at >= $1 AND tu.created_at < $2
 	`
 	args := []interface{}{dateStart, dateEnd}
 
 	if workspaceID != "" {
-		query += " AND tu.workspace_id = $3"
-		args = append(args, workspaceID)
+		workspaceUUID, err := uuid.Parse(workspaceID)
+		if err == nil {
+			query += fmt.Sprintf(" AND tu.workspace_id_snapshot = $%d", len(args)+1)
+			args = append(args, workspaceUUID)
+		}
+	}
+	if providerID != "" {
+		providerUUID, err := uuid.Parse(providerID)
+		if err == nil {
+			query += fmt.Sprintf(" AND tu.provider_id = $%d", len(args)+1)
+			args = append(args, providerUUID)
+		}
 	}
 
-	query += " GROUP BY ws.id, ws.name ORDER BY total_cost_usd DESC"
+	query += " GROUP BY tu.workspace_id_snapshot, tu.workspace_name ORDER BY total_cost_usd DESC"
 
 	rows, err := h.store.pool.Query(r.Context(), query, args...)
 	if err != nil {
@@ -139,6 +162,7 @@ func (h *Handler) HandleQueryByCostCenter(w http.ResponseWriter, r *http.Request
 	}
 
 	costCenter := r.URL.Query().Get("cost_center")
+	providerID := r.URL.Query().Get("provider_id")
 
 	query := `
 		SELECT COALESCE(tu.cost_center, '(Unassigned)') as label,
@@ -152,8 +176,15 @@ func (h *Handler) HandleQueryByCostCenter(w http.ResponseWriter, r *http.Request
 	args := []interface{}{dateStart, dateEnd}
 
 	if costCenter != "" {
-		query += " AND tu.cost_center = $3"
+		query += fmt.Sprintf(" AND tu.cost_center = $%d", len(args)+1)
 		args = append(args, costCenter)
+	}
+	if providerID != "" {
+		providerUUID, err := uuid.Parse(providerID)
+		if err == nil {
+			query += fmt.Sprintf(" AND tu.provider_id = $%d", len(args)+1)
+			args = append(args, providerUUID)
+		}
 	}
 
 	query += " GROUP BY tu.cost_center ORDER BY total_cost_usd DESC"
@@ -188,6 +219,7 @@ func (h *Handler) HandleQueryByModel(w http.ResponseWriter, r *http.Request) {
 	}
 
 	modelID := r.URL.Query().Get("model_id")
+	providerID := r.URL.Query().Get("provider_id")
 
 	query := `
 		SELECT tu.model_id as label,
@@ -201,8 +233,15 @@ func (h *Handler) HandleQueryByModel(w http.ResponseWriter, r *http.Request) {
 	args := []interface{}{dateStart, dateEnd}
 
 	if modelID != "" {
-		query += " AND tu.model_id = $3"
+		query += fmt.Sprintf(" AND tu.model_id = $%d", len(args)+1)
 		args = append(args, modelID)
+	}
+	if providerID != "" {
+		providerUUID, err := uuid.Parse(providerID)
+		if err == nil {
+			query += fmt.Sprintf(" AND tu.provider_id = $%d", len(args)+1)
+			args = append(args, providerUUID)
+		}
 	}
 
 	query += " GROUP BY tu.model_id ORDER BY total_cost_usd DESC"
@@ -210,6 +249,78 @@ func (h *Handler) HandleQueryByModel(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.store.pool.Query(r.Context(), query, args...)
 	if err != nil {
 		slog.Error("query by model failed", "error", err)
+		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "query failed")
+		return
+	}
+	defer rows.Close()
+
+	var data []UsageData
+	for rows.Next() {
+		var d UsageData
+		if err := rows.Scan(&d.Label, &d.InputTokens, &d.OutputTokens, &d.TotalCostUSD, &d.RequestCount); err != nil {
+			slog.Error("scan row failed", "error", err)
+			continue
+		}
+		data = append(data, d)
+	}
+
+	api.WriteJSON(w, http.StatusOK, map[string]interface{}{"data": data})
+}
+
+// HandleQueryByTime returns usage aggregated by time period (daily, weekly, monthly)
+func (h *Handler) HandleQueryByTime(w http.ResponseWriter, r *http.Request) {
+	dateStart, dateEnd, err := parseDateRange(r)
+	if err != nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_DATES", err.Error())
+		return
+	}
+
+	granularity := r.URL.Query().Get("granularity")
+	if granularity == "" {
+		granularity = "daily"
+	}
+
+	// Validate granularity
+	var truncFunc string
+	switch granularity {
+	case "daily":
+		truncFunc = "day"
+	case "weekly":
+		truncFunc = "week"
+	case "monthly":
+		truncFunc = "month"
+	default:
+		api.WriteError(w, http.StatusBadRequest, "INVALID_GRANULARITY", "granularity must be daily, weekly, or monthly")
+		return
+	}
+
+	providerID := r.URL.Query().Get("provider_id")
+
+	baseQuery := fmt.Sprintf(`
+		SELECT DATE_TRUNC('%s', tu.created_at)::date as label,
+		       SUM(tu.input_tokens)::int as input_tokens,
+		       SUM(tu.output_tokens)::int as output_tokens,
+		       COALESCE(SUM(tu.cost_usd), 0) as total_cost_usd,
+		       COUNT(*)::int as request_count
+		FROM token_usage tu
+		WHERE tu.created_at >= $1 AND tu.created_at < $2
+	`, truncFunc)
+
+	args := []interface{}{dateStart, dateEnd}
+
+	if providerID != "" {
+		providerUUID, err := uuid.Parse(providerID)
+		if err == nil {
+			baseQuery += fmt.Sprintf(" AND tu.provider_id = $%d", len(args)+1)
+			args = append(args, providerUUID)
+		}
+	}
+
+	baseQuery += fmt.Sprintf(" GROUP BY DATE_TRUNC('%s', tu.created_at) ORDER BY label ASC", truncFunc)
+
+	rows, err := h.store.pool.Query(r.Context(), baseQuery, args...)
+	if err != nil {
+		slog.Error("query by time failed", "error", err)
 		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "query failed")
 		return
 	}
@@ -239,7 +350,7 @@ func (h *Handler) HandleExportCSV(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.store.pool.Query(r.Context(), `
 		SELECT
 			COALESCE(u.display_name, u.email) as user,
-			COALESCE(ws.name, 'Personal') as workspace,
+			COALESCE(tu.workspace_name, 'Personal') as workspace,
 			COALESCE(tu.cost_center, '') as cost_center,
 			tu.model_id,
 			tu.input_tokens,
@@ -248,7 +359,6 @@ func (h *Handler) HandleExportCSV(w http.ResponseWriter, r *http.Request) {
 			tu.created_at
 		FROM token_usage tu
 		JOIN users u ON tu.user_id = u.id
-		LEFT JOIN workspaces ws ON tu.workspace_id = ws.id
 		WHERE tu.created_at >= $1 AND tu.created_at < $2
 		ORDER BY tu.created_at DESC
 	`, dateStart, dateEnd)
@@ -318,11 +428,149 @@ func parseDateRange(r *http.Request) (start, end time.Time, err error) {
 	return start, end, nil
 }
 
+// HandleListBudgets returns all users with budget info
+func (h *Handler) HandleListBudgets(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+
+	users, err := h.store.ListAllUserBudgets(ctx)
+	if err != nil {
+		slog.Error("list budgets failed", "error", err)
+		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to list budgets")
+		return
+	}
+
+	api.WriteJSON(w, http.StatusOK, map[string]interface{}{"users": users})
+}
+
+// HandleCreateOverride creates a temporary budget override
+func (h *Handler) HandleCreateOverride(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	user := auth.UserFromContext(ctx)
+	if user == nil {
+		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing user context")
+		return
+	}
+
+	userID, err := uuid.Parse(chi.URLParam(r, "userId"))
+	if err != nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_ID", "invalid user ID")
+		return
+	}
+
+	var req struct {
+		OverrideUSD float64 `json:"override_usd"`
+		ExpiresAt   string  `json:"expires_at"`
+		Reason      string  `json:"reason"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_BODY", "invalid request body")
+		return
+	}
+
+	// Validate amount
+	if req.OverrideUSD <= 0 {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_AMOUNT", "override_usd must be greater than 0")
+		return
+	}
+
+	// Parse and validate expiry
+	expiresAt, err := time.Parse(time.RFC3339, req.ExpiresAt)
+	if err != nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_DATE", "expires_at must be RFC3339 format")
+		return
+	}
+	if expiresAt.Before(time.Now()) {
+		api.WriteError(w, http.StatusBadRequest, "EXPIRED_DATE", "expires_at must be in the future")
+		return
+	}
+
+	if err := h.store.CreateOverride(ctx, userID, req.OverrideUSD, expiresAt, &user.ID, req.Reason); err != nil {
+		slog.Error("create override failed", "error", err, "user_id", userID)
+		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to create override")
+		return
+	}
+
+	audit.LogEventWithDetail(ctx, user.ID.String(), "user", "admin.budget.override.create", "user", userID.String(), map[string]any{
+		"override_usd": req.OverrideUSD,
+		"expires_at":   expiresAt.Format(time.RFC3339),
+		"reason":       req.Reason,
+	})
+
+	api.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// HandleListOverrides lists all overrides for a user
+func (h *Handler) HandleListOverrides(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+
+	userID, err := uuid.Parse(chi.URLParam(r, "userId"))
+	if err != nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_ID", "invalid user ID")
+		return
+	}
+
+	overrides, err := h.store.ListOverrides(ctx, userID)
+	if err != nil {
+		slog.Error("list overrides failed", "error", err, "user_id", userID)
+		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to list overrides")
+		return
+	}
+
+	api.WriteJSON(w, http.StatusOK, map[string]interface{}{"overrides": overrides})
+}
+
+// HandleSetBudget sets a user's monthly budget
+func (h *Handler) HandleSetBudget(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+
+	userID, err := uuid.Parse(chi.URLParam(r, "userId"))
+	if err != nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_ID", "invalid user ID")
+		return
+	}
+
+	var req struct {
+		MonthlyBudgetUSD *float64 `json:"monthly_budget_usd"`
+		BudgetResetDay   int      `json:"budget_reset_day"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_BODY", "invalid request body")
+		return
+	}
+
+	// Validate reset day (1-28)
+	if req.BudgetResetDay < 1 || req.BudgetResetDay > 28 {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_RESET_DAY", "budget_reset_day must be between 1 and 28")
+		return
+	}
+
+	if err := h.store.SetUserBudget(ctx, userID, req.MonthlyBudgetUSD, req.BudgetResetDay); err != nil {
+		slog.Error("set budget failed", "error", err, "user_id", userID)
+		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to set budget")
+		return
+	}
+
+	actor := auth.UserFromContext(r.Context())
+	if actor != nil {
+		audit.LogEventWithDetail(r.Context(), actor.ID.String(), "user", "admin.budget.set", "user", userID.String(), map[string]any{
+			"monthly_budget_usd": req.MonthlyBudgetUSD,
+			"budget_reset_day":   req.BudgetResetDay,
+		})
+	}
+
+	api.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
 // RegisterRoutes mounts usage analytics routes
 func (h *Handler) RegisterRoutes(r chi.Router) {
-	r.Get("/admin/usage/by-user", h.HandleQueryByUser)
-	r.Get("/admin/usage/by-workspace", h.HandleQueryByWorkspace)
-	r.Get("/admin/usage/by-cost-center", h.HandleQueryByCostCenter)
-	r.Get("/admin/usage/by-model", h.HandleQueryByModel)
-	r.Get("/admin/usage/export", h.HandleExportCSV)
+	r.With(admin.AdminOnly).Get("/admin/usage/by-user", h.HandleQueryByUser)
+	r.With(admin.AdminOnly).Get("/admin/usage/by-workspace", h.HandleQueryByWorkspace)
+	r.With(admin.AdminOnly).Get("/admin/usage/by-cost-center", h.HandleQueryByCostCenter)
+	r.With(admin.AdminOnly).Get("/admin/usage/by-model", h.HandleQueryByModel)
+	r.With(admin.AdminOnly).Get("/admin/usage/by-time", h.HandleQueryByTime)
+	r.With(admin.AdminOnly).Get("/admin/usage/export", h.HandleExportCSV)
+	r.With(admin.AdminOnly).Get("/admin/budgets", h.HandleListBudgets)
+	r.With(admin.AdminOnly).Put("/admin/budgets/{userId}", h.HandleSetBudget)
+	r.With(admin.AdminOnly).Post("/admin/budgets/{userId}/override", h.HandleCreateOverride)
+	r.With(admin.AdminOnly).Get("/admin/budgets/{userId}/overrides", h.HandleListOverrides)
 }

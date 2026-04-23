@@ -3,6 +3,7 @@ package usage
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -31,13 +32,20 @@ func TestUsageStore_Record(t *testing.T) {
 		WithArgs("TestProvider", "gpt-4o").
 		WillReturnRows(rateRows)
 
+	// Mock chargeback metadata resolution
+	testCostCenter := "TEST-CC"
+	mock.ExpectQuery("SELECT ws.name, COALESCE").
+		WithArgs(userID, workspaceID).
+		WillReturnRows(pgxmock.NewRows([]string{"name", "cost_center"}).
+			AddRow("Test Workspace", &testCostCenter))
+
 	// Mock INSERT with calculated cost
 	expectedCost := float64(100)*inputRate + float64(200)*outputRate
 	mock.ExpectExec("INSERT INTO token_usage").
-		WithArgs(userID, &workspaceID, providerID, "gpt-4o", pgxmock.AnyArg(), pgxmock.AnyArg(), 100, 200, expectedCost, "ENG-2026-AI").
+		WithArgs(userID, &workspaceID, &workspaceID, "Test Workspace", providerID, "gpt-4o", pgxmock.AnyArg(), pgxmock.AnyArg(), 100, 200, expectedCost, &testCostCenter).
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
-	err = store.Record(context.Background(), userID, &workspaceID, "TestProvider", "gpt-4o", uuid.New(), uuid.New(), 100, 200, "ENG-2026-AI")
+	err = store.Record(context.Background(), userID, &workspaceID, "TestProvider", "gpt-4o", uuid.New(), uuid.New(), 100, 200)
 	require.NoError(t, err)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
@@ -190,3 +198,211 @@ func TestUsageStore_GetMonthlySpend(t *testing.T) {
 	assert.Equal(t, 42.50, spend)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
+
+func TestUsageStore_ListAllUserBudgets(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	require.NoError(t, err)
+	defer mock.Close()
+
+	store := &Store{pool: mock}
+	userID1 := uuid.New()
+	userID2 := uuid.New()
+	budget1 := 100.0
+	budget2 := 50.0
+
+	rows := pgxmock.NewRows([]string{"id", "email", "display_name", "monthly_budget_usd", "budget_reset_day", "default_cost_center", "current_spend"}).
+		AddRow(userID1, "alice@example.com", "Alice", &budget1, 1, nil, 45.0).
+		AddRow(userID2, "bob@example.com", "Bob", &budget2, 15, nil, 10.0)
+
+	mock.ExpectQuery("SELECT (.+) FROM users").WillReturnRows(rows)
+
+	users, err := store.ListAllUserBudgets(context.Background())
+	require.NoError(t, err)
+	assert.Len(t, users, 2)
+	assert.Equal(t, "alice@example.com", users[0].Email)
+	assert.Equal(t, 100.0, *users[0].MonthlyBudget)
+	assert.Equal(t, 45.0, users[0].CurrentSpend)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestUsageStore_SetUserBudget(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	require.NoError(t, err)
+	defer mock.Close()
+
+	store := &Store{pool: mock}
+	userID := uuid.New()
+	budget := 200.0
+
+	mock.ExpectExec("UPDATE users SET monthly_budget_usd").
+		WithArgs(&budget, 15, userID).
+		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+
+	err = store.SetUserBudget(context.Background(), userID, &budget, 15)
+	require.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestUsageStore_CreateOverride(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	require.NoError(t, err)
+	defer mock.Close()
+
+	store := &Store{pool: mock}
+
+	userID := uuid.New()
+	grantedBy := uuid.New()
+	overrideUSD := 200.0
+	expiresAt := time.Now().Add(30 * 24 * time.Hour)
+
+	mock.ExpectExec("INSERT INTO budget_overrides").
+		WithArgs(userID, overrideUSD, pgxmock.AnyArg(), &grantedBy, "Quarterly spike").
+		WillReturnResult(pgxmock.NewResult("INSERT", 1))
+
+	err = store.CreateOverride(context.Background(), userID, overrideUSD, expiresAt, &grantedBy, "Quarterly spike")
+	require.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestUsageStore_GetActiveOverride(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	require.NoError(t, err)
+	defer mock.Close()
+
+	store := &Store{pool: mock}
+	userID := uuid.New()
+
+	t.Run("returns active override", func(t *testing.T) {
+		overrideUSD := 150.0
+		expiresAt := time.Now().Add(10 * 24 * time.Hour)
+
+		rows := pgxmock.NewRows([]string{"override_usd", "expires_at"}).
+			AddRow(overrideUSD, expiresAt)
+
+		mock.ExpectQuery("SELECT override_usd, expires_at FROM budget_overrides").
+			WithArgs(userID).
+			WillReturnRows(rows)
+
+		result, err := store.GetActiveOverride(context.Background(), userID)
+		require.NoError(t, err)
+		assert.NotNil(t, result)
+		assert.Equal(t, overrideUSD, result.OverrideUSD)
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("returns nil when no active override", func(t *testing.T) {
+		mock.ExpectQuery("SELECT override_usd, expires_at FROM budget_overrides").
+			WithArgs(userID).
+			WillReturnError(pgx.ErrNoRows)
+
+		result, err := store.GetActiveOverride(context.Background(), userID)
+		require.NoError(t, err)
+		assert.Nil(t, result)
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+}
+
+func TestUsageStore_Record_SnapshotsWorkspaceMetadata(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	require.NoError(t, err)
+	defer mock.Close()
+
+	store := &Store{pool: mock}
+	userID := uuid.New()
+	workspaceID := uuid.New()
+	providerID := uuid.New()
+	inputRate := 0.00001
+	outputRate := 0.00002
+
+	mock.ExpectQuery("SELECT (.+) FROM provider_models").
+		WithArgs("TestProvider", "gpt-4o").
+		WillReturnRows(pgxmock.NewRows([]string{"cost_per_input_token", "cost_per_output_token", "id"}).
+			AddRow(&inputRate, &outputRate, providerID))
+
+	costCenter := "ENG-2026-AI"
+	mock.ExpectQuery("SELECT ws.name, COALESCE").
+		WithArgs(userID, workspaceID).
+		WillReturnRows(pgxmock.NewRows([]string{"name", "cost_center"}).
+			AddRow("Engineering", &costCenter))
+
+	mock.ExpectExec("INSERT INTO token_usage").
+		WithArgs(
+			userID,
+			&workspaceID,
+			&workspaceID,
+			"Engineering",
+			providerID,
+			"gpt-4o",
+			pgxmock.AnyArg(),
+			pgxmock.AnyArg(),
+			100,
+			200,
+			0.005,
+			&costCenter,
+		).
+		WillReturnResult(pgxmock.NewResult("INSERT", 1))
+
+	err = store.Record(context.Background(), userID, &workspaceID, "TestProvider", "gpt-4o", uuid.New(), uuid.New(), 100, 200)
+	require.NoError(t, err)
+}
+
+func TestUsageStore_Record_UsesUserDefaultCostCenterForPersonalChats(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	require.NoError(t, err)
+	defer mock.Close()
+
+	store := &Store{pool: mock}
+	userID := uuid.New()
+	providerID := uuid.New()
+	inputRate := 0.0
+	outputRate := 0.0
+
+	mock.ExpectQuery("SELECT (.+) FROM provider_models (.+) WHERE pm.model_id").
+		WithArgs("tinyllama:latest").
+		WillReturnRows(pgxmock.NewRows([]string{"cost_per_input_token", "cost_per_output_token", "id"}).
+			AddRow(&inputRate, &outputRate, providerID))
+
+	userCostCenter := "USER-OPS"
+	mock.ExpectQuery("SELECT NULLIF\\(BTRIM\\(default_cost_center\\), ''\\)").
+		WithArgs(userID).
+		WillReturnRows(pgxmock.NewRows([]string{"default_cost_center"}).
+			AddRow(&userCostCenter))
+
+	var nilWorkspaceID *uuid.UUID
+	mock.ExpectExec("INSERT INTO token_usage").
+		WithArgs(
+			userID,
+			nilWorkspaceID,
+			nilWorkspaceID,
+			"Personal",
+			providerID,
+			"tinyllama:latest",
+			pgxmock.AnyArg(),
+			pgxmock.AnyArg(),
+			10,
+			20,
+			0.0,
+			&userCostCenter,
+		).
+		WillReturnResult(pgxmock.NewResult("INSERT", 1))
+
+	err = store.Record(context.Background(), userID, nil, "", "tinyllama:latest", uuid.New(), uuid.New(), 10, 20)
+	require.NoError(t, err)
+}
+
+func TestUsageStore_ValidatePricing_ReturnsErrorWhenRatesMissing(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	require.NoError(t, err)
+	defer mock.Close()
+
+	store := &Store{pool: mock}
+
+	mock.ExpectQuery("SELECT (.+) FROM provider_models").
+		WithArgs("openai", "gpt-4o").
+		WillReturnRows(pgxmock.NewRows([]string{"cost_per_input_token", "cost_per_output_token", "id"}).
+			AddRow(nil, nil, uuid.New()))
+
+	err = store.ValidatePricing(context.Background(), "openai/gpt-4o")
+	require.ErrorIs(t, err, ErrPricingNotConfigured)
+}
+

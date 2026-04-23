@@ -7,13 +7,18 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/mozilla-ai/any-llm-go/providers"
 	"github.com/redhat/chatplatform/internal/audit"
 	"github.com/redhat/chatplatform/internal/auth"
+	mcpPkg "github.com/redhat/chatplatform/internal/mcp"
+	"github.com/redhat/chatplatform/internal/mcpctrl"
 	"github.com/redhat/chatplatform/internal/platform/llm"
 	providerPkg "github.com/redhat/chatplatform/internal/platform/provider"
 	"github.com/redhat/chatplatform/internal/rebac"
@@ -23,8 +28,22 @@ import (
 
 // UsageRecorder records token usage for cost tracking
 type UsageRecorder interface {
-	Record(ctx context.Context, userID uuid.UUID, workspaceID *uuid.UUID, providerName, modelID string, conversationID, messageID uuid.UUID, inputTokens, outputTokens int, costCenter string) error
+	Record(ctx context.Context, userID uuid.UUID, workspaceID *uuid.UUID, providerName, modelID string, conversationID, messageID uuid.UUID, inputTokens, outputTokens int) error
+	ValidatePricing(ctx context.Context, fullModelID string) error
 	GetUserBudget(ctx context.Context, userID uuid.UUID) (budget *float64, resetDay int, currentSpend float64, err error)
+	GetActiveOverrideAmount(ctx context.Context, userID uuid.UUID) (overrideUSD *float64, err error)
+}
+
+// DeletedMessageResult contains deleted message data with context for admin review
+type DeletedMessageResult struct {
+	ID                uuid.UUID `json:"id"`
+	ConversationID    uuid.UUID `json:"conversation_id"`
+	ConversationTitle string    `json:"conversation_title"`
+	Role              string    `json:"role"`
+	Content           string    `json:"content"`
+	ModelID           *string   `json:"model_id,omitempty"`
+	DeletedAt         string    `json:"deleted_at"`
+	UserEmail         string    `json:"user_email"`
 }
 
 // MessageStoreInterface defines message store methods
@@ -34,6 +53,12 @@ type MessageStoreInterface interface {
 	BelongsToConversation(ctx context.Context, messageID, conversationID uuid.UUID) (bool, error)
 	SoftDelete(ctx context.Context, id uuid.UUID) error
 	GetConversationUsage(ctx context.Context, conversationID uuid.UUID) (int, error)
+	ListDeletedMessages(ctx context.Context, limit, offset int) ([]DeletedMessageResult, int, error)
+}
+
+// DocumentStoreInterface defines document store methods needed by message handler
+type DocumentStoreInterface interface {
+	GetByID(ctx context.Context, id uuid.UUID) (*models.Document, error)
 }
 
 // AttachmentStoreInterface defines attachment store methods
@@ -53,6 +78,12 @@ type MessageHandler struct {
 	limitGetter LimitGetter
 	attStore    AttachmentStoreInterface
 	usageStore  UsageRecorder
+	uploadDir   string
+	resizeCache sync.Map // map[string]string - caches resized image data URLs
+	mcpStore    *mcpctrl.Store
+	mcpFactory  *mcpPkg.SessionFactory
+	docScopeStore *DocumentScopeStore
+	docStore    DocumentStoreInterface
 }
 
 // NewMessageHandler creates a new message handler
@@ -79,10 +110,42 @@ func (h *MessageHandler) WithUsageStore(store UsageRecorder) *MessageHandler {
 	return h
 }
 
+// WithUploadDir sets the upload directory for reading image attachments
+func (h *MessageHandler) WithUploadDir(dir string) *MessageHandler {
+	h.uploadDir = dir
+	return h
+}
+
+// WithMCPStore sets the MCP store for tool routing queries
+func (h *MessageHandler) WithMCPStore(store *mcpctrl.Store) *MessageHandler {
+	h.mcpStore = store
+	return h
+}
+
+// WithMCPSessionFactory sets the MCP session factory for tool execution
+func (h *MessageHandler) WithMCPSessionFactory(factory *mcpPkg.SessionFactory) *MessageHandler {
+	h.mcpFactory = factory
+	return h
+}
+
+// WithDocumentScopeStore sets the store for focused document scope persistence
+func (h *MessageHandler) WithDocumentScopeStore(store *DocumentScopeStore) *MessageHandler {
+	h.docScopeStore = store
+	return h
+}
+
+// WithDocumentStore sets the document store for focused doc validation
+func (h *MessageHandler) WithDocumentStore(store DocumentStoreInterface) *MessageHandler {
+	h.docStore = store
+	return h
+}
+
 // SendMessageRequest is the request body for sending a message
 type SendMessageRequest struct {
-	Content       string   `json:"content"`
-	AttachmentIDs []string `json:"attachment_ids,omitempty"`
+	Content              string   `json:"content"`
+	AttachmentIDs        []string `json:"attachment_ids,omitempty"`
+	FocusedDocumentIDs   []string `json:"focused_document_ids,omitempty"`
+	IncludeImageHistory  *bool    `json:"include_image_history,omitempty"`
 }
 
 // HandleSendMessage handles POST /conversations/{id}/messages
@@ -132,6 +195,14 @@ func (h *MessageHandler) HandleSendMessage(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	// Validate pricing before provider calls (prevents unpriced model usage)
+	if h.usageStore != nil {
+		if err := h.usageStore.ValidatePricing(r.Context(), conv.ModelID); err != nil {
+			api.WriteError(w, http.StatusFailedDependency, "MODEL_PRICING_UNCONFIGURED", "model pricing is not configured")
+			return
+		}
+	}
+
 	// Check registry availability before saving if streaming is requested
 	isStreaming := r.Header.Get("Accept") == "text/event-stream"
 	if isStreaming && h.registry == nil {
@@ -158,6 +229,32 @@ func (h *MessageHandler) HandleSendMessage(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
+	// Validate focused document IDs if provided
+	var focusedDocIDs []uuid.UUID
+	if len(req.FocusedDocumentIDs) > 0 && h.docStore != nil {
+		for _, idStr := range req.FocusedDocumentIDs {
+			docID, err := uuid.Parse(idStr)
+			if err != nil {
+				api.WriteError(w, http.StatusBadRequest, "INVALID_DOCUMENT_ID", "invalid document ID format")
+				return
+			}
+			doc, err := h.docStore.GetByID(r.Context(), docID)
+			if err != nil || doc == nil {
+				api.WriteError(w, http.StatusBadRequest, "INVALID_DOCUMENT", "document not found")
+				return
+			}
+			if doc.Status != "ready" {
+				api.WriteError(w, http.StatusBadRequest, "DOCUMENT_NOT_READY", "document is not ready for retrieval")
+				return
+			}
+			if conv.WorkspaceID == nil || doc.WorkspaceID != *conv.WorkspaceID {
+				api.WriteError(w, http.StatusBadRequest, "DOCUMENT_WORKSPACE_MISMATCH", "document does not belong to conversation workspace")
+				return
+			}
+			focusedDocIDs = append(focusedDocIDs, docID)
+		}
+	}
+
 	// Save user message
 	userMsg := &models.Message{
 		ConversationID: convID,
@@ -168,6 +265,15 @@ func (h *MessageHandler) HandleSendMessage(w http.ResponseWriter, r *http.Reques
 		slog.Error("save user message failed", "error", err)
 		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to save message")
 		return
+	}
+
+	// Persist focused document scopes — required for regeneration to preserve scope
+	if len(focusedDocIDs) > 0 && h.docScopeStore != nil {
+		if err := h.docScopeStore.Save(r.Context(), userMsg.ID, focusedDocIDs); err != nil {
+			slog.Error("save document scopes failed", "error", err)
+			api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to save document scope")
+			return
+		}
 	}
 
 	// Link attachments to this message
@@ -227,9 +333,13 @@ func (h *MessageHandler) HandleSendMessage(w http.ResponseWriter, r *http.Reques
 		})
 	}
 
-	// Inject RAG context from workspace documents
+	// Inject RAG context from workspace documents (scoped to focused docs if provided)
 	if conv.WorkspaceID != nil && h.ragClient != nil {
-		ragMsgs, err := BuildRAGContext(r.Context(), h.ragClient, req.Content, conv.WorkspaceID.String())
+		var focusedDocIDStrs []string
+		for _, id := range focusedDocIDs {
+			focusedDocIDStrs = append(focusedDocIDStrs, id.String())
+		}
+		ragMsgs, err := BuildRAGContext(r.Context(), h.ragClient, req.Content, conv.WorkspaceID.String(), focusedDocIDStrs)
 		if err != nil {
 			slog.Warn("RAG context retrieval failed", "error", err)
 		} else if len(ragMsgs) > 0 {
@@ -254,17 +364,52 @@ func (h *MessageHandler) HandleSendMessage(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
+	// Default to including image history unless explicitly disabled
+	includeImageHistory := true
+	if req.IncludeImageHistory != nil {
+		includeImageHistory = *req.IncludeImageHistory
+	}
+
 	for _, msg := range history {
 		content := msg.Content
+		var imageParts []providers.ContentPart
 
-		// Augment content with attachment text for messages with full-mode attachments
+		// Augment content with attachments
 		if h.attStore != nil && msg.Role == "user" {
 			atts, err := h.attStore.ListByMessage(r.Context(), msg.ID)
 			if err == nil && len(atts) > 0 {
 				var attachmentContext []string
 				for _, att := range atts {
+					// Text attachments: prepend extracted content as before
 					if att.Mode == "full" && att.ExtractedContent != nil && *att.ExtractedContent != "" {
 						attachmentContext = append(attachmentContext, fmt.Sprintf("[Attachment: %s]\n%s", att.Filename, *att.ExtractedContent))
+					}
+
+					// Image attachments: build ContentPart (if history enabled or current message)
+					if att.Category == "image" && h.uploadDir != "" {
+						// Skip historical images if toggle is off
+						if !includeImageHistory && msg.ID != userMsg.ID {
+							continue
+						}
+
+						// Check cache first
+						cacheKey := att.StoragePath
+						var dataURL string
+						if cached, ok := h.resizeCache.Load(cacheKey); ok {
+							dataURL = cached.(string)
+						} else {
+							var err error
+							dataURL, err = ReadImageAsDataURL(filepath.Join(h.uploadDir, att.StoragePath), 2048)
+							if err != nil {
+								slog.Warn("skip image attachment", "error", err, "filename", att.Filename, "message_id", msg.ID)
+								continue
+							}
+							h.resizeCache.Store(cacheKey, dataURL)
+						}
+						imageParts = append(imageParts, providers.ContentPart{
+							Type:     "image_url",
+							ImageURL: &providers.ImageURL{URL: dataURL},
+						})
 					}
 				}
 				if len(attachmentContext) > 0 {
@@ -273,10 +418,20 @@ func (h *MessageHandler) HandleSendMessage(w http.ResponseWriter, r *http.Reques
 			}
 		}
 
-		llmMessages = append(llmMessages, providers.Message{
-			Role:    msg.Role,
-			Content: content,
-		})
+		// Build message: use ContentPart if images present, otherwise plain string
+		if len(imageParts) > 0 {
+			parts := []providers.ContentPart{{Type: "text", Text: content}}
+			parts = append(parts, imageParts...)
+			llmMessages = append(llmMessages, providers.Message{
+				Role:    msg.Role,
+				Content: parts,
+			})
+		} else {
+			llmMessages = append(llmMessages, providers.Message{
+				Role:    msg.Role,
+				Content: content,
+			})
+		}
 	}
 
 	// Get provider for this model
@@ -293,8 +448,29 @@ func (h *MessageHandler) HandleSendMessage(w http.ResponseWriter, r *http.Reques
 		Messages: llmMessages,
 	}
 
-	// Start streaming
-	chunks, errs := provider.CompletionStream(r.Context(), params)
+	// MCP tool discovery — add tools to params if model supports them
+	var toolRouting map[string]mcpctrl.ToolRouting
+	if h.mcpStore != nil && h.mcpFactory != nil {
+		tools, routing, err := h.mcpStore.GetToolsForConversation(r.Context(), conv.ModelID, conv.WorkspaceID)
+		if err != nil {
+			slog.Warn("MCP tool discovery failed, proceeding without tools", "error", err)
+		} else if len(tools) > 0 {
+			// Convert mcpctrl.Tool to providers.Tool
+			providerTools := make([]providers.Tool, 0, len(tools))
+			for _, t := range tools {
+				providerTools = append(providerTools, providers.Tool{
+					Type: t.Type,
+					Function: providers.Function{
+						Name:        t.Function.Name,
+						Description: t.Function.Description,
+						Parameters:  t.Function.Parameters,
+					},
+				})
+			}
+			params.Tools = providerTools
+			toolRouting = routing
+		}
+	}
 
 	// Commit to SSE response
 	sse, err := NewSSEWriter(w)
@@ -314,32 +490,81 @@ func (h *MessageHandler) HandleSendMessage(w http.ResponseWriter, r *http.Reques
 	var finalModel string
 	var promptTokens, completionTokens, totalTokens int
 
-	// Consume chunks from any-llm-go provider
-	for chunk := range chunks {
-		if len(chunk.Choices) > 0 && chunk.Choices[0].Delta.Content != "" {
-			content := chunk.Choices[0].Delta.Content
-			fullContent += content
-			if err := sse.WriteToken(content); err != nil {
-				slog.Error("write SSE token failed", "error", err)
-				return
+	// Use tool-call loop if MCP tools are available
+	if len(toolRouting) > 0 && h.mcpFactory != nil {
+		userToken := auth.AccessTokenFromContext(r.Context())
+
+		// Build server defs map for tool execution
+		serverDefs := make(map[uuid.UUID]interface{})
+		for _, rt := range toolRouting {
+			if _, exists := serverDefs[rt.ServerID]; !exists {
+				def, err := h.mcpStore.GetByID(r.Context(), rt.ServerID)
+				if err == nil && def != nil {
+					serverDefs[rt.ServerID] = def
+				}
 			}
 		}
 
-		if chunk.Model != "" {
-			finalModel = chunk.Model
-		}
-		if chunk.Usage != nil {
-			promptTokens = chunk.Usage.PromptTokens
-			completionTokens = chunk.Usage.CompletionTokens
-			totalTokens = chunk.Usage.TotalTokens
-		}
-	}
+		loopSSE := &toolLoopSSEAdapter{sse: sse}
+		loopFactory := &toolLoopFactoryAdapter{factory: h.mcpFactory}
 
-	// Check for stream errors
-	if err := <-errs; err != nil {
-		slog.Error("stream error", "error", err)
-		sse.WriteError("STREAM_ERROR", err.Error())
-		return
+		loopParams := mcpPkg.StreamWithToolLoopParams{
+			Provider:        provider,
+			Params:          params,
+			SSE:             loopSSE,
+			SessionFactory:  loopFactory,
+			ToolRouting:     toolRouting,
+			ServerDefs:      serverDefs,
+			UserAccessToken: userToken,
+			MaxIterations:   10,
+			MaxToolTokens:   32000, // Safe default
+			Checker:         h.checker,
+			UserID:          user.ID,
+		}
+
+		content, model, usage, err := mcpPkg.StreamWithToolLoop(r.Context(), loopParams)
+		if err != nil {
+			slog.Error("tool loop error", "error", err)
+			sse.WriteError("STREAM_ERROR", err.Error())
+			return
+		}
+
+		fullContent = content
+		finalModel = model
+		if usage != nil {
+			promptTokens = usage.PromptTokens
+			completionTokens = usage.CompletionTokens
+			totalTokens = usage.TotalTokens
+		}
+	} else {
+		// Standard streaming without tools
+		chunks, errs := provider.CompletionStream(r.Context(), params)
+
+		for chunk := range chunks {
+			if len(chunk.Choices) > 0 && chunk.Choices[0].Delta.Content != "" {
+				content := chunk.Choices[0].Delta.Content
+				fullContent += content
+				if err := sse.WriteToken(content); err != nil {
+					slog.Error("write SSE token failed", "error", err)
+					return
+				}
+			}
+
+			if chunk.Model != "" {
+				finalModel = chunk.Model
+			}
+			if chunk.Usage != nil {
+				promptTokens = chunk.Usage.PromptTokens
+				completionTokens = chunk.Usage.CompletionTokens
+				totalTokens = chunk.Usage.TotalTokens
+			}
+		}
+
+		if err := <-errs; err != nil {
+			slog.Error("stream error", "error", err)
+			sse.WriteError("STREAM_ERROR", err.Error())
+			return
+		}
 	}
 
 	// Send done event
@@ -354,12 +579,16 @@ func (h *MessageHandler) HandleSendMessage(w http.ResponseWriter, r *http.Reques
 	}
 
 	// Save assistant message
+	var tokenCountPtr *int
+	if totalTokens > 0 {
+		tokenCountPtr = &totalTokens
+	}
 	assistantMsg := &models.Message{
 		ConversationID: convID,
 		Role:           "assistant",
 		Content:        fullContent,
 		ModelID:        finalModel,
-		TokenCount:     &totalTokens,
+		TokenCount:     tokenCountPtr,
 	}
 	if err := h.msgStore.Create(r.Context(), assistantMsg); err != nil {
 		slog.Error("save assistant message failed", "error", err)
@@ -367,9 +596,8 @@ func (h *MessageHandler) HandleSendMessage(w http.ResponseWriter, r *http.Reques
 
 	// Record token usage for cost tracking
 	if h.usageStore != nil && user != nil {
-		// Log error if provider returned zero tokens - indicates cost tracking bypass
 		if promptTokens == 0 && completionTokens == 0 {
-			slog.Error("provider returned zero tokens - cost tracking bypassed", "provider_model", finalModel, "user", user.ID, "message", assistantMsg.ID)
+			slog.Warn("provider returned zero tokens - cost tracking may be inaccurate", "provider_model", finalModel, "user", user.ID, "message", assistantMsg.ID)
 		}
 		recordUsage(r.Context(), h.usageStore, user.ID, conv, assistantMsg.ID, promptTokens, completionTokens, finalModel)
 	}
@@ -622,6 +850,38 @@ func parseModelID(fullID string) string {
 	return fullID
 }
 
+// HandleListDeletedMessages returns soft-deleted messages for admin compliance review
+func (h *MessageHandler) HandleListDeletedMessages(w http.ResponseWriter, r *http.Request) {
+	// Admin-only access enforced by middleware (admin.AdminOnly)
+
+	// Parse pagination params
+	limit := 50
+	offset := 0
+	if limitStr := r.URL.Query().Get("limit"); limitStr != "" {
+		if parsed, err := strconv.Atoi(limitStr); err == nil && parsed > 0 && parsed <= 200 {
+			limit = parsed
+		}
+	}
+	if offsetStr := r.URL.Query().Get("offset"); offsetStr != "" {
+		if parsed, err := strconv.Atoi(offsetStr); err == nil && parsed >= 0 {
+			offset = parsed
+		}
+	}
+
+	// Query deleted messages
+	messages, total, err := h.msgStore.ListDeletedMessages(r.Context(), limit, offset)
+	if err != nil {
+		slog.Error("list deleted messages failed", "error", err)
+		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to list deleted messages")
+		return
+	}
+
+	api.WriteJSON(w, http.StatusOK, map[string]interface{}{
+		"messages": messages,
+		"total":    total,
+	})
+}
+
 // RegenerateRequest is the request body for message regeneration
 type RegenerateRequest struct {
 	ModelID string `json:"model_id,omitempty"`
@@ -675,6 +935,14 @@ func (h *MessageHandler) HandleRegenerateMessage(w http.ResponseWriter, r *http.
 		targetModel = req.ModelID
 	}
 
+	// Validate pricing before provider calls (prevents unpriced model usage)
+	if h.usageStore != nil {
+		if err := h.usageStore.ValidatePricing(r.Context(), targetModel); err != nil {
+			api.WriteError(w, http.StatusFailedDependency, "MODEL_PRICING_UNCONFIGURED", "model pricing is not configured")
+			return
+		}
+	}
+
 	// Check registry availability
 	if h.registry == nil {
 		api.WriteError(w, http.StatusServiceUnavailable, "PROVIDER_UNAVAILABLE", "provider registry not available")
@@ -724,16 +992,30 @@ func (h *MessageHandler) HandleRegenerateMessage(w http.ResponseWriter, r *http.
 
 	// Inject RAG context from workspace documents
 	if conv.WorkspaceID != nil && h.ragClient != nil {
-		// Get content from the last user message for RAG query
+		// Get content and focused doc scope from the last user message for RAG query
 		var lastUserContent string
+		var lastUserMsgID uuid.UUID
 		for i := len(history) - 1; i >= 0; i-- {
 			if history[i].Role == "user" {
 				lastUserContent = history[i].Content
+				lastUserMsgID = history[i].ID
 				break
 			}
 		}
 		if lastUserContent != "" {
-			ragMsgs, err := BuildRAGContext(r.Context(), h.ragClient, lastUserContent, conv.WorkspaceID.String())
+			// Load focused document scope from the original message
+			var regenFocusedDocIDs []string
+			if h.docScopeStore != nil {
+				scopeIDs, err := h.docScopeStore.GetByMessage(r.Context(), lastUserMsgID)
+				if err != nil {
+					slog.Warn("load document scopes failed", "error", err)
+				} else {
+					for _, id := range scopeIDs {
+						regenFocusedDocIDs = append(regenFocusedDocIDs, id.String())
+					}
+				}
+			}
+			ragMsgs, err := BuildRAGContext(r.Context(), h.ragClient, lastUserContent, conv.WorkspaceID.String(), regenFocusedDocIDs)
 			if err != nil {
 				slog.Warn("RAG context retrieval failed", "error", err)
 			} else if len(ragMsgs) > 0 {
@@ -742,18 +1024,41 @@ func (h *MessageHandler) HandleRegenerateMessage(w http.ResponseWriter, r *http.
 		}
 	}
 
-	// Add message history
+	// Add message history (regenerate always includes all images)
 	for _, msg := range history {
 		content := msg.Content
+		var imageParts []providers.ContentPart
 
-		// Augment with full-mode attachment content
+		// Augment with attachments
 		if h.attStore != nil && msg.Role == "user" {
 			atts, err := h.attStore.ListByMessage(r.Context(), msg.ID)
 			if err == nil && len(atts) > 0 {
 				var attachmentContext []string
 				for _, att := range atts {
+					// Text attachments
 					if att.Mode == "full" && att.ExtractedContent != nil && *att.ExtractedContent != "" {
 						attachmentContext = append(attachmentContext, fmt.Sprintf("[Attachment: %s]\n%s", att.Filename, *att.ExtractedContent))
+					}
+
+					// Image attachments (always include for regenerate)
+					if att.Category == "image" && h.uploadDir != "" {
+						cacheKey := att.StoragePath
+						var dataURL string
+						if cached, ok := h.resizeCache.Load(cacheKey); ok {
+							dataURL = cached.(string)
+						} else {
+							var err error
+							dataURL, err = ReadImageAsDataURL(filepath.Join(h.uploadDir, att.StoragePath), 2048)
+							if err != nil {
+								slog.Warn("skip image attachment", "error", err, "filename", att.Filename, "message_id", msg.ID)
+								continue
+							}
+							h.resizeCache.Store(cacheKey, dataURL)
+						}
+						imageParts = append(imageParts, providers.ContentPart{
+							Type:     "image_url",
+							ImageURL: &providers.ImageURL{URL: dataURL},
+						})
 					}
 				}
 				if len(attachmentContext) > 0 {
@@ -762,10 +1067,20 @@ func (h *MessageHandler) HandleRegenerateMessage(w http.ResponseWriter, r *http.
 			}
 		}
 
-		llmMessages = append(llmMessages, providers.Message{
-			Role:    msg.Role,
-			Content: content,
-		})
+		// Build message: use ContentPart if images present, otherwise plain string
+		if len(imageParts) > 0 {
+			parts := []providers.ContentPart{{Type: "text", Text: content}}
+			parts = append(parts, imageParts...)
+			llmMessages = append(llmMessages, providers.Message{
+				Role:    msg.Role,
+				Content: parts,
+			})
+		} else {
+			llmMessages = append(llmMessages, providers.Message{
+				Role:    msg.Role,
+				Content: content,
+			})
+		}
 	}
 
 	// Get provider for target model
@@ -782,8 +1097,28 @@ func (h *MessageHandler) HandleRegenerateMessage(w http.ResponseWriter, r *http.
 		Messages: llmMessages,
 	}
 
-	// Start streaming
-	chunks, errs := provider.CompletionStream(r.Context(), params)
+	// MCP tool discovery for regeneration
+	var regenToolRouting map[string]mcpctrl.ToolRouting
+	if h.mcpStore != nil && h.mcpFactory != nil {
+		tools, routing, err := h.mcpStore.GetToolsForConversation(r.Context(), targetModel, conv.WorkspaceID)
+		if err != nil {
+			slog.Warn("MCP tool discovery failed during regeneration", "error", err)
+		} else if len(tools) > 0 {
+			providerTools := make([]providers.Tool, 0, len(tools))
+			for _, t := range tools {
+				providerTools = append(providerTools, providers.Tool{
+					Type: t.Type,
+					Function: providers.Function{
+						Name:        t.Function.Name,
+						Description: t.Function.Description,
+						Parameters:  t.Function.Parameters,
+					},
+				})
+			}
+			params.Tools = providerTools
+			regenToolRouting = routing
+		}
+	}
 
 	// Commit to SSE response
 	sse, err := NewSSEWriter(w)
@@ -803,32 +1138,80 @@ func (h *MessageHandler) HandleRegenerateMessage(w http.ResponseWriter, r *http.
 	var finalModel string
 	var promptTokens, completionTokens, totalTokens int
 
-	// Consume chunks
-	for chunk := range chunks {
-		if len(chunk.Choices) > 0 && chunk.Choices[0].Delta.Content != "" {
-			content := chunk.Choices[0].Delta.Content
-			fullContent += content
-			if err := sse.WriteToken(content); err != nil {
-				slog.Error("write SSE token failed", "error", err)
-				return
+	// Use tool-call loop if MCP tools are available
+	if len(regenToolRouting) > 0 && h.mcpFactory != nil {
+		userToken := auth.AccessTokenFromContext(r.Context())
+
+		serverDefs := make(map[uuid.UUID]interface{})
+		for _, rt := range regenToolRouting {
+			if _, exists := serverDefs[rt.ServerID]; !exists {
+				def, err := h.mcpStore.GetByID(r.Context(), rt.ServerID)
+				if err == nil && def != nil {
+					serverDefs[rt.ServerID] = def
+				}
 			}
 		}
 
-		if chunk.Model != "" {
-			finalModel = chunk.Model
-		}
-		if chunk.Usage != nil {
-			promptTokens = chunk.Usage.PromptTokens
-			completionTokens = chunk.Usage.CompletionTokens
-			totalTokens = chunk.Usage.TotalTokens
-		}
-	}
+		loopSSE := &toolLoopSSEAdapter{sse: sse}
+		loopFactory := &toolLoopFactoryAdapter{factory: h.mcpFactory}
 
-	// Check for stream errors
-	if err := <-errs; err != nil {
-		slog.Error("stream error", "error", err)
-		sse.WriteError("STREAM_ERROR", err.Error())
-		return
+		loopParams := mcpPkg.StreamWithToolLoopParams{
+			Provider:        provider,
+			Params:          params,
+			SSE:             loopSSE,
+			SessionFactory:  loopFactory,
+			ToolRouting:     regenToolRouting,
+			ServerDefs:      serverDefs,
+			UserAccessToken: userToken,
+			MaxIterations:   10,
+			MaxToolTokens:   32000,
+			Checker:         h.checker,
+			UserID:          user.ID,
+		}
+
+		content, model, usage, err := mcpPkg.StreamWithToolLoop(r.Context(), loopParams)
+		if err != nil {
+			slog.Error("tool loop error during regeneration", "error", err)
+			sse.WriteError("STREAM_ERROR", err.Error())
+			return
+		}
+
+		fullContent = content
+		finalModel = model
+		if usage != nil {
+			promptTokens = usage.PromptTokens
+			completionTokens = usage.CompletionTokens
+			totalTokens = usage.TotalTokens
+		}
+	} else {
+		// Standard streaming without tools
+		chunks, errs := provider.CompletionStream(r.Context(), params)
+
+		for chunk := range chunks {
+			if len(chunk.Choices) > 0 && chunk.Choices[0].Delta.Content != "" {
+				content := chunk.Choices[0].Delta.Content
+				fullContent += content
+				if err := sse.WriteToken(content); err != nil {
+					slog.Error("write SSE token failed", "error", err)
+					return
+				}
+			}
+
+			if chunk.Model != "" {
+				finalModel = chunk.Model
+			}
+			if chunk.Usage != nil {
+				promptTokens = chunk.Usage.PromptTokens
+				completionTokens = chunk.Usage.CompletionTokens
+				totalTokens = chunk.Usage.TotalTokens
+			}
+		}
+
+		if err := <-errs; err != nil {
+			slog.Error("stream error", "error", err)
+			sse.WriteError("STREAM_ERROR", err.Error())
+			return
+		}
 	}
 
 	// Send done event
@@ -843,12 +1226,16 @@ func (h *MessageHandler) HandleRegenerateMessage(w http.ResponseWriter, r *http.
 	}
 
 	// Save new assistant message
+	var regenTokenCountPtr *int
+	if totalTokens > 0 {
+		regenTokenCountPtr = &totalTokens
+	}
 	assistantMsg := &models.Message{
 		ConversationID: convID,
 		Role:           "assistant",
 		Content:        fullContent,
 		ModelID:        finalModel,
-		TokenCount:     &totalTokens,
+		TokenCount:     regenTokenCountPtr,
 	}
 	if err := h.msgStore.Create(r.Context(), assistantMsg); err != nil {
 		slog.Error("save assistant message failed", "error", err)
@@ -856,9 +1243,8 @@ func (h *MessageHandler) HandleRegenerateMessage(w http.ResponseWriter, r *http.
 
 	// Record token usage for cost tracking
 	if h.usageStore != nil && user != nil {
-		// Log error if provider returned zero tokens - indicates cost tracking bypass
 		if promptTokens == 0 && completionTokens == 0 {
-			slog.Error("provider returned zero tokens - cost tracking bypassed", "provider_model", finalModel, "user", user.ID, "message", assistantMsg.ID)
+			slog.Warn("provider returned zero tokens - cost tracking may be inaccurate", "provider_model", finalModel, "user", user.ID, "message", assistantMsg.ID)
 		}
 		recordUsage(r.Context(), h.usageStore, user.ID, conv, assistantMsg.ID, promptTokens, completionTokens, finalModel)
 	}
@@ -882,11 +1268,8 @@ func recordUsage(ctx context.Context, store UsageRecorder, userID uuid.UUID, con
 		modelID = parts[1]
 	}
 
-	// Determine cost center from workspace
-	costCenter := ""
-
-	// Record usage — LookupCostRates falls back to model_id-only lookup
-	if err := store.Record(ctx, userID, conv.WorkspaceID, providerName, modelID, conv.ID, messageID, promptTokens, completionTokens, costCenter); err != nil {
+	// Record usage — attribution is now handled inside Record()
+	if err := store.Record(ctx, userID, conv.WorkspaceID, providerName, modelID, conv.ID, messageID, promptTokens, completionTokens); err != nil {
 		slog.Warn("failed to record usage", "error", err, "provider", providerName, "model", modelID)
 	}
 }
@@ -903,25 +1286,39 @@ func splitModelID(fullModelID string) (providerName, modelID string, err error) 
 // BudgetChecker interface for budget enforcement
 type BudgetChecker interface {
 	GetUserBudget(ctx context.Context, userID uuid.UUID) (budget *float64, resetDay int, currentSpend float64, err error)
+	GetActiveOverrideAmount(ctx context.Context, userID uuid.UUID) (overrideUSD *float64, err error)
 }
 
 // checkUserBudget checks if user has exceeded or is approaching budget limit.
 // Returns (exceeded bool, warningMessage string)
 func checkUserBudget(ctx context.Context, store BudgetChecker, userID uuid.UUID) (exceeded bool, warning string) {
+	// Check for active override first
+	overrideAmount, err := store.GetActiveOverrideAmount(ctx, userID)
+	if err != nil {
+		slog.Warn("failed to check budget override", "user_id", userID, "error", err)
+		// Continue with base budget check on error
+	}
+
 	budget, _, currentSpend, err := store.GetUserBudget(ctx, userID)
 	if err != nil {
 		slog.Warn("failed to check user budget", "user_id", userID, "error", err)
 		return false, ""
 	}
 
-	if budget == nil {
+	// Use override if active, else use base budget
+	effectiveBudget := budget
+	if overrideAmount != nil {
+		effectiveBudget = overrideAmount
+	}
+
+	if effectiveBudget == nil {
 		return false, ""
 	}
-	if *budget <= 0.0 {
+	if *effectiveBudget <= 0.0 {
 		return false, ""
 	}
 
-	threshold := currentSpend / *budget
+	threshold := currentSpend / *effectiveBudget
 
 	if threshold >= 1.0 {
 		return true, ""
@@ -933,6 +1330,48 @@ func checkUserBudget(ctx context.Context, store BudgetChecker, userID uuid.UUID)
 }
 
 // RegisterMessageRoutes mounts message routes on the given router
+// toolLoopSSEAdapter adapts chat.SSEWriter to mcp.SSEWriter interface
+type toolLoopSSEAdapter struct {
+	sse *SSEWriter
+}
+
+func (a *toolLoopSSEAdapter) WriteToken(content string) error          { return a.sse.WriteToken(content) }
+func (a *toolLoopSSEAdapter) WriteDone(event interface{}) error        { return nil } // handled by caller
+func (a *toolLoopSSEAdapter) WriteError(code, message string) error    { return a.sse.WriteError(code, message) }
+func (a *toolLoopSSEAdapter) WriteWarning(message string) error        { return a.sse.WriteWarning(message) }
+func (a *toolLoopSSEAdapter) WriteToolCall(data interface{}) error     { return a.sse.WriteToolCall(data) }
+func (a *toolLoopSSEAdapter) WriteToolResult(data interface{}) error   { return a.sse.WriteToolResult(data) }
+
+// toolLoopFactoryAdapter adapts mcp.SessionFactory to mcp.ToolLoopSessionFactory interface
+type toolLoopFactoryAdapter struct {
+	factory *mcpPkg.SessionFactory
+}
+
+func (a *toolLoopFactoryAdapter) CreateSession(ctx context.Context, serverDef interface{}, userAccessToken string) (mcpPkg.ToolLoopSession, error) {
+	def, ok := serverDef.(*models.MCPServerDefinition)
+	if !ok {
+		return nil, fmt.Errorf("invalid server definition type")
+	}
+	adapter, err := a.factory.CreateSession(ctx, def, userAccessToken)
+	if err != nil {
+		return nil, err
+	}
+	return &toolLoopSessionWrapper{adapter: adapter}, nil
+}
+
+// toolLoopSessionWrapper wraps SessionAdapter to implement ToolLoopSession
+type toolLoopSessionWrapper struct {
+	adapter *mcpPkg.SessionAdapter
+}
+
+func (w *toolLoopSessionWrapper) CallTool(ctx context.Context, name string, args map[string]interface{}) (string, error) {
+	return w.adapter.CallTool(ctx, name, args)
+}
+
+func (w *toolLoopSessionWrapper) Close() error {
+	return w.adapter.Close()
+}
+
 func (h *MessageHandler) RegisterMessageRoutes(r chi.Router) {
 	r.Post("/conversations/{id}/messages", h.HandleSendMessage)
 	r.Post("/conversations/{id}/messages/regenerate", h.HandleRegenerateMessage)
@@ -940,4 +1379,9 @@ func (h *MessageHandler) RegisterMessageRoutes(r chi.Router) {
 	r.Get("/conversations/{id}/messages", h.HandleListMessages)
 	r.Delete("/conversations/{id}/messages/{messageId}", h.HandleDeleteMessage)
 	r.Get("/conversations/{id}/usage", h.HandleGetUsage)
+}
+
+// RegisterAdminMessageRoutes mounts admin message routes
+func (h *MessageHandler) RegisterAdminMessageRoutes(r chi.Router, adminOnly func(http.Handler) http.Handler) {
+	r.With(adminOnly).Get("/admin/messages/deleted", h.HandleListDeletedMessages)
 }

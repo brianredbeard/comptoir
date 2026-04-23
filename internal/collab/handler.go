@@ -23,7 +23,7 @@ type StoreInterface interface {
 	GetByIDs(ctx context.Context, ids []uuid.UUID) ([]*models.Workspace, error)
 	GetPersonalWorkspace(ctx context.Context, userID uuid.UUID) (*models.Workspace, error)
 	Delete(ctx context.Context, id uuid.UUID) error
-	Update(ctx context.Context, id uuid.UUID, name, description string) error
+	Update(ctx context.Context, id uuid.UUID, name, description string, costCenter *string) error
 }
 
 type Handler struct {
@@ -148,8 +148,9 @@ func (h *Handler) HandleUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Name        string `json:"name"`
-		Description string `json:"description"`
+		Name        string  `json:"name"`
+		Description string  `json:"description"`
+		CostCenter  *string `json:"cost_center"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		api.WriteError(w, http.StatusBadRequest, "INVALID_BODY", "invalid request body")
@@ -171,13 +172,17 @@ func (h *Handler) HandleUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if err := h.store.Update(r.Context(), id, req.Name, req.Description); err != nil {
+	if err := h.store.Update(r.Context(), id, req.Name, req.Description, req.CostCenter); err != nil {
 		slog.Error("update workspace failed", "error", err, "workspace_id", id)
 		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to update workspace")
 		return
 	}
 
-	appAudit.LogEvent(r.Context(), user.ID.String(), "user", "workspace.update", "workspace", id.String())
+	appAudit.LogEventWithDetail(r.Context(), user.ID.String(), "user", "workspace.update", "workspace", id.String(), map[string]any{
+		"name":        req.Name,
+		"description": req.Description,
+		"cost_center": req.CostCenter,
+	})
 
 	ws, _ := h.store.GetByID(r.Context(), id)
 	api.WriteJSON(w, http.StatusOK, ws)

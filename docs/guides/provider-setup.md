@@ -66,6 +66,22 @@ After adding a provider, configure which models are available to users:
 - **Display names** — user-friendly names instead of model IDs
 - **Refresh models** — re-discover models without re-entering credentials
 
+## Pricing Requirements For Chargeback
+
+Usage accounting now rejects chat requests for models that do not have explicit pricing configured.
+
+- Set both `cost_per_input_token` and `cost_per_output_token` for every enabled model.
+- Use explicit `0` values for intentionally free or internally hosted models.
+- Blank pricing fields are treated as unconfigured and will block usage.
+
+## Cost Center Precedence
+
+Usage rows derive `cost_center` in this order:
+
+1. Workspace cost center
+2. User default cost center
+3. Unassigned (`NULL`)
+
 ## Credential Storage
 
 Credentials are stored securely:
