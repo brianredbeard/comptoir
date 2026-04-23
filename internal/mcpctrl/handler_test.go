@@ -455,3 +455,45 @@ func TestRegisterRoutes(t *testing.T) {
 		assert.NotEqual(t, 0, w.Code)
 	}
 }
+
+func TestHandler_ListAvailableTools_MissingWorkspaceID(t *testing.T) {
+	store := &mockMCPStore{}
+	handler := NewHandler(store, nil)
+
+	req := httptest.NewRequest("GET", "/mcp/tools", nil)
+	w := httptest.NewRecorder()
+
+	handler.HandleListAvailableTools(w, req)
+
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestHandler_ListAvailableTools_InvalidWorkspaceID(t *testing.T) {
+	store := &mockMCPStore{}
+	handler := NewHandler(store, nil)
+
+	req := httptest.NewRequest("GET", "/mcp/tools?workspace_id=invalid", nil)
+	w := httptest.NewRecorder()
+
+	handler.HandleListAvailableTools(w, req)
+
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestHandler_ListAvailableTools_Success(t *testing.T) {
+	store := &mockMCPStore{}
+	handler := NewHandler(store, nil)
+
+	wsID := uuid.New()
+	req := httptest.NewRequest("GET", "/mcp/tools?workspace_id="+wsID.String(), nil)
+	w := httptest.NewRecorder()
+
+	handler.HandleListAvailableTools(w, req)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+
+	var resp map[string]interface{}
+	err := json.Unmarshal(w.Body.Bytes(), &resp)
+	assert.NoError(t, err)
+	assert.Contains(t, resp, "tools")
+}
