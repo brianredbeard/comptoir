@@ -195,6 +195,19 @@ func (h *Handler) HandleRemoveMember(w http.ResponseWriter, r *http.Request) {
 	wsID := chi.URLParam(r, "id")
 	userID := chi.URLParam(r, "userId")
 
+	// Get subject type from query parameter (defaults to "user" for backward compatibility)
+	subjectType := r.URL.Query().Get("subject_type")
+	if subjectType == "" {
+		subjectType = "user"
+	}
+
+	// Validate subject type
+	validSubjectTypes := map[string]bool{"user": true, "service_account": true}
+	if !validSubjectTypes[subjectType] {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_SUBJECT_TYPE", "subject_type must be user or service_account")
+		return
+	}
+
 	// Check caller has admin or owner permission
 	if h.checker != nil {
 		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
@@ -207,7 +220,7 @@ func (h *Handler) HandleRemoveMember(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		// Remove all roles for this user
+		// Remove all roles for this subject (user or service account)
 		for _, role := range []string{"admin", "editor", "viewer"} {
 			h.checker.WriteRelationships(r.Context(), []rebac.RelationshipUpdate{
 				{
@@ -215,7 +228,7 @@ func (h *Handler) HandleRemoveMember(w http.ResponseWriter, r *http.Request) {
 					ResourceType: "workspace",
 					ResourceID:   wsID,
 					Relation:     role,
-					SubjectType:  "user",
+					SubjectType:  subjectType,
 					SubjectID:    userID,
 				},
 			})

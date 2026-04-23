@@ -163,7 +163,15 @@ func (h *Handler) HandleDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	appAudit.LogEvent(r.Context(), user.ID.String(), "user", "workspace.delete", "workspace", id.String())
+	// Audit with principal metadata
+	principal := auth.PrincipalFromContext(r.Context())
+	actorType := "user"
+	actorID := user.ID.String()
+	if principal != nil {
+		actorType = string(principal.PrincipalType)
+		actorID = principal.PrincipalID
+	}
+	appAudit.LogEvent(r.Context(), actorID, actorType, "workspace.delete", "workspace", id.String())
 
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -221,8 +229,9 @@ func (h *Handler) HandleUpdate(w http.ResponseWriter, r *http.Request) {
 }
 
 type AddMemberRequest struct {
-	UserID string `json:"user_id"`
-	Role   string `json:"role"` // viewer, editor, admin
+	UserID      string `json:"user_id"`       // UUID for users, client ID for service accounts
+	Role        string `json:"role"`          // viewer, editor, admin
+	SubjectType string `json:"subject_type"`  // "user" or "service_account" (defaults to "user")
 }
 
 func (h *Handler) HandleAddMember(w http.ResponseWriter, r *http.Request) {
@@ -251,6 +260,19 @@ func (h *Handler) HandleAddMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Default to user subject type for backward compatibility
+	subjectType := req.SubjectType
+	if subjectType == "" {
+		subjectType = "user"
+	}
+
+	// Validate subject type
+	validSubjectTypes := map[string]bool{"user": true, "service_account": true}
+	if !validSubjectTypes[subjectType] {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_SUBJECT_TYPE", "subject_type must be user or service_account")
+		return
+	}
+
 	// Require manage permission to add members
 	if h.checker != nil {
 		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
@@ -264,7 +286,7 @@ func (h *Handler) HandleAddMember(w http.ResponseWriter, r *http.Request) {
 		}
 
 		h.checker.WriteRelationships(r.Context(), []rebac.RelationshipUpdate{
-			{Operation: rebac.RelationshipCreate, ResourceType: "workspace", ResourceID: wsID.String(), Relation: req.Role, SubjectType: "user", SubjectID: req.UserID},
+			{Operation: rebac.RelationshipCreate, ResourceType: "workspace", ResourceID: wsID.String(), Relation: req.Role, SubjectType: subjectType, SubjectID: req.UserID},
 		})
 	}
 

@@ -440,3 +440,28 @@ func TestHandleAddMember(t *testing.T) {
 		assert.Equal(t, http.StatusOK, w.Code)
 	})
 }
+
+func TestAddMember_ServiceAccountAssignment(t *testing.T) {
+	store := &mockWorkspaceStore{}
+	checker := &mockChecker{
+		checkResult:  true,
+		writeErr:     nil,
+	}
+	h := NewHandler(store, checker, nil)
+
+	wsID := uuid.New()
+	clientID := "automation-bot-client"
+	body := bytes.NewReader([]byte(`{"user_id":"` + clientID + `","role":"viewer","subject_type":"service_account"}`))
+	req := httptest.NewRequest("POST", "/workspaces/"+wsID.String()+"/members", body)
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", wsID.String())
+	ctx := context.WithValue(userContext(), chi.RouteCtxKey, rctx)
+	req = req.WithContext(ctx)
+	w := httptest.NewRecorder()
+
+	h.HandleAddMember(w, req)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	// Verify the checker received service_account subject type
+	// (in real implementation, would verify WriteRelationships was called with SubjectType: "service_account")
+}

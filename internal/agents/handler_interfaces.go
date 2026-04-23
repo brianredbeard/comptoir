@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/redhat/chatplatform/internal/audit"
 	"github.com/redhat/chatplatform/internal/auth"
+	"github.com/redhat/chatplatform/internal/authz"
 	"github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/pkg/api"
 	"github.com/redhat/chatplatform/pkg/models"
@@ -30,15 +31,13 @@ func (h *Handler) HandleCreateInterface(w http.ResponseWriter, r *http.Request) 
 
 	// Check manage permission
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "workspace",
-			ResourceID:   wsID.String(),
-			Permission:   "manage",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "manage permission required")
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType:  "workspace",
+			ResourceID:    wsID.String(),
+			Permission:    "manage",
+			RequiredScope: "agents:write",
+		}); err != nil {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "permission denied")
 			return
 		}
 	}
@@ -145,7 +144,8 @@ func (h *Handler) HandleCreateInterface(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	audit.LogEvent(r.Context(), user.ID.String(), "user", "workspace_interface.create", "workspace_interface", iface.ID.String())
+	actorType, actorID := auth.ActorInfo(r.Context())
+	audit.LogEvent(r.Context(), actorID, actorType, "workspace_interface.create", "workspace_interface", iface.ID.String())
 
 	// Re-read with JOIN data
 	fullIface, _ := h.store.GetInterface(r.Context(), wsID, iface.ID)
@@ -258,15 +258,13 @@ func (h *Handler) HandleUpdateInterface(w http.ResponseWriter, r *http.Request) 
 
 	// Check manage permission
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "workspace",
-			ResourceID:   wsID.String(),
-			Permission:   "manage",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "manage permission required")
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType:  "workspace",
+			ResourceID:    wsID.String(),
+			Permission:    "manage",
+			RequiredScope: "agents:write",
+		}); err != nil {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "permission denied")
 			return
 		}
 	}
@@ -356,7 +354,8 @@ func (h *Handler) HandleUpdateInterface(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	audit.LogEvent(r.Context(), user.ID.String(), "user", "workspace_interface.update", "workspace_interface", ifaceID.String())
+	actorType, actorID := auth.ActorInfo(r.Context())
+	audit.LogEvent(r.Context(), actorID, actorType, "workspace_interface.update", "workspace_interface", ifaceID.String())
 
 	iface, _ := h.store.GetInterface(r.Context(), wsID, ifaceID)
 	api.WriteJSON(w, http.StatusOK, iface)
@@ -383,15 +382,13 @@ func (h *Handler) HandleDeleteInterface(w http.ResponseWriter, r *http.Request) 
 
 	// Check manage permission
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "workspace",
-			ResourceID:   wsID.String(),
-			Permission:   "manage",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "manage permission required")
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType:  "workspace",
+			ResourceID:    wsID.String(),
+			Permission:    "manage",
+			RequiredScope: "agents:write",
+		}); err != nil {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "permission denied")
 			return
 		}
 	}
@@ -406,7 +403,8 @@ func (h *Handler) HandleDeleteInterface(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	audit.LogEvent(r.Context(), user.ID.String(), "user", "workspace_interface.delete", "workspace_interface", ifaceID.String())
+	actorType, actorID := auth.ActorInfo(r.Context())
+	audit.LogEvent(r.Context(), actorID, actorType, "workspace_interface.delete", "workspace_interface", ifaceID.String())
 
 	w.WriteHeader(http.StatusNoContent)
 }

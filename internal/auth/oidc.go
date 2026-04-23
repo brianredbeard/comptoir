@@ -215,15 +215,15 @@ func (p *OIDCAuthProvider) ValidateBearerTokenExtended(ctx context.Context, toke
 		displayName = claims.Email
 	}
 
-	// Detect service account: client_id present without email, or azp == client_id
+	// Detect service account: no email AND client_id/azp present
 	isServiceAccount := false
 	clientID := claims.ClientID
 	if clientID == "" {
 		clientID = claims.Azp
 	}
 
-	// Service account heuristic: no email + client_id present, or subject starts with "service-account-"
-	if (claims.Email == "" && clientID != "") || (clientID != "" && clientID == claims.Azp) {
+	// Service account heuristic: tokens without email are service accounts (user tokens always have email)
+	if claims.Email == "" && clientID != "" {
 		isServiceAccount = true
 	}
 

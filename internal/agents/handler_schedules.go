@@ -9,8 +9,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/redhat/chatplatform/internal/auth"
+	"github.com/redhat/chatplatform/internal/authz"
 	"github.com/redhat/chatplatform/internal/audit"
-	"github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/pkg/api"
 	"github.com/redhat/chatplatform/pkg/models"
 )
@@ -30,15 +30,13 @@ func (h *Handler) HandleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 
 	// Check manage permission on workspace
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "workspace",
-			ResourceID:   wsID.String(),
-			Permission:   "manage",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "manage permission required on workspace")
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType:  "workspace",
+			ResourceID:    wsID.String(),
+			Permission:    "manage",
+			RequiredScope: "agents:write",
+		}); err != nil {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "permission denied")
 			return
 		}
 	}
@@ -86,7 +84,8 @@ func (h *Handler) HandleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	audit.LogEvent(r.Context(), user.ID.String(), "user", "agent_schedule.create", "agent_schedule", schedule.ID.String())
+	actorType, actorID := auth.ActorInfo(r.Context())
+	audit.LogEvent(r.Context(), actorID, actorType, "agent_schedule.create", "agent_schedule", schedule.ID.String())
 
 	api.WriteJSON(w, http.StatusCreated, schedule)
 }
@@ -106,15 +105,13 @@ func (h *Handler) HandleListSchedules(w http.ResponseWriter, r *http.Request) {
 
 	// Check view permission on workspace
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "workspace",
-			ResourceID:   wsID.String(),
-			Permission:   "view",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "view permission required on workspace")
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType:  "workspace",
+			ResourceID:    wsID.String(),
+			Permission:    "view",
+			RequiredScope: "agents:read",
+		}); err != nil {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "permission denied")
 			return
 		}
 	}
@@ -161,15 +158,13 @@ func (h *Handler) HandleGetSchedule(w http.ResponseWriter, r *http.Request) {
 
 	// Check view permission on workspace
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "workspace",
-			ResourceID:   wsID.String(),
-			Permission:   "view",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "view permission required on workspace")
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType:  "workspace",
+			ResourceID:    wsID.String(),
+			Permission:    "view",
+			RequiredScope: "agents:read",
+		}); err != nil {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "permission denied")
 			return
 		}
 	}
@@ -209,15 +204,13 @@ func (h *Handler) HandleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 
 	// Check manage permission on workspace
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "workspace",
-			ResourceID:   wsID.String(),
-			Permission:   "manage",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "manage permission required on workspace")
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType:  "workspace",
+			ResourceID:    wsID.String(),
+			Permission:    "manage",
+			RequiredScope: "agents:write",
+		}); err != nil {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "permission denied")
 			return
 		}
 	}
@@ -248,7 +241,8 @@ func (h *Handler) HandleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	audit.LogEvent(r.Context(), user.ID.String(), "user", "agent_schedule.update", "agent_schedule", schedID.String())
+	actorType, actorID := auth.ActorInfo(r.Context())
+	audit.LogEvent(r.Context(), actorID, actorType, "agent_schedule.update", "agent_schedule", schedID.String())
 
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -274,15 +268,13 @@ func (h *Handler) HandleDeleteSchedule(w http.ResponseWriter, r *http.Request) {
 
 	// Check manage permission on workspace
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "workspace",
-			ResourceID:   wsID.String(),
-			Permission:   "manage",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "manage permission required on workspace")
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType:  "workspace",
+			ResourceID:    wsID.String(),
+			Permission:    "manage",
+			RequiredScope: "agents:write",
+		}); err != nil {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "permission denied")
 			return
 		}
 	}
@@ -297,7 +289,8 @@ func (h *Handler) HandleDeleteSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	audit.LogEvent(r.Context(), user.ID.String(), "user", "agent_schedule.delete", "agent_schedule", schedID.String())
+	actorType, actorID := auth.ActorInfo(r.Context())
+	audit.LogEvent(r.Context(), actorID, actorType, "agent_schedule.delete", "agent_schedule", schedID.String())
 
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -323,15 +316,13 @@ func (h *Handler) HandleEnableSchedule(w http.ResponseWriter, r *http.Request) {
 
 	// Check manage permission on workspace
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "workspace",
-			ResourceID:   wsID.String(),
-			Permission:   "manage",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "manage permission required on workspace")
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType:  "workspace",
+			ResourceID:    wsID.String(),
+			Permission:    "manage",
+			RequiredScope: "agents:write",
+		}); err != nil {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "permission denied")
 			return
 		}
 	}
@@ -346,7 +337,8 @@ func (h *Handler) HandleEnableSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	audit.LogEvent(r.Context(), user.ID.String(), "user", "agent_schedule.enable", "agent_schedule", schedID.String())
+	actorType, actorID := auth.ActorInfo(r.Context())
+	audit.LogEvent(r.Context(), actorID, actorType, "agent_schedule.enable", "agent_schedule", schedID.String())
 
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -372,15 +364,13 @@ func (h *Handler) HandleDisableSchedule(w http.ResponseWriter, r *http.Request) 
 
 	// Check manage permission on workspace
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "workspace",
-			ResourceID:   wsID.String(),
-			Permission:   "manage",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "manage permission required on workspace")
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType:  "workspace",
+			ResourceID:    wsID.String(),
+			Permission:    "manage",
+			RequiredScope: "agents:write",
+		}); err != nil {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "permission denied")
 			return
 		}
 	}
@@ -395,7 +385,8 @@ func (h *Handler) HandleDisableSchedule(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	audit.LogEvent(r.Context(), user.ID.String(), "user", "agent_schedule.disable", "agent_schedule", schedID.String())
+	actorType, actorID := auth.ActorInfo(r.Context())
+	audit.LogEvent(r.Context(), actorID, actorType, "agent_schedule.disable", "agent_schedule", schedID.String())
 
 	w.WriteHeader(http.StatusNoContent)
 }
