@@ -21,6 +21,7 @@ COPY proto/ ./proto/
 # Fix ownership and drop to non-root
 RUN chown -R 1001:0 /app
 USER 1001
+ENV UV_CACHE_DIR=/app/.cache/uv
 
 EXPOSE 50052
 
