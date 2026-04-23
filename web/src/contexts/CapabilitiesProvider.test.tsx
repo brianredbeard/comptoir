@@ -75,27 +75,29 @@ describe('CapabilitiesProvider', () => {
     });
   });
 
-  it.skip('defaults to degraded capabilities after retries fail', async () => {
+  it('shows error banner after retries fail', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+
     server.use(
       http.get('/api/v1/capabilities', () => {
-        return HttpResponse.error();
+        return new HttpResponse(null, { status: 500 });
       })
     );
 
-    const { getByTestId } = render(
+    const { getByText } = render(
       <CapabilitiesProvider>
         <TestComponent />
       </CapabilitiesProvider>
     );
 
-    // Wait for retries to complete and fallback to degraded caps
-    await waitFor(
-      () => {
-        expect(getByTestId('conversations').textContent).toBe('true');
-        expect(getByTestId('collaboration').textContent).toBe('false');
-        expect(getByTestId('admin').textContent).toBe('false');
-      },
-      { timeout: 10000 }
-    );
-  });
+    // Fast-forward through retry delays (2s + 4s from attempt 1)
+    await vi.advanceTimersByTimeAsync(10000);
+
+    // Provider shows error banner instead of children after all retries fail
+    await waitFor(() => {
+      expect(getByText(/Unable to connect to server/i)).toBeInTheDocument();
+    });
+
+    vi.useRealTimers();
+  }, 20000);
 });

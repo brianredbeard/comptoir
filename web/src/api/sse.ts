@@ -14,10 +14,15 @@ export interface SSEErrorEvent {
   message: string;
 }
 
+export interface SSEWarningEvent {
+  message: string;
+}
+
 export type SSEEventHandler = {
   onToken: (event: SSETokenEvent) => void;
   onDone: (event: SSEDoneEvent) => void;
   onError: (event: SSEErrorEvent) => void;
+  onWarning?: (event: SSEWarningEvent) => void;
 };
 
 /**
@@ -86,6 +91,9 @@ export async function regenerateMessage(
               break;
             case 'error':
               handlers.onError(parsed);
+              break;
+            case 'warning':
+              handlers.onWarning?.(parsed);
               break;
           }
         } catch {
@@ -164,6 +172,9 @@ export async function streamMessage(
               break;
             case 'error':
               handlers.onError(parsed);
+              break;
+            case 'warning':
+              handlers.onWarning?.(parsed);
               break;
           }
         } catch {

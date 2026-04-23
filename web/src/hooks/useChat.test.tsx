@@ -19,10 +19,43 @@ describe('useChat', () => {
     vi.mocked(client.api.renameConversation).mockResolvedValue({ title: 'test' });
   });
 
-  it('mocks are set up correctly', () => {
-    expect(mockAddAlert).toBeDefined();
+  it('displays warning alert when SSE warning event received', async () => {
+    vi.mocked(sse.streamMessage).mockImplementation(async (_convId, _content, _attachments, handlers, _signal?) => {
+      handlers.onWarning?.({ message: 'Monthly budget 80% used ($4.00 of $5.00)' });
+      handlers.onDone({
+        model: 'gpt-4',
+        prompt_tokens: 10,
+        completion_tokens: 20,
+        total_tokens: 30,
+      });
+    });
+
+    const { result } = renderHook(() => useChat({ conversationId: 'conv-1' }));
+
+    await result.current.sendMessage('test message');
+
+    await waitFor(() => {
+      expect(mockAddAlert).toHaveBeenCalledWith('warning', 'Monthly budget 80% used ($4.00 of $5.00)');
+    });
   });
 
-  // Tests for onWarning handler removed — SSEEventHandler doesn't have onWarning property
-  // If warning events are needed, add onWarning to SSEEventHandler type in sse.ts and implement
+  it('displays warning alert during regenerate', async () => {
+    vi.mocked(sse.regenerateMessage).mockImplementation(async (_convId, _modelId, handlers, _signal?) => {
+      handlers.onWarning?.({ message: 'Budget warning during regen' });
+      handlers.onDone({
+        model: 'gpt-4',
+        prompt_tokens: 5,
+        completion_tokens: 10,
+        total_tokens: 15,
+      });
+    });
+
+    const { result } = renderHook(() => useChat({ conversationId: 'conv-1' }));
+
+    await result.current.regenerate('gpt-4');
+
+    await waitFor(() => {
+      expect(mockAddAlert).toHaveBeenCalledWith('warning', 'Budget warning during regen');
+    });
+  });
 });

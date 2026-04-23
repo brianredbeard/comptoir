@@ -52,7 +52,7 @@ describe('App', () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'New Chat' }) || screen.getByText(/Select a conversation/i)).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'New Chat' }) ?? screen.queryByText(/Select a conversation/i)).toBeTruthy();
     });
   });
 
@@ -105,7 +105,7 @@ describe('App', () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'New Chat' }) || screen.getByText(/Select a conversation/i)).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'New Chat' }) ?? screen.queryByText(/Select a conversation/i)).toBeTruthy();
     });
   });
 });

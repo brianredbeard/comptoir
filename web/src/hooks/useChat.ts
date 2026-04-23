@@ -67,6 +67,9 @@ export function useChat({ conversationId, onMessagesChange }: UseChatOptions) {
           setIsStreaming(false);
           onMessagesChange?.();
         },
+        onWarning: (event) => {
+          addAlert('warning', event.message);
+        },
         onError: (event) => {
           const message = event.code === 'MODEL_PRICING_UNCONFIGURED'
             ? 'This model is not yet available. Contact your administrator to configure pricing.'
@@ -101,6 +104,9 @@ export function useChat({ conversationId, onMessagesChange }: UseChatOptions) {
         onToken: (event) => {
           fullContent += event.content;
           setStreamingContent(fullContent);
+        },
+        onWarning: (event) => {
+          addAlert('warning', event.message);
         },
         onDone: (event) => {
           const assistantMsg: Message = {

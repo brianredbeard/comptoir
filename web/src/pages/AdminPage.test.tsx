@@ -122,7 +122,7 @@ describe('AdminPage', () => {
 
     await waitFor(() => {
       // MCPServerManager component is now wired — expect the actual component
-      expect(screen.getByText(/Add Server/i) || screen.getByText(/No MCP servers configured/i)).toBeTruthy();
+      expect(screen.queryByText(/Add Server/i) ?? screen.queryByText(/No MCP servers configured/i)).toBeTruthy();
     });
   });
 
