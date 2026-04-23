@@ -1307,3 +1307,351 @@ func TestHandler_NilChecker(t *testing.T) {
 	handler.HandleCreateBlueprint(w, req)
 	assert.Equal(t, http.StatusCreated, w.Code)
 }
+
+// ========== Interface Handler Tests ==========
+
+func TestHandler_CreateInterface_Success(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	bpvID := uuid.New()
+
+	body := map[string]interface{}{
+		"slug": "my-interface", "name": "My Interface",
+		"blueprint_version_id": bpvID.String(),
+		"invocation_mode":      "sync", "exposure_policy": "org",
+	}
+	bodyJSON, _ := json.Marshal(body)
+	req := httptest.NewRequest("POST", "/workspaces/"+wsID.String()+"/interfaces", bytes.NewReader(bodyJSON))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleCreateInterface(w, req)
+	assert.Equal(t, http.StatusCreated, w.Code)
+}
+
+func TestHandler_CreateInterface_Unauthenticated(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	req := httptest.NewRequest("POST", "/workspaces/"+uuid.New().String()+"/interfaces", nil)
+	w := httptest.NewRecorder()
+	handler.HandleCreateInterface(w, req)
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
+func TestHandler_CreateInterface_Forbidden(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockCheckerForbidden{})
+	wsID := uuid.New()
+	body := map[string]interface{}{"slug": "x", "name": "X", "blueprint_version_id": uuid.New().String()}
+	bodyJSON, _ := json.Marshal(body)
+	req := httptest.NewRequest("POST", "/workspaces/"+wsID.String()+"/interfaces", bytes.NewReader(bodyJSON))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleCreateInterface(w, req)
+	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
+func TestHandler_ListInterfaces_Success(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	req := httptest.NewRequest("GET", "/workspaces/"+wsID.String()+"/interfaces", nil)
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleListInterfaces(w, req)
+	assert.Equal(t, http.StatusOK, w.Code)
+}
+
+func TestHandler_GetInterface_NotFound(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	ifID := uuid.New()
+	req := httptest.NewRequest("GET", "/workspaces/"+wsID.String()+"/interfaces/"+ifID.String(), nil)
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", ifID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleGetInterface(w, req)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+}
+
+func TestHandler_UpdateInterface_Unauthenticated(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	req := httptest.NewRequest("PUT", "/workspaces/"+uuid.New().String()+"/interfaces/"+uuid.New().String(), nil)
+	w := httptest.NewRecorder()
+	handler.HandleUpdateInterface(w, req)
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
+func TestHandler_DeleteInterface_Unauthenticated(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	req := httptest.NewRequest("DELETE", "/workspaces/"+uuid.New().String()+"/interfaces/"+uuid.New().String(), nil)
+	w := httptest.NewRecorder()
+	handler.HandleDeleteInterface(w, req)
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
+func TestHandler_Catalog_Success(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	req := httptest.NewRequest("GET", "/catalog/agents", nil)
+	req = req.WithContext(userContext())
+	w := httptest.NewRecorder()
+	handler.HandleCatalog(w, req)
+	assert.Equal(t, http.StatusOK, w.Code)
+}
+
+// ========== Run Handler Tests ==========
+
+func TestHandler_CreateRun_Success(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	body := map[string]string{"install_id": uuid.New().String()}
+	bodyJSON, _ := json.Marshal(body)
+	req := httptest.NewRequest("POST", "/workspaces/"+wsID.String()+"/runs", bytes.NewReader(bodyJSON))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleCreateRun(w, req)
+	assert.Equal(t, http.StatusCreated, w.Code)
+}
+
+func TestHandler_CreateRun_Unauthenticated(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	req := httptest.NewRequest("POST", "/workspaces/"+uuid.New().String()+"/runs", nil)
+	w := httptest.NewRecorder()
+	handler.HandleCreateRun(w, req)
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
+func TestHandler_ListRuns_Success(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	req := httptest.NewRequest("GET", "/workspaces/"+wsID.String()+"/runs", nil)
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleListRuns(w, req)
+	assert.Equal(t, http.StatusOK, w.Code)
+}
+
+func TestHandler_GetRun_NotFound(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	runID := uuid.New()
+	req := httptest.NewRequest("GET", "/workspaces/"+wsID.String()+"/runs/"+runID.String(), nil)
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", runID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleGetRun(w, req)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+}
+
+func TestHandler_StartRun_Success(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	runID := uuid.New()
+	req := httptest.NewRequest("POST", "/workspaces/"+wsID.String()+"/runs/"+runID.String()+"/start", nil)
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", runID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleStartRun(w, req)
+	assert.Equal(t, http.StatusNoContent, w.Code)
+}
+
+func TestHandler_CompleteRun_Success(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	runID := uuid.New()
+	body := map[string]interface{}{"artifacts": map[string]string{"key": "val"}}
+	bodyJSON, _ := json.Marshal(body)
+	req := httptest.NewRequest("POST", "/workspaces/"+wsID.String()+"/runs/"+runID.String()+"/complete", bytes.NewReader(bodyJSON))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", runID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleCompleteRun(w, req)
+	assert.Equal(t, http.StatusNoContent, w.Code)
+}
+
+func TestHandler_FailRun_Success(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	runID := uuid.New()
+	body := map[string]string{"error_message": "timeout"}
+	bodyJSON, _ := json.Marshal(body)
+	req := httptest.NewRequest("POST", "/workspaces/"+wsID.String()+"/runs/"+runID.String()+"/fail", bytes.NewReader(bodyJSON))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", runID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleFailRun(w, req)
+	assert.Equal(t, http.StatusNoContent, w.Code)
+}
+
+func TestHandler_CancelRun_Success(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	runID := uuid.New()
+	req := httptest.NewRequest("POST", "/workspaces/"+wsID.String()+"/runs/"+runID.String()+"/cancel", nil)
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", runID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleCancelRun(w, req)
+	assert.Equal(t, http.StatusNoContent, w.Code)
+}
+
+// ========== Schedule Handler Tests ==========
+
+func TestHandler_CreateSchedule_Success(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	body := map[string]interface{}{
+		"install_id": uuid.New().String(),
+		"name":       "Daily", "cron_expr": "0 9 * * *",
+	}
+	bodyJSON, _ := json.Marshal(body)
+	req := httptest.NewRequest("POST", "/workspaces/"+wsID.String()+"/schedules", bytes.NewReader(bodyJSON))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleCreateSchedule(w, req)
+	assert.Equal(t, http.StatusCreated, w.Code)
+}
+
+func TestHandler_CreateSchedule_Unauthenticated(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	req := httptest.NewRequest("POST", "/workspaces/"+uuid.New().String()+"/schedules", nil)
+	w := httptest.NewRecorder()
+	handler.HandleCreateSchedule(w, req)
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
+func TestHandler_ListSchedules_Success(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	req := httptest.NewRequest("GET", "/workspaces/"+wsID.String()+"/schedules", nil)
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleListSchedules(w, req)
+	assert.Equal(t, http.StatusOK, w.Code)
+}
+
+func TestHandler_GetSchedule_NotFound(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	schedID := uuid.New()
+	req := httptest.NewRequest("GET", "/workspaces/"+wsID.String()+"/schedules/"+schedID.String(), nil)
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", schedID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleGetSchedule(w, req)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+}
+
+func TestHandler_UpdateSchedule_Unauthenticated(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	req := httptest.NewRequest("PUT", "/workspaces/"+uuid.New().String()+"/schedules/"+uuid.New().String(), nil)
+	w := httptest.NewRecorder()
+	handler.HandleUpdateSchedule(w, req)
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
+func TestHandler_DeleteSchedule_Unauthenticated(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	req := httptest.NewRequest("DELETE", "/workspaces/"+uuid.New().String()+"/schedules/"+uuid.New().String(), nil)
+	w := httptest.NewRecorder()
+	handler.HandleDeleteSchedule(w, req)
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
+func TestHandler_EnableSchedule_Success(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	schedID := uuid.New()
+	req := httptest.NewRequest("POST", "/workspaces/"+wsID.String()+"/schedules/"+schedID.String()+"/enable", nil)
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", schedID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleEnableSchedule(w, req)
+	assert.Equal(t, http.StatusNoContent, w.Code)
+}
+
+func TestHandler_DisableSchedule_Success(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	schedID := uuid.New()
+	req := httptest.NewRequest("POST", "/workspaces/"+wsID.String()+"/schedules/"+schedID.String()+"/disable", nil)
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", schedID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleDisableSchedule(w, req)
+	assert.Equal(t, http.StatusNoContent, w.Code)
+}
+
+// ========== Directory Handler Tests ==========
+
+func TestHandler_ListDirectory_Success(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	req := httptest.NewRequest("GET", "/directory/blueprints", nil)
+	w := httptest.NewRecorder()
+	handler.HandleListDirectory(w, req)
+	assert.Equal(t, http.StatusOK, w.Code)
+}
+
+func TestHandler_ListDirectory_WithQueryParams(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	req := httptest.NewRequest("GET", "/directory/blueprints?q=test&visibility=org", nil)
+	w := httptest.NewRecorder()
+	handler.HandleListDirectory(w, req)
+	assert.Equal(t, http.StatusOK, w.Code)
+}
+
+func TestHandler_GetDirectoryEntry_NotFound(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	bpID := uuid.New()
+	req := httptest.NewRequest("GET", "/directory/blueprints/"+bpID.String(), nil)
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", bpID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleGetDirectoryEntry(w, req)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+}
