@@ -229,16 +229,22 @@ else
         --env CHATPLATFORM_RAG_ONNX_PROVIDER=auto \
         "$SIDECAR_IMAGE"
 
-    echo "==> Waiting for AI sidecar to be ready..."
-    for i in $(seq 1 60); do
-        if $PODMAN exec "$SIDECAR_CONTAINER" python -c "import grpc; ch = grpc.insecure_channel('localhost:50052'); grpc.channel_ready_future(ch).result(timeout=1)" &>/dev/null; then
+    echo "==> Waiting for AI sidecar to be ready (up to 60s)..."
+    for i in $(seq 1 30); do
+        # Check if container is still running
+        if ! $PODMAN container inspect "$SIDECAR_CONTAINER" --format '{{.State.Running}}' 2>/dev/null | grep -q true; then
+            echo "ERROR: AI sidecar container exited"
+            echo "       Check logs: podman --connection $PODMAN_CONNECTION logs $SIDECAR_CONTAINER"
+            break
+        fi
+        # Check if gRPC port is listening
+        if $PODMAN exec "$SIDECAR_CONTAINER" sh -c 'exec 3<>/dev/tcp/localhost/50052' &>/dev/null; then
             echo "==> AI sidecar is ready"
             break
         fi
-        if [ "$i" -eq 60 ]; then
+        if [ "$i" -eq 30 ]; then
             echo "WARNING: AI sidecar may not be ready yet (continuing anyway)"
             echo "         Check logs: podman --connection $PODMAN_CONNECTION logs $SIDECAR_CONTAINER"
-            break
         fi
         sleep 2
     done
