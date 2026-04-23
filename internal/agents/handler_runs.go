@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/redhat/chatplatform/internal/auth"
+	"github.com/redhat/chatplatform/internal/authz"
 	"github.com/redhat/chatplatform/internal/audit"
 	"github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/pkg/api"
@@ -28,17 +29,15 @@ func (h *Handler) HandleCreateRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Check manage permission on workspace
+	// Check run_agents permission on workspace
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "workspace",
-			ResourceID:   wsID.String(),
-			Permission:   "manage",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "manage permission required on workspace")
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType:  "workspace",
+			ResourceID:    wsID.String(),
+			Permission:    "run_agents",
+			RequiredScope: "agents:write",
+		}); err != nil {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "permission denied")
 			return
 		}
 	}

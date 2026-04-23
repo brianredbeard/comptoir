@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/redhat/chatplatform/internal/audit"
 	"github.com/redhat/chatplatform/internal/auth"
+	"github.com/redhat/chatplatform/internal/authz"
 	"github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/pkg/api"
 	"github.com/redhat/chatplatform/pkg/models"
@@ -60,17 +61,15 @@ func (h *Handler) HandleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Check user has edit permission on the workspace
+	// Check user has use_documents permission on the workspace
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "workspace",
-			ResourceID:   workspaceID.String(),
-			Permission:   "edit",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "workspace not found")
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType:  "workspace",
+			ResourceID:    workspaceID.String(),
+			Permission:    "use_documents",
+			RequiredScope: "documents:write",
+		}); err != nil {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "permission denied")
 			return
 		}
 	}
@@ -104,21 +103,49 @@ func (h *Handler) HandleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Write ReBAC relationship
+	// Write ReBAC relationship - use principal for subject mapping
 	if h.checker != nil {
+		principal := auth.PrincipalFromContext(r.Context())
+		subjectType := "user"
+		subjectID := user.ID.String()
+		if principal != nil {
+			switch principal.PrincipalType {
+			case auth.PrincipalUser:
+				subjectType = "user"
+				if principal.UserID != nil {
+					subjectID = principal.UserID.String()
+				}
+			case auth.PrincipalServiceAccount:
+				subjectType = "service_account"
+				if principal.ServiceAccountID != nil {
+					subjectID = principal.ServiceAccountID.String()
+				} else if principal.KeycloakClientID != nil {
+					subjectID = *principal.KeycloakClientID
+				}
+			}
+		}
+
 		h.checker.WriteRelationships(r.Context(), []rebac.RelationshipUpdate{
 			{
 				Operation:    rebac.RelationshipCreate,
 				ResourceType: "document",
 				ResourceID:   doc.ID.String(),
 				Relation:     "owner",
-				SubjectType:  "user",
-				SubjectID:    user.ID.String(),
+				SubjectType:  subjectType,
+				SubjectID:    subjectID,
 			},
 		})
 	}
 
-	audit.LogEvent(r.Context(), user.ID.String(), "user", "document.upload", "document", doc.ID.String())
+	// Audit with principal metadata
+	principal := auth.PrincipalFromContext(r.Context())
+	actorType := "user"
+	actorID := user.ID.String()
+	if principal != nil {
+		actorType = string(principal.PrincipalType)
+		actorID = principal.PrincipalID
+	}
+	audit.LogEvent(r.Context(), actorID, actorType, "document.upload", "document", doc.ID.String())
 
 	// Trigger async ingest via sidecar gRPC
 	// Use detached context — ingest runs in background after HTTP response is sent.
@@ -162,14 +189,12 @@ func (h *Handler) HandleGet(w http.ResponseWriter, r *http.Request) {
 
 	// Check user has view permission on the document's workspace
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "workspace",
-			ResourceID:   doc.WorkspaceID.String(),
-			Permission:   "view",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType:  "workspace",
+			ResourceID:    doc.WorkspaceID.String(),
+			Permission:    "view",
+			RequiredScope: "documents:read",
+		}); err != nil {
 			api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "document not found")
 			return
 		}
@@ -199,15 +224,13 @@ func (h *Handler) HandleList(w http.ResponseWriter, r *http.Request) {
 
 	// Check user has view permission on the workspace
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "workspace",
-			ResourceID:   workspaceID.String(),
-			Permission:   "view",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "workspace not found")
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType:  "workspace",
+			ResourceID:    workspaceID.String(),
+			Permission:    "view",
+			RequiredScope: "documents:read",
+		}); err != nil {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "permission denied")
 			return
 		}
 	}
@@ -243,15 +266,13 @@ func (h *Handler) HandleDelete(w http.ResponseWriter, r *http.Request) {
 
 	// Check user has edit permission on the document's workspace
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "workspace",
-			ResourceID:   doc.WorkspaceID.String(),
-			Permission:   "edit",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "document not found")
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType:  "workspace",
+			ResourceID:    doc.WorkspaceID.String(),
+			Permission:    "edit",
+			RequiredScope: "documents:write",
+		}); err != nil {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "permission denied")
 			return
 		}
 	}
@@ -261,7 +282,15 @@ func (h *Handler) HandleDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	audit.LogEvent(r.Context(), user.ID.String(), "user", "document.delete", "document", id.String())
+	// Audit with principal metadata
+	principal := auth.PrincipalFromContext(r.Context())
+	actorType := "user"
+	actorID := user.ID.String()
+	if principal != nil {
+		actorType = string(principal.PrincipalType)
+		actorID = principal.PrincipalID
+	}
+	audit.LogEvent(r.Context(), actorID, actorType, "document.delete", "document", id.String())
 	w.WriteHeader(http.StatusNoContent)
 }
 

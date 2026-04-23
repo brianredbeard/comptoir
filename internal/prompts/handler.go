@@ -9,6 +9,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/redhat/chatplatform/internal/auth"
+	"github.com/redhat/chatplatform/internal/authz"
+	"github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/pkg/api"
 	"github.com/redhat/chatplatform/pkg/models"
 )
@@ -24,11 +26,17 @@ type StoreInterface interface {
 }
 
 type Handler struct {
-	store StoreInterface
+	store   StoreInterface
+	checker rebac.Checker
 }
 
 func NewHandler(store StoreInterface) *Handler {
 	return &Handler{store: store}
+}
+
+func (h *Handler) WithChecker(checker rebac.Checker) *Handler {
+	h.checker = checker
+	return h
 }
 
 func (h *Handler) HandleCreate(w http.ResponseWriter, r *http.Request) {
@@ -81,8 +89,24 @@ func (h *Handler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) HandleList(w http.ResponseWriter, r *http.Request) {
 	var wsID *uuid.UUID
 	if ws := r.URL.Query().Get("workspace_id"); ws != "" {
-		if id, err := uuid.Parse(ws); err == nil {
-			wsID = &id
+		workspaceID, err := uuid.Parse(ws)
+		if err != nil {
+			api.WriteError(w, http.StatusBadRequest, "INVALID_WORKSPACE_ID", "invalid workspace_id format")
+			return
+		}
+		wsID = &workspaceID
+
+		// Require workspace:view permission when filtering by workspace
+		if h.checker != nil {
+			if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+				ResourceType:  "workspace",
+				ResourceID:    workspaceID.String(),
+				Permission:    "view",
+				RequiredScope: "workspace:read",
+			}); err != nil {
+				api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "permission denied")
+				return
+			}
 		}
 	}
 

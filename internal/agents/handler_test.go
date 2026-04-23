@@ -19,11 +19,22 @@ import (
 )
 
 func userContext(groups ...string) context.Context {
-	return auth.WithUser(context.Background(), &models.User{
-		ID:     uuid.New(),
-		Email:  "test@example.com",
-		Groups: groups,
-	})
+	userID := uuid.New()
+	user := &models.User{
+		ID:      userID,
+		Subject: "auth0|test123",
+		Email:   "test@example.com",
+		Groups:  groups,
+	}
+	principal := &auth.PrincipalContext{
+		PrincipalType:   auth.PrincipalUser,
+		PrincipalID:     user.Subject,
+		AuthMethod:      auth.AuthMethodSession,
+		UserID:          &userID,
+		KeycloakSubject: user.Subject,
+	}
+	ctx := auth.WithPrincipal(context.Background(), principal)
+	return auth.WithUser(ctx, user)
 }
 
 type mockStore struct{}
@@ -230,9 +241,14 @@ func (m *mockStoreError) UpdateBlueprint(ctx context.Context, workspaceID, id uu
 	return fmt.Errorf("not found")
 }
 
-type mockChecker struct{}
+type mockChecker struct {
+	checkResult *bool // nil defaults to true for backward compat
+}
 
 func (m *mockChecker) Check(ctx context.Context, req rebac.CheckRequest) (bool, error) {
+	if m.checkResult != nil {
+		return *m.checkResult, nil
+	}
 	return true, nil
 }
 func (m *mockChecker) LookupResources(ctx context.Context, req rebac.LookupRequest) (*rebac.LookupResult, error) {
@@ -1423,7 +1439,7 @@ func TestHandler_Catalog_Success(t *testing.T) {
 // ========== Run Handler Tests ==========
 
 func TestHandler_CreateRun_Success(t *testing.T) {
-	handler := NewHandler(&mockStore{}, &mockChecker{})
+	handler := NewHandler(&mockStore{}, &mockChecker{}) // nil checkResult defaults to true
 	wsID := uuid.New()
 	body := map[string]string{"install_id": uuid.New().String()}
 	bodyJSON, _ := json.Marshal(body)
@@ -1443,6 +1459,23 @@ func TestHandler_CreateRun_Unauthenticated(t *testing.T) {
 	w := httptest.NewRecorder()
 	handler.HandleCreateRun(w, req)
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
+func TestCreateRun_ForbiddenWithoutRunAgents(t *testing.T) {
+	falseVal := false
+	checker := &mockChecker{checkResult: &falseVal}
+	handler := NewHandler(&mockStore{}, checker)
+	wsID := uuid.New()
+	body := map[string]string{"install_id": uuid.New().String()}
+	bodyJSON, _ := json.Marshal(body)
+	req := httptest.NewRequest("POST", "/workspaces/"+wsID.String()+"/runs", bytes.NewReader(bodyJSON))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleCreateRun(w, req)
+	assert.Equal(t, http.StatusForbidden, w.Code)
 }
 
 func TestHandler_ListRuns_Success(t *testing.T) {

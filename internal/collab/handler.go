@@ -11,6 +11,7 @@ import (
 	"github.com/redhat/chatplatform/internal/admin"
 	appAudit "github.com/redhat/chatplatform/internal/audit"
 	"github.com/redhat/chatplatform/internal/auth"
+	"github.com/redhat/chatplatform/internal/authz"
 	"github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/pkg/api"
 	"github.com/redhat/chatplatform/pkg/models"
@@ -112,14 +113,12 @@ func (h *Handler) HandleGet(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "workspace",
-			ResourceID:   id.String(),
-			Permission:   "view",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType:  "workspace",
+			ResourceID:    id.String(),
+			Permission:    "view",
+			RequiredScope: "workspace:read",
+		}); err != nil {
 			api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "workspace not found")
 			return
 		}
@@ -148,14 +147,12 @@ func (h *Handler) HandleDelete(w http.ResponseWriter, r *http.Request) {
 
 	// Require manage permission to delete a workspace
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "workspace",
-			ResourceID:   id.String(),
-			Permission:   "manage",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType:  "workspace",
+			ResourceID:    id.String(),
+			Permission:    "manage",
+			RequiredScope: "workspace:write",
+		}); err != nil {
 			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "manage permission required")
 			return
 		}
@@ -196,14 +193,12 @@ func (h *Handler) HandleUpdate(w http.ResponseWriter, r *http.Request) {
 
 	// Check user has manage permission
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "workspace",
-			ResourceID:   id.String(),
-			Permission:   "manage",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType:  "workspace",
+			ResourceID:    id.String(),
+			Permission:    "manage",
+			RequiredScope: "workspace:write",
+		}); err != nil {
 			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "manage permission required")
 			return
 		}
@@ -258,14 +253,12 @@ func (h *Handler) HandleAddMember(w http.ResponseWriter, r *http.Request) {
 
 	// Require manage permission to add members
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "workspace",
-			ResourceID:   wsID.String(),
-			Permission:   "manage",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType:  "workspace",
+			ResourceID:    wsID.String(),
+			Permission:    "manage",
+			RequiredScope: "workspace:write",
+		}); err != nil {
 			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "manage permission required")
 			return
 		}

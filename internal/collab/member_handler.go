@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/redhat/chatplatform/internal/admin"
 	"github.com/redhat/chatplatform/internal/auth"
+	"github.com/redhat/chatplatform/internal/authz"
 	"github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/pkg/api"
 )
@@ -33,14 +34,12 @@ func (h *Handler) HandleListMembers(w http.ResponseWriter, r *http.Request) {
 
 	// Check user has view permission
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "workspace",
-			ResourceID:   wsID,
-			Permission:   "view",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType:  "workspace",
+			ResourceID:    wsID,
+			Permission:    "view",
+			RequiredScope: "workspace:read",
+		}); err != nil {
 			api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "workspace not found")
 			return
 		}
@@ -198,14 +197,12 @@ func (h *Handler) HandleRemoveMember(w http.ResponseWriter, r *http.Request) {
 
 	// Check caller has admin or owner permission
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "workspace",
-			ResourceID:   wsID,
-			Permission:   "manage",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType:  "workspace",
+			ResourceID:    wsID,
+			Permission:    "manage",
+			RequiredScope: "workspace:write",
+		}); err != nil {
 			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "admin or owner permission required")
 			return
 		}

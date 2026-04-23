@@ -16,11 +16,22 @@ import (
 )
 
 func userContext(groups ...string) context.Context {
-	return auth.WithUser(context.Background(), &models.User{
-		ID:     uuid.New(),
-		Email:  "test@example.com",
-		Groups: groups,
-	})
+	userID := uuid.New()
+	user := &models.User{
+		ID:      userID,
+		Subject: "auth0|test123",
+		Email:   "test@example.com",
+		Groups:  groups,
+	}
+	principal := &auth.PrincipalContext{
+		PrincipalType:   auth.PrincipalUser,
+		PrincipalID:     user.Subject,
+		AuthMethod:      auth.AuthMethodSession,
+		UserID:          &userID,
+		KeycloakSubject: user.Subject,
+	}
+	ctx := auth.WithPrincipal(context.Background(), principal)
+	return auth.WithUser(ctx, user)
 }
 
 // mockChecker implements rebac.Checker for testing
@@ -264,7 +275,8 @@ func TestHandleDelete(t *testing.T) {
 	t.Run("deletes workspace successfully", func(t *testing.T) {
 		id := uuid.New()
 		store := &mockWorkspaceStore{}
-		h := NewHandler(store, nil, nil)
+		checker := &mockChecker{checkResult: true}
+		h := NewHandler(store, checker, nil)
 
 		req := httptest.NewRequest("DELETE", "/workspaces/"+id.String(), nil)
 		req = req.WithContext(userContext())
@@ -276,6 +288,24 @@ func TestHandleDelete(t *testing.T) {
 		h.HandleDelete(w, req)
 
 		assert.Equal(t, http.StatusNoContent, w.Code)
+	})
+
+	t.Run("forbidden without manage permission", func(t *testing.T) {
+		id := uuid.New()
+		store := &mockWorkspaceStore{}
+		checker := &mockChecker{checkResult: false}
+		h := NewHandler(store, checker, nil)
+
+		req := httptest.NewRequest("DELETE", "/workspaces/"+id.String(), nil)
+		req = req.WithContext(userContext())
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", id.String())
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+
+		h.HandleDelete(w, req)
+
+		assert.Equal(t, http.StatusForbidden, w.Code)
 	})
 
 	t.Run("store error returns 500", func(t *testing.T) {

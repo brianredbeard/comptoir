@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/redhat/chatplatform/internal/auth"
+	"github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/pkg/models"
 	"github.com/stretchr/testify/assert"
 )
@@ -64,11 +65,46 @@ func (m *mockPromptStore) ListCommands(ctx context.Context) ([]*models.PromptTem
 	return enabled, nil
 }
 
+type mockChecker struct {
+	checkResult bool
+}
+
+func (m *mockChecker) Check(ctx context.Context, req rebac.CheckRequest) (bool, error) {
+	return m.checkResult, nil
+}
+
+func (m *mockChecker) LookupResources(ctx context.Context, req rebac.LookupRequest) (*rebac.LookupResult, error) {
+	return nil, nil
+}
+
+func (m *mockChecker) LookupSubjects(ctx context.Context, req rebac.LookupRequest) ([]string, error) {
+	return nil, nil
+}
+
+func (m *mockChecker) WriteRelationships(ctx context.Context, updates []rebac.RelationshipUpdate) error {
+	return nil
+}
+
+func (m *mockChecker) ReadRelationships(ctx context.Context, req rebac.ReadRelationshipsRequest) ([]rebac.Relationship, error) {
+	return nil, nil
+}
+
 func userCtx() context.Context {
-	return auth.WithUser(context.Background(), &models.User{
-		ID:    uuid.New(),
-		Email: "test@example.com",
-	})
+	userID := uuid.New()
+	user := &models.User{
+		ID:      userID,
+		Subject: "auth0|test123",
+		Email:   "test@example.com",
+	}
+	principal := &auth.PrincipalContext{
+		PrincipalType:   auth.PrincipalUser,
+		PrincipalID:     user.Subject,
+		AuthMethod:      auth.AuthMethodSession,
+		UserID:          &userID,
+		KeycloakSubject: user.Subject,
+	}
+	ctx := auth.WithPrincipal(context.Background(), principal)
+	return auth.WithUser(ctx, user)
 }
 
 func TestHandleCreate(t *testing.T) {
@@ -412,4 +448,19 @@ func TestHandleListCommands(t *testing.T) {
 
 		assert.Equal(t, http.StatusOK, w.Code)
 	})
+}
+
+func TestHandleListPrompts_ForbiddenWithoutWorkspaceView(t *testing.T) {
+	store := &mockPromptStore{prompts: []*models.PromptTemplate{}}
+	checker := &mockChecker{checkResult: false} // Authorization denied
+	h := &Handler{store: store, checker: checker}
+
+	wsID := uuid.New()
+	req := httptest.NewRequest("GET", "/prompts?workspace_id="+wsID.String(), nil)
+	req = req.WithContext(userCtx())
+	w := httptest.NewRecorder()
+
+	h.HandleList(w, req)
+
+	assert.Equal(t, http.StatusForbidden, w.Code)
 }

@@ -119,10 +119,21 @@ func (m *mockChecker) ReadRelationships(ctx context.Context, req rebac.ReadRelat
 }
 
 func userCtx() context.Context {
-	return auth.WithUser(context.Background(), &models.User{
-		ID:    uuid.New(),
-		Email: "test@example.com",
-	})
+	userID := uuid.New()
+	user := &models.User{
+		ID:      userID,
+		Subject: "auth0|test123",
+		Email:   "test@example.com",
+	}
+	principal := &auth.PrincipalContext{
+		PrincipalType:   auth.PrincipalUser,
+		PrincipalID:     user.Subject,
+		AuthMethod:      auth.AuthMethodSession,
+		UserID:          &userID,
+		KeycloakSubject: user.Subject,
+	}
+	ctx := auth.WithPrincipal(context.Background(), principal)
+	return auth.WithUser(ctx, user)
 }
 
 func TestHandleUpload(t *testing.T) {
@@ -461,6 +472,29 @@ func TestHandleDelete(t *testing.T) {
 
 		assert.Equal(t, http.StatusInternalServerError, w.Code)
 	})
+}
+
+func TestUploadDocument_ForbiddenWithoutWorkspaceUseDocuments(t *testing.T) {
+	store := &mockDocStore{}
+	checker := &mockChecker{checkResult: false} // Authorization denied
+	h := NewHandler(store, checker, nil)
+
+	body := &bytes.Buffer{}
+	writer := multipart.NewWriter(body)
+	wsID := uuid.New()
+	writer.WriteField("workspace_id", wsID.String())
+	part, _ := writer.CreateFormFile("file", "test.txt")
+	io.WriteString(part, "test content")
+	writer.Close()
+
+	req := httptest.NewRequest("POST", "/documents", body)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	req = req.WithContext(userCtx())
+	w := httptest.NewRecorder()
+
+	h.HandleUpload(w, req)
+
+	assert.Equal(t, http.StatusForbidden, w.Code)
 }
 
 func TestRegisterRoutes(t *testing.T) {
