@@ -179,7 +179,7 @@ func initAuthzChecker(ctx context.Context, cfg *config.Config, rt *Runtime) erro
 
 func runSQLiteMigrations(ctx context.Context, db *sql.DB) error {
 	migrations := []string{
-		`CREATE TABLE IF NOT EXISTS local_users (subject TEXT PRIMARY KEY, username TEXT UNIQUE, email TEXT, display_name TEXT, password_hash TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`,
+		`CREATE TABLE IF NOT EXISTS local_users (subject TEXT PRIMARY KEY, username TEXT UNIQUE, email TEXT, display_name TEXT, password_hash TEXT, password_must_change BOOLEAN DEFAULT FALSE, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`,
 		`CREATE TABLE IF NOT EXISTS workspaces (id TEXT PRIMARY KEY, owner_id TEXT, name TEXT, description TEXT, cost_center TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`,
 		`CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, owner_id TEXT, workspace_id TEXT, title TEXT, model_id TEXT, system_prompt TEXT, metadata TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`,
 		`CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, conversation_id TEXT, parent_id TEXT, role TEXT, content TEXT, model_id TEXT, token_count INTEGER, tool_calls TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, deleted_at TIMESTAMP)`,
