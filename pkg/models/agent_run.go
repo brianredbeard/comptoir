@@ -18,7 +18,7 @@ type AgentRun struct {
 	InitiatedBy         *uuid.UUID      `json:"initiated_by,omitempty" db:"initiated_by"`
 	StartedAt           *time.Time      `json:"started_at,omitempty" db:"started_at"`
 	CompletedAt         *time.Time      `json:"completed_at,omitempty" db:"completed_at"`
-	ErrorMessage        string          `json:"error_message,omitempty" db:"error_message"`
+	ErrorMessage        *string         `json:"error_message,omitempty" db:"error_message"`
 	Artifacts           json.RawMessage `json:"artifacts,omitempty" db:"artifacts"`
 	EventHistory        json.RawMessage `json:"event_history" db:"event_history"`
 	BillingWorkspaceID  uuid.UUID       `json:"billing_workspace_id" db:"billing_workspace_id"`

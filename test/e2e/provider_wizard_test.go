@@ -15,7 +15,7 @@ func TestProviderWizard_CreateAndList(t *testing.T) {
 	keycloakURL := envOrDefault("CHATPLATFORM_KEYCLOAK_URL", "http://localhost:8081")
 
 	client := newTestClient(baseURL)
-	err := client.authenticate(keycloakURL, "admin@example.com", "admin123")
+	err := client.authenticate(keycloakURL, "admin", "admin")
 	require.NoError(t, err, "admin authentication failed")
 
 	// Create provider via wizard API
@@ -67,7 +67,7 @@ func TestModelPicker_OnlyEnabledModels(t *testing.T) {
 	keycloakURL := envOrDefault("CHATPLATFORM_KEYCLOAK_URL", "http://localhost:8081")
 
 	client := newTestClient(baseURL)
-	err := client.authenticate(keycloakURL, "admin@example.com", "admin123")
+	err := client.authenticate(keycloakURL, "admin", "admin")
 	require.NoError(t, err)
 
 	// Get enabled models
