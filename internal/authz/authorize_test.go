@@ -150,6 +150,34 @@ func TestRequirePermission_PATScopeAllowsChecker(t *testing.T) {
 	assert.True(t, checker.checkCalled, "SpiceDB check should be called after PAT scope passes")
 }
 
+func TestRequirePermission_ServiceAccountDeniedWithoutWorkspaceRelationship(t *testing.T) {
+	ctx := context.Background()
+	saID := uuid.New()
+
+	principal := &auth.PrincipalContext{
+		PrincipalType:    auth.PrincipalServiceAccount,
+		PrincipalID:      "client-bot",
+		AuthMethod:       auth.AuthMethodClientCredential,
+		ServiceAccountID: &saID,
+		KeycloakClientID: stringPtr("client-bot"),
+	}
+	ctx = auth.WithPrincipal(ctx, principal)
+
+	// Checker denies (no SpiceDB relationship exists)
+	checker := &mockChecker{checkResult: false}
+	target := Target{
+		ResourceType: "workspace",
+		ResourceID:   "ws-789",
+		Permission:   "view",
+	}
+
+	err := RequirePermission(ctx, checker, target)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "permission denied")
+	assert.True(t, checker.checkCalled, "SpiceDB check should be called")
+}
+
 func stringPtr(s string) *string {
 	return &s
 }

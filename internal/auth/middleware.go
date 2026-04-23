@@ -91,6 +91,57 @@ func Middleware(sessions SessionStoreInterface, users *UserStore, oidc *OIDCProv
 
 				// 3. OIDC Bearer token (via provider interface)
 				if authProvider != nil {
+					// Try extended validation for service account detection
+					if oidcProvider, ok := authProvider.(*OIDCAuthProvider); ok {
+						identity, err := oidcProvider.ValidateBearerTokenExtended(r.Context(), tokenStr)
+						if err != nil {
+							slog.Debug("bearer token validation failed", "error", err)
+							api.WriteError(w, http.StatusUnauthorized, "INVALID_TOKEN", "token validation failed")
+							return
+						}
+
+						if identity.IsServiceAccount {
+							// Service account - skip user upsert
+							principal := &PrincipalContext{
+								PrincipalType:    PrincipalServiceAccount,
+								PrincipalID:      identity.ClientID,
+								AuthMethod:       AuthMethodClientCredential,
+								KeycloakSubject:  identity.Subject,
+								KeycloakClientID: &identity.ClientID,
+							}
+
+							ctx := WithPrincipal(r.Context(), principal)
+							// UserFromContext will be nil for service accounts
+							next.ServeHTTP(w, r.WithContext(ctx))
+							return
+						}
+
+						// Regular user - proceed with upsert
+						user, err := users.UpsertFromOIDC(r.Context(), identity.Subject, identity.Email, identity.DisplayName)
+						if err != nil {
+							slog.Error("user upsert from bearer token failed", "error", err)
+							api.WriteError(w, http.StatusInternalServerError, "USER_ERROR", "failed to create user")
+							return
+						}
+						user.Groups = identity.Groups
+
+						principal := &PrincipalContext{
+							PrincipalType:   PrincipalUser,
+							PrincipalID:     user.Subject,
+							AuthMethod:      AuthMethodOIDCBearer,
+							KeycloakSubject: user.Subject,
+						}
+						if user.ID != uuid.Nil {
+							principal.UserID = &user.ID
+						}
+
+						ctx := WithPrincipal(r.Context(), principal)
+						ctx = WithUser(ctx, user)
+						next.ServeHTTP(w, r.WithContext(ctx))
+						return
+					}
+
+					// Fallback to old ValidateBearerToken for other providers
 					userInfo, err := authProvider.ValidateBearerToken(r.Context(), tokenStr)
 					if err != nil {
 						slog.Debug("bearer token validation failed", "error", err)

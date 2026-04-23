@@ -57,6 +57,10 @@ type OIDCClaims struct {
 	Name        string   `json:"name"`
 	DisplayName string   `json:"preferred_username"`
 	Groups      []string `json:"groups"`
+	ClientID    string   `json:"client_id"`    // Present in client credentials tokens
+	Azp         string   `json:"azp"`          // Authorized party - present in client credentials
+	TokenUse    string   `json:"token_use"`    // "access" for access tokens
+	GrantType   string   `json:"grant_type"`   // May indicate client_credentials
 }
 
 // OIDCAuthProvider implements the Provider interface using OIDC/Keycloak
@@ -142,7 +146,18 @@ func (p *OIDCAuthProvider) GetLogoutURL(ctx context.Context, r *http.Request) (s
 	return logoutURL + "?client_id=" + p.oidc.OAuth2Config.ClientID + "&post_logout_redirect_uri=" + redirectURI, nil
 }
 
-// ValidateBearerToken validates an OIDC bearer token
+// BearerIdentity extends UserInfo with service account detection
+type BearerIdentity struct {
+	SubjectType     PrincipalType
+	Subject         string
+	Email           string
+	DisplayName     string
+	ClientID        string
+	Groups          []string
+	IsServiceAccount bool
+}
+
+// ValidateBearerToken validates an OIDC bearer token and returns identity info
 func (p *OIDCAuthProvider) ValidateBearerToken(ctx context.Context, token string) (*UserInfo, error) {
 	if p.oidc == nil {
 		return nil, fmt.Errorf("OIDC provider not configured")
@@ -172,6 +187,59 @@ func (p *OIDCAuthProvider) ValidateBearerToken(ctx context.Context, token string
 		Email:       claims.Email,
 		DisplayName: displayName,
 		Groups:      claims.Groups,
+	}, nil
+}
+
+// ValidateBearerTokenExtended validates a bearer token and detects service accounts
+func (p *OIDCAuthProvider) ValidateBearerTokenExtended(ctx context.Context, token string) (*BearerIdentity, error) {
+	if p.oidc == nil {
+		return nil, fmt.Errorf("OIDC provider not configured")
+	}
+
+	tokenSource := oauth2.StaticTokenSource(&oauth2.Token{AccessToken: token})
+	userInfo, err := p.oidc.Provider.UserInfo(ctx, tokenSource)
+	if err != nil {
+		return nil, fmt.Errorf("userinfo validation failed: %w", err)
+	}
+
+	var claims OIDCClaims
+	if err := userInfo.Claims(&claims); err != nil {
+		return nil, fmt.Errorf("failed to extract claims: %w", err)
+	}
+
+	displayName := claims.Name
+	if displayName == "" {
+		displayName = claims.DisplayName
+	}
+	if displayName == "" {
+		displayName = claims.Email
+	}
+
+	// Detect service account: client_id present without email, or azp == client_id
+	isServiceAccount := false
+	clientID := claims.ClientID
+	if clientID == "" {
+		clientID = claims.Azp
+	}
+
+	// Service account heuristic: no email + client_id present, or subject starts with "service-account-"
+	if (claims.Email == "" && clientID != "") || (clientID != "" && clientID == claims.Azp) {
+		isServiceAccount = true
+	}
+
+	subjectType := PrincipalUser
+	if isServiceAccount {
+		subjectType = PrincipalServiceAccount
+	}
+
+	return &BearerIdentity{
+		SubjectType:      subjectType,
+		Subject:          claims.Sub,
+		Email:            claims.Email,
+		DisplayName:      displayName,
+		ClientID:         clientID,
+		Groups:           claims.Groups,
+		IsServiceAccount: isServiceAccount,
 	}, nil
 }
 
