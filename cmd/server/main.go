@@ -324,6 +324,10 @@ func run(logger *slog.Logger) error {
 			// Admin endpoints (delegate to original pattern)
 			adminHandler.RegisterRoutes(r)
 
+			// Profile endpoints (self + admin cost center updates)
+			profileHandler := admin.NewProfileHandler(adminUserStore)
+			profileHandler.RegisterRoutes(r)
+
 			// Usage analytics (inside /admin group)
 			usageHandler.RegisterRoutes(r)
 

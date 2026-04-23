@@ -80,6 +80,15 @@ func (s *UserStore) GetByIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUI
 	return result, rows.Err()
 }
 
+// UpdateUserProfile updates a user's default cost center
+func (s *UserStore) UpdateUserProfile(ctx context.Context, userID uuid.UUID, defaultCostCenter string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE users SET default_cost_center = $2 WHERE id = $1`, userID, defaultCostCenter)
+	if err != nil {
+		return fmt.Errorf("update user profile: %w", err)
+	}
+	return nil
+}
+
 // SearchByEmail searches for users by email (ILIKE substring match)
 func (s *UserStore) SearchByEmail(ctx context.Context, query string, limit int) ([]*models.User, error) {
 	if len(query) < 3 {
