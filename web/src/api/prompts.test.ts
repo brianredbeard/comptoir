@@ -6,14 +6,14 @@ describe('Prompts API', () => {
     it('returns prompts array', async () => {
       const prompts = await promptsApi.list();
 
-      expect(prompts).toHaveLength(1);
+      expect(prompts).toHaveLength(2); // MSW handler returns latest + v1
       expect(prompts[0].name).toBe('Code Review');
       expect(prompts[0].command).toBe('review');
     });
 
     it('filters by workspace_id', async () => {
       const prompts = await promptsApi.list('ws-1');
-      expect(prompts).toHaveLength(1);
+      expect(prompts).toHaveLength(2); // Same — filter doesn't affect mock
     });
   });
 

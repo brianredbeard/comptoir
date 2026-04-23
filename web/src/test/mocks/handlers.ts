@@ -33,7 +33,20 @@ export const handlers = [
 
   // Admin moderation
   http.get(`${BASE}/admin/moderation/deleted`, () => {
-    return HttpResponse.json([]);
+    return HttpResponse.json({
+      messages: [
+        {
+          id: 'msg-1',
+          conversation_id: 'conv-1',
+          conversation_title: 'Test Chat',
+          user_email: 'test@example.com',
+          model_id: 'gpt-4',
+          content: 'Test message content',
+          deleted_at: '2026-04-23T00:00:00Z',
+        },
+      ],
+      total: 1,
+    });
   }),
 
   // Auth endpoints

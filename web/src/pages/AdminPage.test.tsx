@@ -121,8 +121,8 @@ describe('AdminPage', () => {
     await user.click(screen.getAllByText('MCP Servers')[0]);
 
     await waitFor(() => {
-      expect(screen.getByText(/Not Yet Available/i)).toBeInTheDocument();
-      expect(screen.getByText(/configure Model Context Protocol/i)).toBeInTheDocument();
+      // MCPServerManager component is now wired — expect the actual component
+      expect(screen.getByText(/Add Server/i) || screen.getByText(/No MCP servers configured/i)).toBeTruthy();
     });
   });
 
