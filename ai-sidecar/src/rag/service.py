@@ -114,6 +114,16 @@ class RAGServicer(rag_pb2_grpc.RAGServiceServicer):
             context.set_details("Database connection not available")
             return rag_pb2.GetIngestionStatusResponse()
 
+        # Validate UUID format before querying
+        import uuid as uuid_mod
+
+        try:
+            uuid_mod.UUID(doc_id)
+        except ValueError:
+            context.set_code(grpc.StatusCode.NOT_FOUND)
+            context.set_details(f"Document not found: {doc_id}")
+            return rag_pb2.GetIngestionStatusResponse()
+
         async with self.db.acquire() as conn:
             row = await conn.fetchrow(
                 "SELECT status::text, chunk_count FROM documents WHERE id = $1::uuid",

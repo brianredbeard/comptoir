@@ -59,7 +59,9 @@ async def serve():
 
         # Register RAG service only (chat providers moved to Go)
         rag_pb2_grpc.add_RAGServiceServicer_to_server(
-            RAGServicer(pipeline, retriever, embedding_provider, db_pool=db_pool),
+            RAGServicer(
+                pipeline, retriever, embedding_provider, db_pool=db_pool, config=config
+            ),
             server,
         )
 

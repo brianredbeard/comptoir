@@ -16,20 +16,28 @@ class Chunk:
 
 
 def chunk_document(
-    doc: DoclingDocument, tokenizer_name: str, max_tokens: int = 512
+    doc: DoclingDocument,
+    tokenizer_name: str,
+    max_tokens: int = 512,
+    strategy: str = "hybrid",
 ) -> list[Chunk]:
-    """Split a DoclingDocument into structure-aware chunks using HybridChunker.
+    """Split a DoclingDocument into structure-aware chunks.
 
     Args:
         doc: DoclingDocument to chunk
-        tokenizer_name: HuggingFace tokenizer identifier (e.g., "sentence-transformers/all-MiniLM-L6-v2")
+        tokenizer_name: HuggingFace tokenizer identifier
         max_tokens: Maximum tokens per chunk
+        strategy: "hybrid" (default) or "hierarchical"
 
     Returns:
         List of chunks with populated flat scalar metadata
     """
-    # Instantiate HybridChunker with tokenizer
-    chunker = HybridChunker(tokenizer=tokenizer_name, max_tokens=max_tokens)
+    from docling_core.transforms.chunker import HierarchicalChunker
+
+    if strategy == "hierarchical":
+        chunker = HierarchicalChunker()
+    else:
+        chunker = HybridChunker(tokenizer=tokenizer_name, max_tokens=max_tokens)
 
     # Chunk the document - yields DocChunk objects
     doc_chunks = list(chunker.chunk(doc))

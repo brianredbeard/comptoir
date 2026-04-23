@@ -48,7 +48,11 @@ BINARY_MIMES = {
 
 
 async def parse_document(
-    content: bytes, filename: str, mime_type: str
+    content: bytes,
+    filename: str,
+    mime_type: str,
+    ocr_enabled: bool = False,
+    table_mode: str = "fast",
 ) -> DoclingDocument:
     """Parse document content to DoclingDocument using docling.
 
@@ -56,6 +60,8 @@ async def parse_document(
         content: Raw document bytes
         filename: Original filename
         mime_type: MIME type
+        ocr_enabled: Enable OCR for scanned PDFs/images
+        table_mode: Table structure recognition mode ("fast" or "accurate")
 
     Returns:
         DoclingDocument with structured content
@@ -77,7 +83,9 @@ async def parse_document(
 
     # Try docling for structured document parsing
     try:
-        return await _parse_with_docling(content, filename, mime_type)
+        return await _parse_with_docling(
+            content, filename, mime_type, ocr_enabled=ocr_enabled, table_mode=table_mode
+        )
     except Exception as e:
         # Two-tier fallback strategy
         if mime_type in TEXTUAL_MIMES:
@@ -127,7 +135,11 @@ def _create_text_document(
 
 
 async def _parse_with_docling(
-    content: bytes, filename: str, mime_type: str
+    content: bytes,
+    filename: str,
+    mime_type: str,
+    ocr_enabled: bool = False,
+    table_mode: str = "fast",
 ) -> DoclingDocument:
     """Parse document using docling library in a thread (async-safe)."""
     import tempfile
@@ -136,6 +148,15 @@ async def _parse_with_docling(
     def _sync_convert():
         """Synchronous conversion — runs in thread pool."""
         from docling.document_converter import DocumentConverter
+        from docling.datamodel.pipeline_options import PdfPipelineOptions, TableStructureOptions
+
+        # Configure pipeline based on settings
+        pipeline_options = PdfPipelineOptions()
+        pipeline_options.do_ocr = ocr_enabled
+        if table_mode == "accurate":
+            pipeline_options.table_structure_options = TableStructureOptions(do_cell_matching=True)
+
+        converter = DocumentConverter(pipeline_options=pipeline_options)
 
         # docling needs a file path
         suffix = Path(filename).suffix
@@ -143,7 +164,6 @@ async def _parse_with_docling(
             tmp.write(content)
             tmp.flush()
 
-            converter = DocumentConverter()
             result = converter.convert(tmp.name)
             return result.document
 

@@ -1,7 +1,7 @@
 import json
 import structlog
 
-from .chunker import Chunk, chunk_document
+from .chunker import Chunk, chunk_document, chunk_text_fallback
 from .ingest import parse_document
 from ..config import SidecarConfig
 
@@ -37,18 +37,33 @@ class RAGPipeline:
             mime_type=mime_type,
         )
 
-        # Parse document to DoclingDocument
-        doc = await parse_document(content, filename, mime_type)
+        # Parse document to DoclingDocument (with OCR/table config)
+        doc = await parse_document(
+            content,
+            filename,
+            mime_type,
+            ocr_enabled=self.config.rag_docling_ocr_enabled,
+            table_mode=self.config.rag_docling_table_mode,
+        )
 
         # Chunk the document using configured strategy
-        tokenizer_name = (
-            self.config.rag_chunker_tokenizer or self.config.rag_embedding_model
-        )
-        chunks = chunk_document(
-            doc,
-            tokenizer_name=tokenizer_name,
-            max_tokens=self.config.rag_chunk_max_tokens,
-        )
+        strategy = self.config.rag_chunking_strategy
+        if strategy == "word":
+            chunks = chunk_text_fallback(
+                doc.export_to_markdown(),
+                chunk_size=self.config.rag_chunk_max_tokens,
+                overlap=self.config.rag_chunk_overlap,
+            )
+        else:
+            tokenizer_name = (
+                self.config.rag_chunker_tokenizer or self.config.rag_embedding_model
+            )
+            chunks = chunk_document(
+                doc,
+                tokenizer_name=tokenizer_name,
+                max_tokens=self.config.rag_chunk_max_tokens,
+                strategy=strategy,
+            )
 
         if not chunks:
             logger.warn("no_chunks_generated", document_id=document_id)
