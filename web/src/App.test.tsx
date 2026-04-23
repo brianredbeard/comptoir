@@ -13,6 +13,33 @@ vi.mock('./auth/AuthProvider', () => ({
   }),
 }));
 
+// Mock useCapabilities to provide capabilities immediately
+vi.mock('./contexts/CapabilitiesProvider', async (importOriginal) => {
+  const actual = await importOriginal() as any;
+  return {
+    ...actual,
+    CapabilitiesProvider: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+    useCapabilities: () => ({
+      capabilities: {
+        Conversations: true,
+        Prompts: true,
+        Workspace: true,
+        Sharing: true,
+        PATs: true,
+        Settings: true,
+        Collaboration: true,
+        Admin: true,
+        Documents: true,
+        RAG: true,
+        MCPGovernance: true,
+        UsageAnalytics: true,
+        Moderation: true,
+      },
+      loading: false,
+    }),
+  };
+});
+
 describe('App', () => {
   beforeEach(() => {
     delete (window as any).location;

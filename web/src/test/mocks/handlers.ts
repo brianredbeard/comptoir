@@ -3,6 +3,39 @@ import { http, HttpResponse } from 'msw';
 const BASE = '/api/v1';
 
 export const handlers = [
+  // Capabilities
+  http.get(`${BASE}/capabilities`, () => {
+    return HttpResponse.json({
+      Conversations: true,
+      Prompts: true,
+      Workspace: true,
+      Sharing: true,
+      PATs: true,
+      Settings: true,
+      Collaboration: true,
+      Admin: true,
+      Documents: true,
+      RAG: true,
+      MCPGovernance: true,
+      UsageAnalytics: true,
+      Moderation: true,
+    });
+  }),
+
+  // MCP endpoints
+  http.get(`${BASE}/mcp/servers`, () => {
+    return HttpResponse.json({ servers: [] });
+  }),
+
+  http.get(`${BASE}/mcp/config/allowed-hosts`, () => {
+    return HttpResponse.json({ env_hosts: [], dynamic_hosts: [] });
+  }),
+
+  // Admin moderation
+  http.get(`${BASE}/admin/moderation/deleted`, () => {
+    return HttpResponse.json([]);
+  }),
+
   // Auth endpoints
   http.get(`${BASE}/auth/me`, () => {
     return HttpResponse.json({
