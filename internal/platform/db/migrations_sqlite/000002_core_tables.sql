@@ -87,3 +87,32 @@ CREATE TABLE IF NOT EXISTS config (
     value TEXT NOT NULL,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+
+-- Model providers (for LLM configuration in LOCAL mode)
+CREATE TABLE IF NOT EXISTS model_providers (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    type TEXT NOT NULL,
+    endpoint_url TEXT DEFAULT '',
+    vault_path TEXT DEFAULT '',
+    is_enabled BOOLEAN DEFAULT TRUE,
+    config TEXT, -- JSON
+    auth_method TEXT DEFAULT '',
+    default_max_context_tokens INTEGER,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Provider models (enabled models per provider)
+CREATE TABLE IF NOT EXISTS provider_models (
+    id TEXT PRIMARY KEY,
+    provider_id TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    is_enabled BOOLEAN DEFAULT TRUE,
+    max_context_tokens INTEGER,
+    cost_per_input_token REAL,
+    cost_per_output_token REAL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (provider_id) REFERENCES model_providers(id) ON DELETE CASCADE,
+    UNIQUE(provider_id, model_id)
+);

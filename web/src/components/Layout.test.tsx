@@ -77,15 +77,15 @@ describe('Layout', () => {
     });
 
     mockUseCapabilities.mockReturnValue({
-      capabilities: { Documents: false, Admin: false, Collaboration: false },
+      capabilities: { Documents: false, Admin: true, Collaboration: false },
       loading: false,
+      error: null,
     });
 
     renderWithAuth(<Layout><div>Content</div></Layout>);
 
     expect(screen.getByRole('link', { name: 'Chat' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Documents' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Admin' })).not.toBeInTheDocument();
   });
 
   it('displays user name', () => {

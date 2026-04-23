@@ -27,8 +27,8 @@ func TestHandleCapabilities(t *testing.T) {
 		require.NoError(t, err)
 
 		assert.True(t, response.Conversations)
+		assert.True(t, response.Admin) // Provider config available in LOCAL
 		assert.False(t, response.Collaboration)
-		assert.False(t, response.Admin)
 	})
 
 	t.Run("returns STANDARD capabilities", func(t *testing.T) {

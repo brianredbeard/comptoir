@@ -18,9 +18,11 @@ func TestCapabilities(t *testing.T) {
 		assert.True(t, caps.PATs)
 		assert.True(t, caps.Settings)
 
+		// Provider config available
+		assert.True(t, caps.Admin)
+
 		// Unsupported features
 		assert.False(t, caps.Collaboration)
-		assert.False(t, caps.Admin)
 		assert.False(t, caps.Documents)
 		assert.False(t, caps.RAG)
 		assert.False(t, caps.MCPGovernance)

@@ -31,7 +31,8 @@ func GetCapabilities(mode string) Capabilities {
 			Sharing:       true,
 			PATs:          true,
 			Settings:      true,
-			// All others false
+			Admin:         true, // Provider configuration available in LOCAL
+			// Collaboration, Documents, RAG, MCPGovernance, UsageAnalytics, Moderation remain false
 		}
 	case ModeStandard, ModeScaled:
 		return Capabilities{

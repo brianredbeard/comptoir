@@ -571,6 +571,19 @@ func (h *Handler) HandleListProviderModels(w http.ResponseWriter, r *http.Reques
 	api.WriteJSON(w, http.StatusOK, map[string]interface{}{"models": models})
 }
 
+// RegisterProviderRoutes mounts only provider/model admin routes (for LOCAL mode)
+func (h *Handler) RegisterProviderRoutes(r chi.Router) {
+	r.Get("/admin/providers", h.HandleListProviders)
+	r.Post("/admin/providers", h.HandleCreateProviderFull)
+	r.Put("/admin/providers/{id}", h.HandleUpdateProvider)
+	r.Delete("/admin/providers/{id}", h.HandleDeleteProvider)
+	r.Post("/admin/providers/test", h.wizard.HandleTestProvider)
+	r.Post("/admin/providers/{id}/refresh", h.HandleRefreshModels)
+	r.Put("/admin/providers/{id}/enabled", h.HandleSetProviderEnabled)
+	r.Get("/admin/providers/{id}/models", h.HandleListProviderModels)
+	r.Put("/admin/providers/{id}/models/{modelId}", h.HandleUpdateModel)
+}
+
 // RegisterRoutes mounts admin routes with admin-only middleware
 func (h *Handler) RegisterRoutes(r chi.Router) {
 	r.With(AdminOnly).Get("/admin/providers", h.HandleListProviders)

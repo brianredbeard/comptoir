@@ -185,6 +185,8 @@ func runSQLiteMigrations(ctx context.Context, db *sql.DB) error {
 		`CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, conversation_id TEXT, parent_id TEXT, role TEXT, content TEXT, model_id TEXT, token_count INTEGER, tool_calls TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, deleted_at TIMESTAMP)`,
 		`CREATE TABLE IF NOT EXISTS shares (id TEXT PRIMARY KEY, conversation_id TEXT, message_id TEXT, token TEXT UNIQUE, visibility TEXT, created_by TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, expires_at TIMESTAMP)`,
 		`CREATE TABLE IF NOT EXISTS prompt_templates (id TEXT PRIMARY KEY, workspace_id TEXT, name TEXT, content TEXT, variables TEXT, tags TEXT, is_enabled BOOLEAN, version INTEGER, created_by TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`,
+		`CREATE TABLE IF NOT EXISTS model_providers (id TEXT PRIMARY KEY, name TEXT NOT NULL, type TEXT NOT NULL, endpoint_url TEXT DEFAULT '', vault_path TEXT DEFAULT '', is_enabled BOOLEAN DEFAULT TRUE, config TEXT, auth_method TEXT DEFAULT '', default_max_context_tokens INTEGER, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`,
+		`CREATE TABLE IF NOT EXISTS provider_models (id TEXT PRIMARY KEY, provider_id TEXT NOT NULL, model_id TEXT NOT NULL, display_name TEXT NOT NULL, is_enabled BOOLEAN DEFAULT TRUE, max_context_tokens INTEGER, cost_per_input_token REAL, cost_per_output_token REAL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY (provider_id) REFERENCES model_providers(id) ON DELETE CASCADE, UNIQUE(provider_id, model_id))`,
 	}
 
 	for _, migration := range migrations {
