@@ -30,12 +30,12 @@ func TestHandleAgentCardDiscovery_Success(t *testing.T) {
 		"id", "workspace_id", "blueprint_version_id", "slug", "name", "description",
 		"status", "invocation_mode", "auth_policy", "exposure_policy",
 		"input_schema", "output_schema", "a2a_overrides", "created_at", "updated_at",
-		"blueprint_name", "blueprint_slug", "workspace_name",
+		"blueprint_name", "blueprint_slug", "version_string", "workspace_name",
 	}).AddRow(
 		ifID, wsID, bpvID, "my-agent", "My Agent", "Agent description",
 		"active", "sync", nil, "public_internal",
 		json.RawMessage(`{"type":"object"}`), nil, nil, time.Now(), time.Now(),
-		"Blueprint", "bp-slug", "Workspace",
+		"Blueprint", "bp-slug", "1.0.0", "Workspace",
 	)
 
 	mock.ExpectQuery("SELECT (.+) FROM workspace_interfaces").
@@ -83,12 +83,12 @@ func TestHandleAgentCardDiscovery_NotFound(t *testing.T) {
 	store := &Store{pool: mock}
 
 	// Mock returns no rows for ListPublicInterfaces
-	mock.ExpectQuery("SELECT (.+) FROM workspace_interfaces").
+	mock.ExpectQuery("SELECT").
 		WillReturnRows(pgxmock.NewRows([]string{
 			"id", "workspace_id", "blueprint_version_id", "slug", "name", "description",
 			"status", "invocation_mode", "auth_policy", "exposure_policy",
 			"input_schema", "output_schema", "a2a_overrides", "created_at", "updated_at",
-			"blueprint_name", "blueprint_slug", "workspace_name",
+			"blueprint_name", "blueprint_slug", "version_string", "workspace_name",
 		}))
 
 	r := chi.NewRouter()
