@@ -225,8 +225,7 @@ else
         --env CHATPLATFORM_DATABASE_URL="$DB_URL" \
         --env CHATPLATFORM_SIDECAR_PORT=50052 \
         --env CHATPLATFORM_RAG_EMBEDDING_PROVIDER=local \
-        --env CHATPLATFORM_RAG_LOCAL_BACKEND=onnx \
-        --env CHATPLATFORM_RAG_ONNX_PROVIDER=auto \
+        --env CHATPLATFORM_RAG_LOCAL_BACKEND=torch \
         "$SIDECAR_IMAGE"
 
     echo "==> Waiting for AI sidecar to be ready (up to 60s)..."
