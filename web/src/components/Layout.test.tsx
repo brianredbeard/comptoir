@@ -4,17 +4,27 @@ import { renderWithAuth, mockUser, mockAdminUser } from '../test/helpers';
 import { Layout } from './Layout';
 
 const mockUseAuth = vi.fn();
+const mockUseCapabilities = vi.fn();
 
 vi.mock('../auth/AuthProvider', () => ({
   useAuth: () => mockUseAuth(),
 }));
 
+vi.mock('../contexts/CapabilitiesProvider', () => ({
+  useCapabilities: () => mockUseCapabilities(),
+}));
+
 describe('Layout', () => {
-  it('renders navigation links', () => {
+  it('renders navigation links in STANDARD mode', () => {
     mockUseAuth.mockReturnValue({
       user: mockUser,
       loading: false,
       logout: vi.fn(),
+    });
+
+    mockUseCapabilities.mockReturnValue({
+      capabilities: { Documents: true, Admin: true, Collaboration: true },
+      loading: false,
     });
 
     renderWithAuth(<Layout><div>Content</div></Layout>);
@@ -25,11 +35,16 @@ describe('Layout', () => {
     expect(screen.getByRole('link', { name: 'Tokens' })).toBeInTheDocument();
   });
 
-  it('shows admin link for platform-admins', () => {
+  it('shows admin link for platform-admins in STANDARD mode', () => {
     mockUseAuth.mockReturnValue({
       user: mockAdminUser,
       loading: false,
       logout: vi.fn(),
+    });
+
+    mockUseCapabilities.mockReturnValue({
+      capabilities: { Documents: true, Admin: true, Collaboration: true },
+      loading: false,
     });
 
     renderWithAuth(<Layout><div>Content</div></Layout>);
@@ -44,8 +59,32 @@ describe('Layout', () => {
       logout: vi.fn(),
     });
 
+    mockUseCapabilities.mockReturnValue({
+      capabilities: { Documents: true, Admin: true, Collaboration: true },
+      loading: false,
+    });
+
     renderWithAuth(<Layout><div>Content</div></Layout>);
 
+    expect(screen.queryByRole('link', { name: 'Admin' })).not.toBeInTheDocument();
+  });
+
+  it('hides documents link in LOCAL mode', () => {
+    mockUseAuth.mockReturnValue({
+      user: mockUser,
+      loading: false,
+      logout: vi.fn(),
+    });
+
+    mockUseCapabilities.mockReturnValue({
+      capabilities: { Documents: false, Admin: false, Collaboration: false },
+      loading: false,
+    });
+
+    renderWithAuth(<Layout><div>Content</div></Layout>);
+
+    expect(screen.getByRole('link', { name: 'Chat' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Documents' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Admin' })).not.toBeInTheDocument();
   });
 
@@ -54,6 +93,11 @@ describe('Layout', () => {
       user: mockUser,
       loading: false,
       logout: vi.fn(),
+    });
+
+    mockUseCapabilities.mockReturnValue({
+      capabilities: { Collaboration: true } as any,
+      loading: false,
     });
 
     renderWithAuth(<Layout><div>Content</div></Layout>);
@@ -66,6 +110,11 @@ describe('Layout', () => {
       user: mockUser,
       loading: false,
       logout: vi.fn(),
+    });
+
+    mockUseCapabilities.mockReturnValue({
+      capabilities: { Collaboration: true } as any,
+      loading: false,
     });
 
     renderWithAuth(
@@ -85,6 +134,11 @@ describe('Layout', () => {
       logout: vi.fn(),
     });
 
+    mockUseCapabilities.mockReturnValue({
+      capabilities: { Collaboration: true } as any,
+      loading: false,
+    });
+
     renderWithAuth(<Layout><div>Main only</div></Layout>);
 
     expect(screen.getByText('Main only')).toBeInTheDocument();
@@ -95,6 +149,11 @@ describe('Layout', () => {
       user: mockUser,
       loading: false,
       logout: vi.fn(),
+    });
+
+    mockUseCapabilities.mockReturnValue({
+      capabilities: { Collaboration: true } as any,
+      loading: false,
     });
 
     renderWithAuth(<Layout><div>Content</div></Layout>);

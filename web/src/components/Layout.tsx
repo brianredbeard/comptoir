@@ -18,6 +18,7 @@ import {
 } from '@patternfly/react-core';
 import { OutlinedQuestionCircleIcon } from '@patternfly/react-icons';
 import { useAuth } from '../auth/AuthProvider';
+import { useCapabilities } from '../contexts/CapabilitiesProvider';
 
 interface LayoutProps {
   sidebar?: React.ReactNode;
@@ -26,6 +27,7 @@ interface LayoutProps {
 
 export function Layout({ sidebar, children }: LayoutProps) {
   const { user, logout } = useAuth();
+  const { capabilities } = useCapabilities();
   const currentPath = window.location.pathname;
 
   const isAdmin = user?.groups?.includes('platform-admins');
@@ -50,9 +52,11 @@ export function Layout({ sidebar, children }: LayoutProps) {
                     <NavItem isActive={currentPath === '/'}>
                       <a href="/">Chat</a>
                     </NavItem>
-                    <NavItem isActive={currentPath === '/documents'}>
-                      <a href="/documents">Documents</a>
-                    </NavItem>
+                    {capabilities?.Documents && (
+                      <NavItem isActive={currentPath === '/documents'}>
+                        <a href="/documents">Documents</a>
+                      </NavItem>
+                    )}
                     <NavItem isActive={currentPath === '/prompts'}>
                       <a href="/prompts">Prompts</a>
                     </NavItem>
@@ -65,7 +69,7 @@ export function Layout({ sidebar, children }: LayoutProps) {
                         Help
                       </a>
                     </NavItem>
-                    {isAdmin && (
+                    {isAdmin && capabilities?.Admin && (
                       <NavItem isActive={currentPath === '/admin'}>
                         <a href="/admin">Admin</a>
                       </NavItem>

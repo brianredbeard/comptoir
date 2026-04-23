@@ -6,12 +6,16 @@ import {
   JumpLinks,
   JumpLinksItem,
   ExpandableSection,
+  Label,
 } from '@patternfly/react-core';
 import { useAuth } from '../auth/AuthProvider';
+import { useCapabilities } from '../contexts/CapabilitiesProvider';
 
 export function HelpPage(): React.JSX.Element {
   const { user } = useAuth();
+  const { capabilities } = useCapabilities();
   const isAdmin = user?.groups?.includes('platform-admins');
+  const isLocalMode = capabilities?.Collaboration === false;
 
   // Handle hash fragment scrolling on mount
   useEffect(() => {
@@ -57,9 +61,16 @@ export function HelpPage(): React.JSX.Element {
 
         {/* Content Area */}
         <div id="help-content" style={{ flex: 1, minWidth: 0 }}>
-          <h1>Help & Documentation</h1>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+            <h1>Help & Documentation</h1>
+            {isLocalMode && (
+              <Label color="blue">LOCAL Mode - Single User</Label>
+            )}
+          </div>
           <p style={{ color: '#6a6e73', marginTop: '0.5rem' }}>
-            Complete guide to using the Chat Platform.
+            {isLocalMode
+              ? 'Single-user deployment with local authentication. For team features, see STANDARD mode deployment.'
+              : 'Complete guide to using the Chat Platform.'}
           </p>
 
           {/* Getting Started */}
@@ -70,7 +81,9 @@ export function HelpPage(): React.JSX.Element {
 
               <h3 style={{ marginTop: '1.5rem' }}>Logging In</h3>
               <p>
-                Click the "Sign in with SSO" button to authenticate via Keycloak. You'll be redirected to your organization's login page.
+                {isLocalMode
+                  ? 'Use your local username and password to sign in. The default admin account is username "admin" with password "admin" (change after first login).'
+                  : 'Click the "Sign in with Keycloak" button to authenticate via your organization\'s SSO provider.'}
               </p>
 
               <h3 style={{ marginTop: '1.5rem' }}>Your First Conversation</h3>
