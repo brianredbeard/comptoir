@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"time"
 
 	ragpb "github.com/redhat/chatplatform/internal/platform/provider/gen/chatplatform/rag/v1"
 	"google.golang.org/grpc"
@@ -38,6 +39,18 @@ func (r *RAGClient) Close() error {
 	return nil
 }
 
+// IsHealthy returns true if the RAG service responds to a health check
+func (r *RAGClient) IsHealthy() bool {
+	if r.conn == nil || r.client == nil {
+		return false
+	}
+	// Simple health check: try a minimal RPC with short timeout
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	_, err := r.client.Embed(ctx, &ragpb.EmbedRequest{Texts: []string{"health"}})
+	return err == nil
+}
+
 // IngestDocument sends a document for ingestion (chunk, embed, store)
 func (r *RAGClient) IngestDocument(ctx context.Context, documentID, filename string, content []byte, mimeType string) (int32, error) {
 	resp, err := r.client.IngestDocument(ctx, &ragpb.IngestDocumentRequest{
@@ -61,8 +74,9 @@ type RetrievedChunk struct {
 	Filename   string
 }
 
-// Retrieve finds relevant chunks for a query
-func (r *RAGClient) Retrieve(ctx context.Context, query string, limit int32, workspaceID string) ([]RetrievedChunk, error) {
+// Retrieve finds relevant chunks for a query.
+// If focusedDocIDs is non-empty, results are filtered to only those documents.
+func (r *RAGClient) Retrieve(ctx context.Context, query string, limit int32, workspaceID string, focusedDocIDs []string) ([]RetrievedChunk, error) {
 	req := &ragpb.RetrieveRequest{
 		Query: query,
 		Limit: limit,
@@ -76,8 +90,17 @@ func (r *RAGClient) Retrieve(ctx context.Context, query string, limit int32, wor
 		return nil, fmt.Errorf("retrieve: %w", err)
 	}
 
+	// Build focused doc set for filtering
+	focusedSet := make(map[string]bool, len(focusedDocIDs))
+	for _, id := range focusedDocIDs {
+		focusedSet[id] = true
+	}
+
 	chunks := make([]RetrievedChunk, 0, len(resp.Chunks))
 	for _, c := range resp.Chunks {
+		if len(focusedSet) > 0 && !focusedSet[c.DocumentId] {
+			continue
+		}
 		chunks = append(chunks, RetrievedChunk{
 			DocumentID: c.DocumentId,
 			ChunkIndex: c.ChunkIndex,

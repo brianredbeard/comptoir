@@ -99,3 +99,61 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
 	_, err := s.pool.Exec(ctx, `DELETE FROM mcp_server_definitions WHERE id = $1`, id)
 	return err
 }
+
+// ToolFunction describes a tool's callable interface
+type ToolFunction struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	Parameters  map[string]any `json:"parameters"`
+}
+
+// Tool represents an MCP tool exposed to the LLM
+type Tool struct {
+	Type     string       `json:"type"`
+	Function ToolFunction `json:"function"`
+}
+
+// GetToolsForConversation returns tools available for a conversation based on its model and workspace.
+// Returns the tool list and a routing map (tool name → server ID) for dispatching tool calls.
+func (s *Store) GetToolsForConversation(ctx context.Context, modelID string, workspaceID *uuid.UUID) ([]Tool, map[string]ToolRouting, error) {
+	// Query workspace server assignments to find active MCP servers
+	if workspaceID == nil {
+		return nil, nil, nil
+	}
+
+	rows, err := s.pool.Query(ctx, `
+		SELECT sd.id, sd.name, tc.tool_name, tc.tool_description, tc.tool_input_schema
+		FROM mcp_server_definitions sd
+		JOIN mcp_workspace_servers ws ON ws.server_id = sd.id
+		JOIN mcp_tool_cache tc ON tc.server_id = sd.id
+		WHERE ws.workspace_id = $1 AND sd.status = 'active'
+		ORDER BY tc.tool_name
+	`, *workspaceID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("get tools for conversation: %w", err)
+	}
+	defer rows.Close()
+
+	var tools []Tool
+	routing := make(map[string]ToolRouting)
+
+	for rows.Next() {
+		var serverID uuid.UUID
+		var serverName, toolName, toolDesc string
+		var inputSchema map[string]any
+		if err := rows.Scan(&serverID, &serverName, &toolName, &toolDesc, &inputSchema); err != nil {
+			return nil, nil, fmt.Errorf("scan tool row: %w", err)
+		}
+		tools = append(tools, Tool{
+			Type: "function",
+			Function: ToolFunction{
+				Name:        toolName,
+				Description: toolDesc,
+				Parameters:  inputSchema,
+			},
+		})
+		routing[toolName] = ToolRouting{ServerID: serverID}
+	}
+
+	return tools, routing, rows.Err()
+}

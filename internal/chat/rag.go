@@ -10,12 +10,12 @@ import (
 )
 
 // BuildRAGContext retrieves relevant document chunks and formats them as context messages
-func BuildRAGContext(ctx context.Context, ragClient *providerPkg.RAGClient, query string, workspaceID string) ([]providers.Message, error) {
+func BuildRAGContext(ctx context.Context, ragClient *providerPkg.RAGClient, query string, workspaceID string, focusedDocIDs []string) ([]providers.Message, error) {
 	if ragClient == nil || workspaceID == "" {
 		return nil, nil
 	}
 
-	chunks, err := ragClient.Retrieve(ctx, query, 5, workspaceID)
+	chunks, err := ragClient.Retrieve(ctx, query, 5, workspaceID, focusedDocIDs)
 	if err != nil {
 		return nil, fmt.Errorf("RAG retrieve: %w", err)
 	}

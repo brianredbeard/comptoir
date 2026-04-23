@@ -39,7 +39,7 @@ func RetrieveAttachmentChunks(ctx context.Context, ragClient *providerPkg.RAGCli
 	}
 
 	// Retrieve all chunks, then filter by attachment document IDs
-	chunks, err := ragClient.Retrieve(ctx, query, 20, "")
+	chunks, err := ragClient.Retrieve(ctx, query, 20, "", nil)
 	if err != nil {
 		return nil, fmt.Errorf("RAG retrieve attachment chunks: %w", err)
 	}

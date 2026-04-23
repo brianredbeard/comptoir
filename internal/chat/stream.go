@@ -74,6 +74,16 @@ func (s *SSEWriter) WriteWarning(message string) error {
 	return s.writeEvent("warning", WarningEvent{Message: message})
 }
 
+// WriteToolCall sends a tool_call event
+func (s *SSEWriter) WriteToolCall(data interface{}) error {
+	return s.writeEvent("tool_call", data)
+}
+
+// WriteToolResult sends a tool_result event
+func (s *SSEWriter) WriteToolResult(data interface{}) error {
+	return s.writeEvent("tool_result", data)
+}
+
 func (s *SSEWriter) writeEvent(eventType string, data interface{}) error {
 	jsonData, err := json.Marshal(data)
 	if err != nil {
