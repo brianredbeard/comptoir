@@ -19,7 +19,7 @@ func TestUserFromSession(t *testing.T) {
 
 		user := userFromSession(data)
 
-		assert.Equal(t, "auth0|123", user.KeycloakSub)
+		assert.Equal(t, "auth0|123", user.Subject)
 		assert.Equal(t, "alice@example.com", user.Email)
 		assert.Equal(t, "Alice", user.DisplayName)
 		assert.Equal(t, []string{"engineering"}, user.Groups)

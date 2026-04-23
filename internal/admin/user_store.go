@@ -33,7 +33,7 @@ func (s *UserStore) ListUsers(ctx context.Context) ([]*models.User, error) {
 	var users []*models.User
 	for rows.Next() {
 		u := &models.User{}
-		if err := rows.Scan(&u.ID, &u.KeycloakSub, &u.Email, &u.DisplayName, &u.AvatarURL, &u.Status, &u.CreatedAt, &u.LastLoginAt); err != nil {
+		if err := rows.Scan(&u.ID, &u.Subject, &u.Email, &u.DisplayName, &u.AvatarURL, &u.Status, &u.CreatedAt, &u.LastLoginAt); err != nil {
 			return nil, err
 		}
 		users = append(users, u)
@@ -113,7 +113,7 @@ func (s *UserStore) SearchByEmail(ctx context.Context, query string, limit int) 
 	var users []*models.User
 	for rows.Next() {
 		u := &models.User{}
-		if err := rows.Scan(&u.ID, &u.KeycloakSub, &u.Email, &u.DisplayName, &u.AvatarURL, &u.Status, &u.CreatedAt, &u.LastLoginAt); err != nil {
+		if err := rows.Scan(&u.ID, &u.Subject, &u.Email, &u.DisplayName, &u.AvatarURL, &u.Status, &u.CreatedAt, &u.LastLoginAt); err != nil {
 			return nil, err
 		}
 		users = append(users, u)

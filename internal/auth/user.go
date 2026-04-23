@@ -40,7 +40,7 @@ func (s *UserStore) UpsertFromOIDC(ctx context.Context, sub, email, displayName 
 			last_login_at = EXCLUDED.last_login_at
 		RETURNING id, keycloak_sub, email, display_name, avatar_url, status, created_at, last_login_at
 	`, sub, email, displayName, now).Scan(
-		&user.ID, &user.KeycloakSub, &user.Email, &user.DisplayName,
+		&user.ID, &user.Subject, &user.Email, &user.DisplayName,
 		&user.AvatarURL, &user.Status, &user.CreatedAt, &user.LastLoginAt,
 	)
 	if err != nil {
@@ -57,7 +57,7 @@ func (s *UserStore) GetByID(ctx context.Context, id uuid.UUID) (*models.User, er
 		SELECT id, keycloak_sub, email, display_name, avatar_url, status, created_at, last_login_at
 		FROM users WHERE id = $1
 	`, id).Scan(
-		&user.ID, &user.KeycloakSub, &user.Email, &user.DisplayName,
+		&user.ID, &user.Subject, &user.Email, &user.DisplayName,
 		&user.AvatarURL, &user.Status, &user.CreatedAt, &user.LastLoginAt,
 	)
 	if err != nil {
@@ -73,7 +73,7 @@ func (s *UserStore) GetBySub(ctx context.Context, sub string) (*models.User, err
 		SELECT id, keycloak_sub, email, display_name, avatar_url, status, created_at, last_login_at
 		FROM users WHERE keycloak_sub = $1
 	`, sub).Scan(
-		&user.ID, &user.KeycloakSub, &user.Email, &user.DisplayName,
+		&user.ID, &user.Subject, &user.Email, &user.DisplayName,
 		&user.AvatarURL, &user.Status, &user.CreatedAt, &user.LastLoginAt,
 	)
 	if err != nil {

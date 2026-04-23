@@ -5,20 +5,23 @@ import (
 	"net/http"
 	"strings"
 
-	"golang.org/x/oauth2"
-
 	"github.com/redhat/chatplatform/pkg/api"
 	"github.com/redhat/chatplatform/pkg/models"
 )
 
 // Middleware returns HTTP middleware that validates sessions, PATs, or OIDC Bearer tokens
 // Order: session cookie → PAT (cpat_ prefix) → OIDC Bearer token
-func Middleware(sessions *SessionStore, users *UserStore, oidc *OIDCProvider, patStore *PATStore) func(http.Handler) http.Handler {
+func Middleware(sessions SessionStoreInterface, users *UserStore, oidc *OIDCProvider, patStore *PATStore) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
+		// Wrap OIDC provider if available
+		var authProvider Provider
+		if oidc != nil {
+			authProvider = NewOIDCAuthProvider(oidc)
+		}
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// 1. Try session cookie first
 			if sessionID := GetSessionID(r); sessionID != "" {
-				if session, ok := sessions.Get(sessionID); ok {
+				if session, ok := sessions.Get(r.Context(), sessionID); ok {
 					user := userFromSession(session)
 					if dbUser, err := users.GetBySub(r.Context(), session.UserSub); err == nil {
 						user = dbUser
@@ -56,38 +59,22 @@ func Middleware(sessions *SessionStore, users *UserStore, oidc *OIDCProvider, pa
 					return
 				}
 
-				// 3. OIDC Bearer token
-				if oidc != nil {
-					tokenSource := oauth2.StaticTokenSource(&oauth2.Token{AccessToken: tokenStr})
-					userInfo, err := oidc.Provider.UserInfo(r.Context(), tokenSource)
+				// 3. OIDC Bearer token (via provider interface)
+				if authProvider != nil {
+					userInfo, err := authProvider.ValidateBearerToken(r.Context(), tokenStr)
 					if err != nil {
-						slog.Debug("userinfo validation failed", "error", err)
+						slog.Debug("bearer token validation failed", "error", err)
 						api.WriteError(w, http.StatusUnauthorized, "INVALID_TOKEN", "token validation failed")
 						return
 					}
 
-					var claims OIDCClaims
-					if err := userInfo.Claims(&claims); err != nil {
-						slog.Error("failed to extract userinfo claims", "error", err)
-						api.WriteError(w, http.StatusUnauthorized, "CLAIMS_ERROR", "failed to extract claims")
-						return
-					}
-
-					displayName := claims.Name
-					if displayName == "" {
-						displayName = claims.DisplayName
-					}
-					if displayName == "" {
-						displayName = claims.Email
-					}
-
-					user, err := users.UpsertFromOIDC(r.Context(), claims.Sub, claims.Email, displayName)
+					user, err := users.UpsertFromOIDC(r.Context(), userInfo.Subject, userInfo.Email, userInfo.DisplayName)
 					if err != nil {
 						slog.Error("user upsert from bearer token failed", "error", err)
 						api.WriteError(w, http.StatusInternalServerError, "USER_ERROR", "failed to create user")
 						return
 					}
-					user.Groups = claims.Groups
+					user.Groups = userInfo.Groups
 
 					ctx := WithUser(r.Context(), user)
 					next.ServeHTTP(w, r.WithContext(ctx))
@@ -105,7 +92,7 @@ func Middleware(sessions *SessionStore, users *UserStore, oidc *OIDCProvider, pa
 
 func userFromSession(session *SessionData) *models.User {
 	return &models.User{
-		KeycloakSub: session.UserSub,
+		Subject: session.UserSub,
 		Email:       session.Email,
 		DisplayName: session.DisplayName,
 		Groups:      session.Groups,

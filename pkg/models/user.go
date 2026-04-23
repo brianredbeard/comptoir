@@ -9,7 +9,7 @@ import (
 // User represents a platform user
 type User struct {
 	ID                uuid.UUID  `json:"id" db:"id"`
-	KeycloakSub       string     `json:"keycloak_sub" db:"keycloak_sub"`
+	Subject           string     `json:"keycloak_sub" db:"keycloak_sub"` // Provider-neutral identity (JSON/DB use legacy name for compatibility)
 	Email             string     `json:"email" db:"email"`
 	DisplayName       string     `json:"display_name" db:"display_name"`
 	AvatarURL         *string    `json:"avatar_url,omitempty" db:"avatar_url"`

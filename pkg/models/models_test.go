@@ -10,6 +10,44 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestUser_ProviderNeutralIdentity(t *testing.T) {
+	t.Run("Subject field exists and is provider-neutral", func(t *testing.T) {
+		user := &User{
+			ID:          uuid.New(),
+			Subject:     "local|user-123",
+			Email:       "test@example.com",
+			DisplayName: "Test User",
+			Status:      "active",
+			CreatedAt:   time.Now().UTC(),
+		}
+
+		// Verify Subject field works
+		assert.Equal(t, "local|user-123", user.Subject)
+		assert.NotEmpty(t, user.Subject)
+	})
+
+	t.Run("JSON serialization uses keycloak_sub for backward compatibility", func(t *testing.T) {
+		user := &User{
+			ID:          uuid.New(),
+			Subject:     "auth0|12345",
+			Email:       "test@example.com",
+			DisplayName: "Test",
+			Status:      "active",
+			CreatedAt:   time.Now().UTC(),
+		}
+
+		data, err := json.Marshal(user)
+		require.NoError(t, err)
+
+		var jsonMap map[string]any
+		err = json.Unmarshal(data, &jsonMap)
+		require.NoError(t, err)
+
+		// Should serialize as keycloak_sub for backward compatibility
+		assert.Equal(t, "auth0|12345", jsonMap["keycloak_sub"])
+	})
+}
+
 func TestUser_JSONSerialization(t *testing.T) {
 	t.Run("marshal and unmarshal preserves all fields", func(t *testing.T) {
 		now := time.Now().UTC().Truncate(time.Millisecond)
@@ -19,7 +57,7 @@ func TestUser_JSONSerialization(t *testing.T) {
 
 		user := &User{
 			ID:                uuid.New(),
-			KeycloakSub:       "auth0|12345",
+			Subject:       "auth0|12345",
 			Email:             "alice@example.com",
 			DisplayName:       "Alice Smith",
 			AvatarURL:         &avatarURL,
@@ -40,7 +78,7 @@ func TestUser_JSONSerialization(t *testing.T) {
 		require.NoError(t, err)
 
 		assert.Equal(t, user.ID, decoded.ID)
-		assert.Equal(t, user.KeycloakSub, decoded.KeycloakSub)
+		assert.Equal(t, user.Subject, decoded.Subject)
 		assert.Equal(t, user.Email, decoded.Email)
 		assert.Equal(t, user.DisplayName, decoded.DisplayName)
 		require.NotNil(t, decoded.AvatarURL)
@@ -59,7 +97,7 @@ func TestUser_JSONSerialization(t *testing.T) {
 	t.Run("omits optional fields when nil or empty", func(t *testing.T) {
 		user := &User{
 			ID:             uuid.New(),
-			KeycloakSub:    "sub-123",
+			Subject:    "sub-123",
 			Email:          "test@example.com",
 			DisplayName:    "Test",
 			Status:         "active",
