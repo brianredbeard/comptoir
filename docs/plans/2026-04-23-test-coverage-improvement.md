@@ -119,7 +119,7 @@ Type: Feature
 - [x] Task 8: Agents store tests — interfaces + directory
 - [x] Task 9: Agents A2A, discovery, and scheduler tests
 
-**Total Tasks:** 9 | **Completed:** 9 | **Remaining:** 0
+**Total Tasks:** 9 | **Completed:** 4 (frontend) + 3 partial (backend) | **Remaining:** Reach 95% (currently 63.4%)
 
 ## Implementation Tasks
 
