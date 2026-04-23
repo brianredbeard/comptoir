@@ -3,6 +3,7 @@ package localstore
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -74,7 +75,8 @@ func (s *ProviderStore) Create(ctx context.Context, p *admin.ModelProvider) erro
 	return err
 }
 
-// CreateFull creates a provider with encrypted credentials stored in config JSON
+// CreateFull creates a provider with credentials. In LOCAL mode (no Vault),
+// encrypted bytes are base64-encoded to survive JSON/SQLite storage.
 func (s *ProviderStore) CreateFull(ctx context.Context, p *admin.ModelProvider, encryptedCreds []byte) error {
 	p.ID = uuid.New()
 	p.CreatedAt = time.Now()
@@ -83,7 +85,7 @@ func (s *ProviderStore) CreateFull(ctx context.Context, p *admin.ModelProvider, 
 		if len(p.Config) > 0 {
 			json.Unmarshal(p.Config, &configMap)
 		}
-		configMap["encrypted_credentials"] = string(encryptedCreds)
+		configMap["encrypted_credentials_b64"] = base64.StdEncoding.EncodeToString(encryptedCreds)
 		p.Config, _ = json.Marshal(configMap)
 	}
 	_, err := s.db.ExecContext(ctx, `
@@ -111,7 +113,8 @@ func (s *ProviderStore) SetEnabled(ctx context.Context, id uuid.UUID, enabled bo
 	return err
 }
 
-// GetCredentials returns credentials from config JSON (LOCAL — no Vault)
+// GetCredentials returns credentials from config JSON (LOCAL — no Vault).
+// Decodes base64-encoded encrypted credentials.
 func (s *ProviderStore) GetCredentials(ctx context.Context, id uuid.UUID, vaultGetter admin.VaultReader) (map[string]string, error) {
 	p, err := s.GetByID(ctx, id)
 	if err != nil || p == nil {
@@ -121,8 +124,22 @@ func (s *ProviderStore) GetCredentials(ctx context.Context, id uuid.UUID, vaultG
 	if len(p.Config) > 0 {
 		json.Unmarshal(p.Config, &configMap)
 	}
+
 	result := map[string]string{}
+
+	// Decode base64-wrapped encrypted credentials
+	if b64, ok := configMap["encrypted_credentials_b64"].(string); ok {
+		decoded, err := base64.StdEncoding.DecodeString(b64)
+		if err == nil {
+			result["encrypted_credentials"] = string(decoded)
+		}
+	}
+
+	// Also include any plain string config values
 	for k, v := range configMap {
+		if k == "encrypted_credentials_b64" {
+			continue
+		}
 		if str, ok := v.(string); ok {
 			result[k] = str
 		}
