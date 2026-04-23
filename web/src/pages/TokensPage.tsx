@@ -7,19 +7,27 @@ import { Layout } from '../components/Layout';
 import { tokensApi, PAT } from '../api/tokens';
 import { HelpTooltip } from '../components/help/HelpTooltip';
 
-export function TokensPage() {
+const SCOPE_DESCRIPTIONS: Record<string, string> = {
+  'chat:read': 'Read messages and conversation history',
+  'chat:write': 'Send messages and create conversations',
+  'admin:read': 'View system settings, users, and audit logs',
+  'admin:write': 'Modify system settings, manage users and providers',
+};
+
+export function TokensPage(): React.JSX.Element {
   const [tokens, setTokens] = useState<PAT[]>([]);
   const [showCreate, setShowCreate] = useState(false);
   const [newName, setNewName] = useState('');
   const [selectedScopes, setSelectedScopes] = useState<string[]>([]);
   const [createdToken, setCreatedToken] = useState<string | null>(null);
+  const [revokeTarget, setRevokeTarget] = useState<PAT | null>(null);
 
-  const loadTokens = () => tokensApi.list().then(setTokens).catch(console.error);
+  const loadTokens = (): void => { tokensApi.list().then(setTokens).catch(console.error); };
   useEffect(() => { loadTokens(); }, []);
 
   const availableScopes = ['chat:read', 'chat:write', 'admin:read', 'admin:write'];
 
-  const handleCreate = async () => {
+  const handleCreate = async (): Promise<void> => {
     const result = await tokensApi.create({ name: newName, scopes: selectedScopes });
     setCreatedToken(result.token || null);
     setNewName('');
@@ -28,8 +36,10 @@ export function TokensPage() {
     loadTokens();
   };
 
-  const handleRevoke = async (id: string) => {
-    await tokensApi.revoke(id);
+  const handleRevoke = async (): Promise<void> => {
+    if (!revokeTarget) return;
+    await tokensApi.revoke(revokeTarget.id);
+    setRevokeTarget(null);
     loadTokens();
   };
 
@@ -73,7 +83,7 @@ export function TokensPage() {
                 <td style={{ padding: '0.75rem' }}>{new Date(t.created_at).toLocaleDateString()}</td>
                 <td style={{ padding: '0.75rem' }}>{t.last_used_at ? new Date(t.last_used_at).toLocaleString() : '—'}</td>
                 <td style={{ padding: '0.75rem' }}>
-                  <Button variant="link" size="sm" isDanger onClick={() => handleRevoke(t.id)}>Revoke</Button>
+                  <Button variant="link" size="sm" isDanger onClick={() => setRevokeTarget(t)}>Revoke</Button>
                 </td>
               </tr>
             ))}
@@ -83,6 +93,7 @@ export function TokensPage() {
           </tbody>
         </table>
 
+        {/* Create Token Modal */}
         {showCreate && (
           <Modal isOpen={showCreate} onClose={() => setShowCreate(false)} variant="small">
             <ModalHeader title="Create Personal Access Token" />
@@ -92,23 +103,50 @@ export function TokensPage() {
                 <TextInput value={newName} onChange={(_e, val) => setNewName(val)} placeholder="e.g., CI Bot" aria-label="Token name" />
               </div>
               <div>
-                <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 500 }}>Scopes</label>
+                <label style={{ display: 'block', marginBottom: '0.25rem', fontWeight: 500 }}>Scopes</label>
+                <p style={{ color: '#6a6e73', fontSize: '0.875rem', marginBottom: '0.75rem' }}>
+                  Choose only the access this token needs.
+                </p>
                 {availableScopes.map(scope => (
-                  <Checkbox
-                    key={scope}
-                    id={`scope-${scope}`}
-                    label={scope}
-                    isChecked={selectedScopes.includes(scope)}
-                    onChange={(_e, checked) => {
-                      setSelectedScopes(prev => checked ? [...prev, scope] : prev.filter(s => s !== scope));
-                    }}
-                  />
+                  <div key={scope} style={{ marginBottom: '0.75rem' }}>
+                    <Checkbox
+                      id={`scope-${scope}`}
+                      label={scope}
+                      isChecked={selectedScopes.includes(scope)}
+                      onChange={(_e, checked) => {
+                        setSelectedScopes(prev => checked ? [...prev, scope] : prev.filter(s => s !== scope));
+                      }}
+                    />
+                    <div style={{ paddingLeft: '1.75rem', fontSize: '0.8rem', color: '#6a6e73', marginTop: '0.125rem' }}>
+                      {SCOPE_DESCRIPTIONS[scope]}
+                    </div>
+                  </div>
                 ))}
               </div>
             </ModalBody>
             <ModalFooter>
               <Button variant="primary" onClick={handleCreate} isDisabled={!newName.trim() || selectedScopes.length === 0}>Create</Button>
               <Button variant="link" onClick={() => setShowCreate(false)}>Cancel</Button>
+            </ModalFooter>
+          </Modal>
+        )}
+
+        {/* Revoke Confirmation Modal */}
+        {revokeTarget && (
+          <Modal isOpen={!!revokeTarget} onClose={() => setRevokeTarget(null)} variant="small">
+            <ModalHeader title="Revoke Token" />
+            <ModalBody>
+              <p>
+                Token <strong>{revokeTarget.name}</strong> will stop working immediately.
+                Any applications using this token will lose access.
+              </p>
+              <p style={{ marginTop: '0.5rem', color: '#6a6e73', fontSize: '0.875rem' }}>
+                Revoked tokens cannot be restored.
+              </p>
+            </ModalBody>
+            <ModalFooter>
+              <Button variant="danger" onClick={handleRevoke}>Revoke</Button>
+              <Button variant="link" onClick={() => setRevokeTarget(null)}>Cancel</Button>
             </ModalFooter>
           </Modal>
         )}
