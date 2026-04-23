@@ -29,17 +29,17 @@ func TestLocalChecker(t *testing.T) {
 		assert.True(t, allowed, "authenticated user should have all permissions")
 	})
 
-	t.Run("Check denies permission for different user", func(t *testing.T) {
+	t.Run("Check denies unauthenticated request (empty subject)", func(t *testing.T) {
 		allowed, err := checker.Check(ctx, CheckRequest{
 			ResourceType: "conversation",
 			ResourceID:   "conv-456",
 			Permission:   "view",
 			SubjectType:  "user",
-			SubjectID:    "user-999",
+			SubjectID:    "", // No authenticated user
 		})
 
 		require.NoError(t, err)
-		assert.False(t, allowed, "different user should be denied")
+		assert.False(t, allowed, "unauthenticated request should be denied")
 	})
 
 	t.Run("LookupResources returns all requested resources for authenticated user", func(t *testing.T) {

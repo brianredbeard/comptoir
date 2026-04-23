@@ -32,9 +32,17 @@ function AppContent() {
   const path = window.location.pathname;
   if (path.startsWith('/shared/')) return <SharedConversationView />;
 
-  // Gate STANDARD-only routes
-  if (path === '/admin' && capabilities?.Admin) return <AdminPage />;
-  if (path === '/documents' && capabilities?.Documents) return <DocumentsPage />;
+  // Gate STANDARD-only routes — redirect to / if capability disabled
+  if (path === '/admin') {
+    if (capabilities?.Admin) return <AdminPage />;
+    window.location.href = '/';
+    return null;
+  }
+  if (path === '/documents') {
+    if (capabilities?.Documents) return <DocumentsPage />;
+    window.location.href = '/';
+    return null;
+  }
 
   // Available in all modes
   if (path === '/prompts') return <PromptsPage />;

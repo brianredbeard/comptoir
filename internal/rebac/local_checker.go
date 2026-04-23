@@ -2,21 +2,19 @@ package rebac
 
 import "context"
 
-// LocalChecker implements owner-all authorization for single-user LOCAL mode
-// The single authenticated user is implicitly the owner of all resources
-type LocalChecker struct {
-	userID string
-}
+// LocalChecker implements owner-all authorization for single-user LOCAL mode.
+// Any authenticated request is granted — there is only one user.
+type LocalChecker struct{}
 
-// NewLocalChecker creates a local authorization checker for a single user
+// NewLocalChecker creates a local authorization checker for single-user mode
 func NewLocalChecker(userID string) *LocalChecker {
-	return &LocalChecker{userID: userID}
+	return &LocalChecker{}
 }
 
-// Check grants all permissions to the authenticated user, denies others
+// Check grants all permissions to any subject with a non-empty ID (authenticated)
 func (c *LocalChecker) Check(ctx context.Context, req CheckRequest) (bool, error) {
-	// Single-user mode: the authenticated user owns everything
-	return req.SubjectID == c.userID, nil
+	// Single-user LOCAL: any authenticated user (non-empty subject) owns everything
+	return req.SubjectID != "", nil
 }
 
 // LookupResources returns all resources (no filtering in single-user mode)
@@ -30,10 +28,9 @@ func (c *LocalChecker) LookupResources(ctx context.Context, req LookupRequest) (
 	}, nil
 }
 
-// LookupSubjects returns the single user for all resources
+// LookupSubjects returns the requesting subject (single-user mode)
 func (c *LocalChecker) LookupSubjects(ctx context.Context, req LookupRequest) ([]string, error) {
-	// Single-user mode: only one subject exists
-	return []string{c.userID}, nil
+	return []string{req.SubjectID}, nil
 }
 
 // WriteRelationships is a no-op in single-user mode

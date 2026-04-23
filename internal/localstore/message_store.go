@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
+	"github.com/redhat/chatplatform/internal/chat"
 	"github.com/redhat/chatplatform/pkg/models"
 )
 
@@ -43,8 +44,8 @@ func (s *MessageStore) Create(ctx context.Context, msg *models.Message) error {
 	return nil
 }
 
-// ListByConversation retrieves messages for a conversation
-func (s *MessageStore) ListByConversation(ctx context.Context, conversationID uuid.UUID, limit int) ([]*models.Message, error) {
+// ListByConversation retrieves messages for a conversation (matches MessageStoreInterface)
+func (s *MessageStore) ListByConversation(ctx context.Context, conversationID uuid.UUID, cursor *uuid.UUID, limit int) ([]*models.Message, error) {
 	query := `
 		SELECT id, conversation_id, parent_id, role, content, model_id, token_count, tool_calls, created_at, deleted_at
 		FROM messages
@@ -135,10 +136,38 @@ func (s *MessageStore) GetByID(ctx context.Context, id uuid.UUID) (*models.Messa
 	return msg, nil
 }
 
-// DeleteByID soft-deletes a message
-func (s *MessageStore) DeleteByID(ctx context.Context, id uuid.UUID) error {
+// SoftDelete soft-deletes a message
+func (s *MessageStore) SoftDelete(ctx context.Context, id uuid.UUID) error {
 	_, err := s.db.ExecContext(ctx, `
 		UPDATE messages SET deleted_at = datetime('now') WHERE id = ?
 	`, id)
 	return err
+}
+
+// BelongsToConversation checks if a message belongs to a conversation
+func (s *MessageStore) BelongsToConversation(ctx context.Context, messageID, conversationID uuid.UUID) (bool, error) {
+	var count int
+	err := s.db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM messages WHERE id = ? AND conversation_id = ?
+	`, messageID, conversationID).Scan(&count)
+	return count > 0, err
+}
+
+// GetConversationUsage returns approximate token count for a conversation
+func (s *MessageStore) GetConversationUsage(ctx context.Context, conversationID uuid.UUID) (int, error) {
+	var total sql.NullInt64
+	err := s.db.QueryRowContext(ctx, `
+		SELECT COALESCE(SUM(token_count), 0) FROM messages
+		WHERE conversation_id = ? AND deleted_at IS NULL
+	`, conversationID).Scan(&total)
+	if err != nil {
+		return 0, err
+	}
+	return int(total.Int64), nil
+}
+
+// ListDeletedMessages returns soft-deleted messages (satisfies chat.MessageStoreInterface)
+func (s *MessageStore) ListDeletedMessages(ctx context.Context, limit, offset int) ([]chat.DeletedMessageResult, int, error) {
+	// LOCAL mode has no admin console — return empty
+	return []chat.DeletedMessageResult{}, 0, nil
 }

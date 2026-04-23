@@ -30,6 +30,7 @@ import (
 	appRebac "github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/internal/sharing"
 	"github.com/redhat/chatplatform/internal/feedback"
+	"github.com/redhat/chatplatform/internal/localstore"
 	"github.com/redhat/chatplatform/internal/saved"
 	"github.com/redhat/chatplatform/internal/platform/config"
 	"github.com/redhat/chatplatform/internal/platform/db"
@@ -169,11 +170,9 @@ func run(logger *slog.Logger) error {
 		}
 
 		collabStoreForHook = collab.NewStore(rt.DB.Pool.Pool)
-	} else if rt.DB.SQLite != nil {
-		// LOCAL mode - user store still needed for session lookup
-		// TODO: Implement SQLite user store
-		return fmt.Errorf("SQLite user store not yet implemented")
 	}
+	// LOCAL mode: userStore/patStore/groupSync remain nil — local auth
+	// handles login directly via LocalAuthProvider, not via UserStore
 
 	// Post-login hook: auto-create personal workspace
 	postLoginHook := func(ctx context.Context, userID uuid.UUID, displayName string) {
@@ -324,6 +323,7 @@ func run(logger *slog.Logger) error {
 
 	// Set up chat module (requires database - Postgres or SQLite)
 	var chatStore chat.ConversationStoreInterface
+	var msgStoreIface chat.MessageStoreInterface
 	var msgStore *chat.MessageStore
 	var modelLister chat.ModelLister
 	var modelLimitStore *admin.ModelStore
@@ -333,33 +333,33 @@ func run(logger *slog.Logger) error {
 	if rt.DB.Pool != nil {
 		// STANDARD/SCALED mode - use Postgres stores
 		chatStore = chat.NewStore(rt.DB.Pool.Pool)
-		msgStore = chat.NewMessageStore(rt.DB.Pool.Pool)
+		pgMsgStore := chat.NewMessageStore(rt.DB.Pool.Pool)
+		msgStore = pgMsgStore
+		msgStoreIface = pgMsgStore
 		modelLister = chat.NewDBModelLister(rt.DB.Pool.Pool)
 		modelLimitStore = admin.NewModelStore(rt.DB.Pool.Pool)
 		attStore = chat.NewAttachmentStore(rt.DB.Pool.Pool)
 		usageStore = usage.NewStore(rt.DB.Pool.Pool)
-	} else {
-		// LOCAL mode - SQLite stores not yet wired (placeholder)
-		// TODO: Wire localstore implementations
-		return fmt.Errorf("LOCAL mode chat stores not yet wired")
+	} else if rt.DB.SQLite != nil {
+		// LOCAL mode - use SQLite stores
+		chatStore = localstore.NewConversationStore(rt.DB.SQLite.DB)
+		msgStoreIface = localstore.NewMessageStore(rt.DB.SQLite.DB)
+		// modelLister, modelLimitStore, attStore, usageStore remain nil in LOCAL
 	}
 
 	chatHandler := chat.NewHandler(chatStore, providerRegistry, rt.AuthzChecker, modelLister)
-	msgHandler := chat.NewMessageHandler(msgStore, chatStore, providerRegistry, rt.AuthzChecker, ragClient, modelLimitStore).WithAttachmentStore(attStore).WithUsageStore(usageStore)
+	msgHandler := chat.NewMessageHandler(msgStoreIface, chatStore, providerRegistry, rt.AuthzChecker, ragClient, modelLimitStore).WithAttachmentStore(attStore).WithUsageStore(usageStore)
 	attHandler := chat.NewAttachmentHandler(attStore, rt.AuthzChecker, cfg.Upload.Dir)
 	if ragClient != nil {
 		attHandler = attHandler.WithRAGClient(ragClient)
 	}
 
-	// Set up sharing module
-	var sharingStore *sharing.Store
+	// Set up sharing module (STANDARD/SCALED only - LOCAL shares use basic links)
+	var sharingHandler *sharing.Handler
 	if rt.DB.Pool != nil {
-		sharingStore = sharing.NewStore(rt.DB.Pool.Pool)
-	} else {
-		// LOCAL mode - placeholder
-		return fmt.Errorf("LOCAL mode sharing store not yet wired")
+		sharingStore := sharing.NewStore(rt.DB.Pool.Pool)
+		sharingHandler = sharing.NewHandler(sharingStore, rt.AuthzChecker).WithStores(chatStore, msgStore)
 	}
-	sharingHandler := sharing.NewHandler(sharingStore, rt.AuthzChecker).WithStores(chatStore, msgStore)
 
 	// API routes
 	r.Route("/api/v1", func(r chi.Router) {
@@ -461,8 +461,10 @@ func run(logger *slog.Logger) error {
 			}
 
 			// Sharing endpoints
-			sharingHandler.RegisterRoutes(r)
-			sharingHandler.RegisterAuthenticatedShareRoutes(r)
+			if sharingHandler != nil {
+				sharingHandler.RegisterRoutes(r)
+				sharingHandler.RegisterAuthenticatedShareRoutes(r)
+			}
 
 			// Saved queries endpoints (STANDARD/SCALED only)
 			if rt.DB.Pool != nil {
@@ -474,7 +476,9 @@ func run(logger *slog.Logger) error {
 	})
 
 	// Public sharing routes BEFORE the SPA wildcard catch-all
-	r.Get("/public/conversations/{token}", sharingHandler.HandlePublicView)
+	if sharingHandler != nil {
+		r.Get("/public/conversations/{token}", sharingHandler.HandlePublicView)
+	}
 
 	// Serve uploaded files BEFORE the SPA wildcard catch-all
 	r.Handle("/public/uploads/*", http.StripPrefix("/public/uploads", uploads.Handler(cfg.Upload.Dir)))

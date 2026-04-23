@@ -96,7 +96,7 @@ func TestLocalStore_BasicConversationFlow(t *testing.T) {
 		assert.NotEqual(t, uuid.Nil, msg.ID)
 
 		// List messages
-		messages, err := msgStore.ListByConversation(ctx, conv.ID, 50)
+		messages, err := msgStore.ListByConversation(ctx, conv.ID, nil, 50)
 		require.NoError(t, err)
 		assert.Len(t, messages, 1)
 		assert.Equal(t, "Hello", messages[0].Content)
