@@ -394,6 +394,69 @@ Complete set of user stories for functional testing. Each story is testable via 
 
 ---
 
+## 13. Agent Blueprints & Installs
+
+### US-13.1: Alice creates an agent blueprint in her workspace
+- Alice is logged in and in her workspace
+- She creates a blueprint with name "Sales Bot", slug "sales-bot", description "Handles inbound leads"
+- The blueprint is created with status `draft` and visibility `private`
+- It has no published versions yet (`current_version_id` is null)
+
+### US-13.2: Alice publishes a blueprint version
+- Alice has a draft blueprint "Sales Bot" in her workspace
+- She creates version "1.0.0" with a manifest containing instructions and tool requirements
+- The version is created as an immutable record
+- The blueprint status transitions from `draft` to `published`
+- The blueprint's `current_version_id` points to the new version
+
+### US-13.3: Alice updates blueprint visibility for cross-workspace install
+- Alice has a published blueprint with visibility `private`
+- She updates visibility to `org`
+- Other workspaces can now discover and install the blueprint
+
+### US-13.4: Bob cannot install a private blueprint from Alice's workspace
+- Alice has a published blueprint with visibility `private`
+- Bob tries to install it from his workspace
+- The install is rejected — private blueprints cannot be installed cross-workspace
+- Bob receives a 400 error explaining the restriction
+
+### US-13.5: Bob installs a published visible blueprint
+- Alice has a published blueprint with visibility `org`
+- Bob installs it into his workspace with display name "My Sales Bot"
+- The install is created with status `active` and update channel `pinned`
+- Bob's install references Alice's blueprint and version but runs in Bob's workspace
+- Bob's workspace is billed for execution, not Alice's
+
+### US-13.6: Bob repins an install to a different version
+- Alice publishes version "1.1.0" of her blueprint
+- Bob's install is pinned to "1.0.0"
+- Bob repins his install to version "1.1.0"
+- The install's `blueprint_version_id` is updated
+- The repin validates that the new version belongs to the same blueprint
+
+### US-13.7: Alice deletes a blueprint — installs are orphaned
+- Alice deletes her "Sales Bot" blueprint
+- All versions are cascade-deleted
+- Bob's install has `blueprint_id` and `blueprint_version_id` set to NULL (orphaned)
+- Bob's install still appears in his workspace data for audit purposes
+- Orphaned installs are excluded from list queries
+
+### US-13.8: Update/delete on nonexistent resource returns error
+- Bob tries to update a blueprint that doesn't exist or belongs to another workspace
+- The API returns an error (not a silent success)
+- Same behavior for delete operations on nonexistent resources
+
+### US-13.9: Invalid enum values are rejected
+- Alice tries to set blueprint status to "banana"
+- The API returns 400 with an error explaining valid values (draft, published, archived)
+- Same validation applies to visibility (private, org, public_internal) and install update_channel (pinned, auto_minor, auto_patch)
+
+### US-13.10: All agent mutations are audit-logged
+- Every create, update, delete, publish, and repin operation on blueprints and installs creates an audit log entry
+- Audit entries include the actor, resource type, resource ID, and event type
+
+---
+
 ## Missing Features Identified
 
 Based on these user stories, the following features are **not yet implemented** but are referenced:

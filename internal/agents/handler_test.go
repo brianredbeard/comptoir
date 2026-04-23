@@ -1,0 +1,1225 @@
+package agents
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"fmt"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/redhat/chatplatform/internal/auth"
+	"github.com/redhat/chatplatform/internal/rebac"
+	"github.com/redhat/chatplatform/pkg/models"
+	"github.com/stretchr/testify/assert"
+)
+
+func userContext(groups ...string) context.Context {
+	return auth.WithUser(context.Background(), &models.User{
+		ID:     uuid.New(),
+		Email:  "test@example.com",
+		Groups: groups,
+	})
+}
+
+type mockStore struct{}
+
+func (m *mockStore) CreateBlueprint(ctx context.Context, bp *models.AgentBlueprint) error {
+	bp.ID = uuid.New()
+	return nil
+}
+func (m *mockStore) GetBlueprint(ctx context.Context, workspaceID, id uuid.UUID) (*models.AgentBlueprint, error) {
+	return nil, nil
+}
+func (m *mockStore) GetBlueprintForInstall(ctx context.Context, blueprintID uuid.UUID) (*models.AgentBlueprint, error) {
+	return nil, nil
+}
+func (m *mockStore) ListBlueprintsByWorkspace(ctx context.Context, workspaceID uuid.UUID) ([]*models.AgentBlueprint, error) {
+	return []*models.AgentBlueprint{}, nil
+}
+func (m *mockStore) UpdateBlueprint(ctx context.Context, workspaceID, id uuid.UUID, name, description, status, visibility string) error {
+	return nil
+}
+func (m *mockStore) DeleteBlueprint(ctx context.Context, workspaceID, id uuid.UUID) error {
+	return nil
+}
+func (m *mockStore) CreateVersion(ctx context.Context, workspaceID uuid.UUID, version *models.AgentBlueprintVersion) error {
+	version.ID = uuid.New()
+	return nil
+}
+func (m *mockStore) GetVersionByID(ctx context.Context, id uuid.UUID) (*models.AgentBlueprintVersion, error) {
+	return nil, nil
+}
+func (m *mockStore) ListVersionsByBlueprint(ctx context.Context, workspaceID, blueprintID uuid.UUID) ([]*models.AgentBlueprintVersion, error) {
+	return []*models.AgentBlueprintVersion{}, nil
+}
+func (m *mockStore) GetLatestVersion(ctx context.Context, blueprintID uuid.UUID) (*models.AgentBlueprintVersion, error) {
+	return nil, nil
+}
+func (m *mockStore) CreateInstall(ctx context.Context, install *models.AgentInstall) error {
+	install.ID = uuid.New()
+	return nil
+}
+func (m *mockStore) GetInstall(ctx context.Context, workspaceID, id uuid.UUID) (*models.AgentInstall, error) {
+	return nil, nil
+}
+func (m *mockStore) ListInstallsByWorkspace(ctx context.Context, workspaceID uuid.UUID) ([]*models.AgentInstall, error) {
+	return []*models.AgentInstall{}, nil
+}
+func (m *mockStore) UpdateInstall(ctx context.Context, workspaceID, id uuid.UUID, displayName, status, updateChannel string, overrides []byte) error {
+	return nil
+}
+func (m *mockStore) UpdateInstallVersion(ctx context.Context, workspaceID, id, newVersionID uuid.UUID) error {
+	return nil
+}
+func (m *mockStore) DeleteInstall(ctx context.Context, workspaceID, id uuid.UUID) error {
+	return nil
+}
+
+type mockCheckerForbidden struct{}
+
+func (m *mockCheckerForbidden) Check(ctx context.Context, req rebac.CheckRequest) (bool, error) {
+	return false, nil
+}
+func (m *mockCheckerForbidden) LookupResources(ctx context.Context, req rebac.LookupRequest) (*rebac.LookupResult, error) {
+	return &rebac.LookupResult{}, nil
+}
+func (m *mockCheckerForbidden) LookupSubjects(ctx context.Context, req rebac.LookupRequest) ([]string, error) {
+	return nil, nil
+}
+func (m *mockCheckerForbidden) WriteRelationships(ctx context.Context, updates []rebac.RelationshipUpdate) error {
+	return nil
+}
+func (m *mockCheckerForbidden) ReadRelationships(ctx context.Context, req rebac.ReadRelationshipsRequest) ([]rebac.Relationship, error) {
+	return nil, nil
+}
+
+type mockStoreError struct {
+	mockStore
+}
+
+func (m *mockStoreError) ListBlueprintsByWorkspace(ctx context.Context, workspaceID uuid.UUID) ([]*models.AgentBlueprint, error) {
+	return nil, fmt.Errorf("db error")
+}
+func (m *mockStoreError) ListInstallsByWorkspace(ctx context.Context, workspaceID uuid.UUID) ([]*models.AgentInstall, error) {
+	return nil, fmt.Errorf("db error")
+}
+func (m *mockStoreError) ListVersionsByBlueprint(ctx context.Context, workspaceID, blueprintID uuid.UUID) ([]*models.AgentBlueprintVersion, error) {
+	return nil, fmt.Errorf("db error")
+}
+func (m *mockStoreError) CreateBlueprint(ctx context.Context, bp *models.AgentBlueprint) error {
+	return fmt.Errorf("db error")
+}
+func (m *mockStoreError) CreateVersion(ctx context.Context, workspaceID uuid.UUID, version *models.AgentBlueprintVersion) error {
+	return fmt.Errorf("db error")
+}
+func (m *mockStoreError) DeleteBlueprint(ctx context.Context, workspaceID, id uuid.UUID) error {
+	return fmt.Errorf("not found")
+}
+func (m *mockStoreError) DeleteInstall(ctx context.Context, workspaceID, id uuid.UUID) error {
+	return fmt.Errorf("not found")
+}
+func (m *mockStoreError) UpdateInstall(ctx context.Context, workspaceID, id uuid.UUID, displayName, status, updateChannel string, overrides []byte) error {
+	return fmt.Errorf("not found")
+}
+func (m *mockStoreError) UpdateInstallVersion(ctx context.Context, workspaceID, id, newVersionID uuid.UUID) error {
+	return fmt.Errorf("invalid repin")
+}
+func (m *mockStoreError) UpdateBlueprint(ctx context.Context, workspaceID, id uuid.UUID, name, description, status, visibility string) error {
+	return fmt.Errorf("not found")
+}
+
+type mockChecker struct{}
+
+func (m *mockChecker) Check(ctx context.Context, req rebac.CheckRequest) (bool, error) {
+	return true, nil
+}
+func (m *mockChecker) LookupResources(ctx context.Context, req rebac.LookupRequest) (*rebac.LookupResult, error) {
+	return &rebac.LookupResult{ResourceIDs: []string{}}, nil
+}
+func (m *mockChecker) LookupSubjects(ctx context.Context, req rebac.LookupRequest) ([]string, error) {
+	return []string{}, nil
+}
+func (m *mockChecker) WriteRelationships(ctx context.Context, updates []rebac.RelationshipUpdate) error {
+	return nil
+}
+func (m *mockChecker) ReadRelationships(ctx context.Context, req rebac.ReadRelationshipsRequest) ([]rebac.Relationship, error) {
+	return []rebac.Relationship{}, nil
+}
+
+func TestHandler_CreateBlueprint_Unauthenticated(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+
+	body := map[string]string{"name": "Test", "slug": "test-agent"}
+	bodyJSON, _ := json.Marshal(body)
+
+	req := httptest.NewRequest("POST", "/api/v1/workspaces/"+uuid.New().String()+"/blueprints", bytes.NewReader(bodyJSON))
+	w := httptest.NewRecorder()
+
+	handler.HandleCreateBlueprint(w, req)
+
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
+func TestHandler_CreateBlueprint_Success(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+
+	wsID := uuid.New()
+
+	body := map[string]interface{}{
+		"name":        "Test Agent",
+		"slug":        "test-agent",
+		"description": "A test",
+	}
+	bodyJSON, _ := json.Marshal(body)
+
+	req := httptest.NewRequest("POST", "/api/v1/workspaces/"+wsID.String()+"/blueprints", bytes.NewReader(bodyJSON))
+	req = req.WithContext(userContext())
+
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	w := httptest.NewRecorder()
+
+	handler.HandleCreateBlueprint(w, req)
+
+	assert.Equal(t, http.StatusCreated, w.Code)
+}
+
+func TestHandler_ListBlueprints(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+
+	wsID := uuid.New()
+
+	req := httptest.NewRequest("GET", "/api/v1/workspaces/"+wsID.String()+"/blueprints", nil)
+	req = req.WithContext(userContext())
+
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	w := httptest.NewRecorder()
+
+	handler.HandleListBlueprints(w, req)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+}
+
+func TestHandler_CreateInstall_Unauthenticated(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+
+	body := map[string]string{"blueprint_id": uuid.New().String()}
+	bodyJSON, _ := json.Marshal(body)
+
+	req := httptest.NewRequest("POST", "/api/v1/workspaces/"+uuid.New().String()+"/installs", bytes.NewReader(bodyJSON))
+	w := httptest.NewRecorder()
+
+	handler.HandleCreateInstall(w, req)
+
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
+func TestHandler_CreateInstall_Success(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+
+	wsID := uuid.New()
+
+	body := map[string]interface{}{
+		"blueprint_id":         uuid.New().String(),
+		"blueprint_version_id": uuid.New().String(),
+		"display_name":         "My Install",
+	}
+	bodyJSON, _ := json.Marshal(body)
+
+	req := httptest.NewRequest("POST", "/api/v1/workspaces/"+wsID.String()+"/installs", bytes.NewReader(bodyJSON))
+	req = req.WithContext(userContext())
+
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	w := httptest.NewRecorder()
+
+	handler.HandleCreateInstall(w, req)
+
+	assert.Equal(t, http.StatusCreated, w.Code)
+}
+
+func TestHandler_ListInstalls(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+
+	wsID := uuid.New()
+
+	req := httptest.NewRequest("GET", "/api/v1/workspaces/"+wsID.String()+"/installs", nil)
+	req = req.WithContext(userContext())
+
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	w := httptest.NewRecorder()
+
+	handler.HandleListInstalls(w, req)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+}
+
+// --- Blueprint handler tests ---
+
+func TestHandler_GetBlueprint_Unauthenticated(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	req := httptest.NewRequest("GET", "/workspaces/"+uuid.New().String()+"/blueprints/"+uuid.New().String(), nil)
+	w := httptest.NewRecorder()
+	handler.HandleGetBlueprint(w, req)
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
+func TestHandler_GetBlueprint_NotFound(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	bpID := uuid.New()
+
+	req := httptest.NewRequest("GET", "/workspaces/"+wsID.String()+"/blueprints/"+bpID.String(), nil)
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", bpID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	w := httptest.NewRecorder()
+	handler.HandleGetBlueprint(w, req)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+}
+
+func TestHandler_GetBlueprint_InvalidID(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+
+	req := httptest.NewRequest("GET", "/workspaces/"+wsID.String()+"/blueprints/bad-id", nil)
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", "bad-id")
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	w := httptest.NewRecorder()
+	handler.HandleGetBlueprint(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestHandler_UpdateBlueprint_Success(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	bpID := uuid.New()
+
+	body := map[string]string{"name": "Updated", "description": "New desc", "status": "published", "visibility": "org"}
+	bodyJSON, _ := json.Marshal(body)
+
+	req := httptest.NewRequest("PUT", "/workspaces/"+wsID.String()+"/blueprints/"+bpID.String(), bytes.NewReader(bodyJSON))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", bpID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	w := httptest.NewRecorder()
+	handler.HandleUpdateBlueprint(w, req)
+	assert.Equal(t, http.StatusOK, w.Code)
+}
+
+func TestHandler_UpdateBlueprint_InvalidStatus(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	bpID := uuid.New()
+
+	body := map[string]string{"name": "Updated", "status": "banana"}
+	bodyJSON, _ := json.Marshal(body)
+
+	req := httptest.NewRequest("PUT", "/workspaces/"+wsID.String()+"/blueprints/"+bpID.String(), bytes.NewReader(bodyJSON))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", bpID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	w := httptest.NewRecorder()
+	handler.HandleUpdateBlueprint(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestHandler_UpdateBlueprint_InvalidVisibility(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	bpID := uuid.New()
+
+	body := map[string]string{"name": "Updated", "visibility": "world"}
+	bodyJSON, _ := json.Marshal(body)
+
+	req := httptest.NewRequest("PUT", "/workspaces/"+wsID.String()+"/blueprints/"+bpID.String(), bytes.NewReader(bodyJSON))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", bpID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	w := httptest.NewRecorder()
+	handler.HandleUpdateBlueprint(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestHandler_UpdateBlueprint_Unauthenticated(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	req := httptest.NewRequest("PUT", "/workspaces/x/blueprints/y", bytes.NewReader([]byte("{}")))
+	w := httptest.NewRecorder()
+	handler.HandleUpdateBlueprint(w, req)
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
+func TestHandler_DeleteBlueprint_Success(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	bpID := uuid.New()
+
+	req := httptest.NewRequest("DELETE", "/workspaces/"+wsID.String()+"/blueprints/"+bpID.String(), nil)
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", bpID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	w := httptest.NewRecorder()
+	handler.HandleDeleteBlueprint(w, req)
+	assert.Equal(t, http.StatusNoContent, w.Code)
+}
+
+func TestHandler_DeleteBlueprint_Unauthenticated(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	req := httptest.NewRequest("DELETE", "/workspaces/x/blueprints/y", nil)
+	w := httptest.NewRecorder()
+	handler.HandleDeleteBlueprint(w, req)
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
+func TestHandler_CreateVersion_Success(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	bpID := uuid.New()
+
+	body := map[string]interface{}{
+		"version":  "1.0.0",
+		"manifest": map[string]interface{}{"instructions": "Test agent"},
+	}
+	bodyJSON, _ := json.Marshal(body)
+
+	req := httptest.NewRequest("POST", "/workspaces/"+wsID.String()+"/blueprints/"+bpID.String()+"/versions", bytes.NewReader(bodyJSON))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", bpID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	w := httptest.NewRecorder()
+	handler.HandleCreateVersion(w, req)
+	assert.Equal(t, http.StatusCreated, w.Code)
+}
+
+func TestHandler_CreateVersion_Unauthenticated(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	req := httptest.NewRequest("POST", "/workspaces/x/blueprints/y/versions", bytes.NewReader([]byte("{}")))
+	w := httptest.NewRecorder()
+	handler.HandleCreateVersion(w, req)
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
+func TestHandler_ListVersions_Success(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	bpID := uuid.New()
+
+	req := httptest.NewRequest("GET", "/workspaces/"+wsID.String()+"/blueprints/"+bpID.String()+"/versions", nil)
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", bpID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	w := httptest.NewRecorder()
+	handler.HandleListVersions(w, req)
+	assert.Equal(t, http.StatusOK, w.Code)
+}
+
+func TestHandler_ListVersions_Unauthenticated(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	req := httptest.NewRequest("GET", "/workspaces/x/blueprints/y/versions", nil)
+	w := httptest.NewRecorder()
+	handler.HandleListVersions(w, req)
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
+// --- Install handler tests ---
+
+func TestHandler_GetInstall_Unauthenticated(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	req := httptest.NewRequest("GET", "/workspaces/x/installs/y", nil)
+	w := httptest.NewRecorder()
+	handler.HandleGetInstall(w, req)
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
+func TestHandler_GetInstall_NotFound(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	installID := uuid.New()
+
+	req := httptest.NewRequest("GET", "/workspaces/"+wsID.String()+"/installs/"+installID.String(), nil)
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", installID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	w := httptest.NewRecorder()
+	handler.HandleGetInstall(w, req)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+}
+
+func TestHandler_UpdateInstall_Success(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	installID := uuid.New()
+
+	body := map[string]string{"display_name": "Updated Name", "status": "active", "update_channel": "auto_minor"}
+	bodyJSON, _ := json.Marshal(body)
+
+	req := httptest.NewRequest("PUT", "/workspaces/"+wsID.String()+"/installs/"+installID.String(), bytes.NewReader(bodyJSON))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", installID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	w := httptest.NewRecorder()
+	handler.HandleUpdateInstall(w, req)
+	assert.Equal(t, http.StatusOK, w.Code)
+}
+
+func TestHandler_UpdateInstall_InvalidStatus(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	installID := uuid.New()
+
+	body := map[string]string{"status": "banana"}
+	bodyJSON, _ := json.Marshal(body)
+
+	req := httptest.NewRequest("PUT", "/workspaces/"+wsID.String()+"/installs/"+installID.String(), bytes.NewReader(bodyJSON))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", installID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	w := httptest.NewRecorder()
+	handler.HandleUpdateInstall(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestHandler_UpdateInstall_InvalidChannel(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	installID := uuid.New()
+
+	body := map[string]string{"update_channel": "yolo"}
+	bodyJSON, _ := json.Marshal(body)
+
+	req := httptest.NewRequest("PUT", "/workspaces/"+wsID.String()+"/installs/"+installID.String(), bytes.NewReader(bodyJSON))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", installID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	w := httptest.NewRecorder()
+	handler.HandleUpdateInstall(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestHandler_UpdateInstall_Unauthenticated(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	req := httptest.NewRequest("PUT", "/workspaces/x/installs/y", bytes.NewReader([]byte("{}")))
+	w := httptest.NewRecorder()
+	handler.HandleUpdateInstall(w, req)
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
+func TestHandler_DeleteInstall_Success(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	installID := uuid.New()
+
+	req := httptest.NewRequest("DELETE", "/workspaces/"+wsID.String()+"/installs/"+installID.String(), nil)
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", installID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	w := httptest.NewRecorder()
+	handler.HandleDeleteInstall(w, req)
+	assert.Equal(t, http.StatusNoContent, w.Code)
+}
+
+func TestHandler_DeleteInstall_Unauthenticated(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	req := httptest.NewRequest("DELETE", "/workspaces/x/installs/y", nil)
+	w := httptest.NewRecorder()
+	handler.HandleDeleteInstall(w, req)
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
+func TestHandler_UpdateInstallVersion_Success(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	installID := uuid.New()
+
+	body := map[string]string{"version_id": uuid.New().String()}
+	bodyJSON, _ := json.Marshal(body)
+
+	req := httptest.NewRequest("PUT", "/workspaces/"+wsID.String()+"/installs/"+installID.String()+"/version", bytes.NewReader(bodyJSON))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", installID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	w := httptest.NewRecorder()
+	handler.HandleUpdateInstallVersion(w, req)
+	assert.Equal(t, http.StatusOK, w.Code)
+}
+
+func TestHandler_UpdateInstallVersion_Unauthenticated(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	req := httptest.NewRequest("PUT", "/workspaces/x/installs/y/version", bytes.NewReader([]byte("{}")))
+	w := httptest.NewRecorder()
+	handler.HandleUpdateInstallVersion(w, req)
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
+func TestHandler_CreateBlueprint_InvalidSlug(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+
+	body := map[string]string{"name": "Test", "slug": "A"}
+	bodyJSON, _ := json.Marshal(body)
+
+	req := httptest.NewRequest("POST", "/workspaces/"+wsID.String()+"/blueprints", bytes.NewReader(bodyJSON))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	w := httptest.NewRecorder()
+	handler.HandleCreateBlueprint(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestHandler_RegisterRoutes(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	r := chi.NewRouter()
+	handler.RegisterRoutes(r)
+
+	// Verify routes are registered by checking the router
+	assert.NotNil(t, r)
+}
+
+func TestHandler_CreateBlueprint_Forbidden(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockCheckerForbidden{})
+	wsID := uuid.New()
+
+	body := map[string]interface{}{"name": "Test", "slug": "test-agent"}
+	bodyJSON, _ := json.Marshal(body)
+
+	req := httptest.NewRequest("POST", "/workspaces/"+wsID.String()+"/blueprints", bytes.NewReader(bodyJSON))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	w := httptest.NewRecorder()
+	handler.HandleCreateBlueprint(w, req)
+	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
+func TestHandler_ListBlueprints_Forbidden(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockCheckerForbidden{})
+	wsID := uuid.New()
+
+	req := httptest.NewRequest("GET", "/workspaces/"+wsID.String()+"/blueprints", nil)
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	w := httptest.NewRecorder()
+	handler.HandleListBlueprints(w, req)
+	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
+func TestHandler_GetBlueprint_Forbidden(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockCheckerForbidden{})
+	wsID := uuid.New()
+	bpID := uuid.New()
+
+	req := httptest.NewRequest("GET", "/workspaces/"+wsID.String()+"/blueprints/"+bpID.String(), nil)
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", bpID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	w := httptest.NewRecorder()
+	handler.HandleGetBlueprint(w, req)
+	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
+func TestHandler_DeleteBlueprint_Forbidden(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockCheckerForbidden{})
+	wsID := uuid.New()
+	bpID := uuid.New()
+
+	req := httptest.NewRequest("DELETE", "/workspaces/"+wsID.String()+"/blueprints/"+bpID.String(), nil)
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", bpID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	w := httptest.NewRecorder()
+	handler.HandleDeleteBlueprint(w, req)
+	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
+func TestHandler_CreateVersion_Forbidden(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockCheckerForbidden{})
+	wsID := uuid.New()
+	bpID := uuid.New()
+
+	body := map[string]interface{}{"version": "1.0.0", "manifest": map[string]interface{}{"instructions": "test"}}
+	bodyJSON, _ := json.Marshal(body)
+
+	req := httptest.NewRequest("POST", "/workspaces/"+wsID.String()+"/blueprints/"+bpID.String()+"/versions", bytes.NewReader(bodyJSON))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", bpID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	w := httptest.NewRecorder()
+	handler.HandleCreateVersion(w, req)
+	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
+func TestHandler_ListInstalls_Forbidden(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockCheckerForbidden{})
+	wsID := uuid.New()
+
+	req := httptest.NewRequest("GET", "/workspaces/"+wsID.String()+"/installs", nil)
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	w := httptest.NewRecorder()
+	handler.HandleListInstalls(w, req)
+	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
+func TestHandler_CreateInstall_Forbidden(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockCheckerForbidden{})
+	wsID := uuid.New()
+
+	body := map[string]string{"blueprint_id": uuid.New().String(), "blueprint_version_id": uuid.New().String(), "display_name": "X"}
+	bodyJSON, _ := json.Marshal(body)
+
+	req := httptest.NewRequest("POST", "/workspaces/"+wsID.String()+"/installs", bytes.NewReader(bodyJSON))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	w := httptest.NewRecorder()
+	handler.HandleCreateInstall(w, req)
+	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
+func TestHandler_DeleteInstall_Forbidden(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockCheckerForbidden{})
+	wsID := uuid.New()
+	installID := uuid.New()
+
+	req := httptest.NewRequest("DELETE", "/workspaces/"+wsID.String()+"/installs/"+installID.String(), nil)
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", installID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	w := httptest.NewRecorder()
+	handler.HandleDeleteInstall(w, req)
+	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
+func TestHandler_UpdateInstallVersion_Forbidden(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockCheckerForbidden{})
+	wsID := uuid.New()
+	installID := uuid.New()
+
+	body := map[string]string{"version_id": uuid.New().String()}
+	bodyJSON, _ := json.Marshal(body)
+
+	req := httptest.NewRequest("PUT", "/workspaces/"+wsID.String()+"/installs/"+installID.String()+"/version", bytes.NewReader(bodyJSON))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", installID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	w := httptest.NewRecorder()
+	handler.HandleUpdateInstallVersion(w, req)
+	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
+// --- Invalid wsId tests ---
+
+func TestHandler_CreateBlueprint_InvalidWsId(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	req := httptest.NewRequest("POST", "/workspaces/bad/blueprints", bytes.NewReader([]byte("{}")))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", "bad")
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleCreateBlueprint(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestHandler_ListBlueprints_InvalidWsId(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	req := httptest.NewRequest("GET", "/workspaces/bad/blueprints", nil)
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", "bad")
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleListBlueprints(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestHandler_UpdateBlueprint_InvalidWsId(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	req := httptest.NewRequest("PUT", "/workspaces/bad/blueprints/x", bytes.NewReader([]byte("{}")))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", "bad")
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleUpdateBlueprint(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestHandler_DeleteBlueprint_InvalidId(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	req := httptest.NewRequest("DELETE", "/workspaces/"+wsID.String()+"/blueprints/bad", nil)
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", "bad")
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleDeleteBlueprint(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestHandler_CreateVersion_InvalidBlueprintId(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	req := httptest.NewRequest("POST", "/workspaces/"+wsID.String()+"/blueprints/bad/versions", bytes.NewReader([]byte("{}")))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", "bad")
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleCreateVersion(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestHandler_ListVersions_InvalidBlueprintId(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	req := httptest.NewRequest("GET", "/workspaces/"+wsID.String()+"/blueprints/bad/versions", nil)
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", "bad")
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleListVersions(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestHandler_CreateInstall_InvalidBody(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	req := httptest.NewRequest("POST", "/workspaces/"+wsID.String()+"/installs", bytes.NewReader([]byte("not json")))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleCreateInstall(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestHandler_CreateInstall_InvalidBlueprintId(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	body := map[string]string{"blueprint_id": "bad", "blueprint_version_id": uuid.New().String(), "display_name": "X"}
+	bodyJSON, _ := json.Marshal(body)
+	req := httptest.NewRequest("POST", "/workspaces/"+wsID.String()+"/installs", bytes.NewReader(bodyJSON))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleCreateInstall(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestHandler_CreateInstall_InvalidVersionId(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	body := map[string]string{"blueprint_id": uuid.New().String(), "blueprint_version_id": "bad", "display_name": "X"}
+	bodyJSON, _ := json.Marshal(body)
+	req := httptest.NewRequest("POST", "/workspaces/"+wsID.String()+"/installs", bytes.NewReader(bodyJSON))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleCreateInstall(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestHandler_GetInstall_InvalidId(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	req := httptest.NewRequest("GET", "/workspaces/"+wsID.String()+"/installs/bad", nil)
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", "bad")
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleGetInstall(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestHandler_UpdateInstall_InvalidId(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	req := httptest.NewRequest("PUT", "/workspaces/"+wsID.String()+"/installs/bad", bytes.NewReader([]byte("{}")))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", "bad")
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleUpdateInstall(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestHandler_DeleteInstall_InvalidId(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	req := httptest.NewRequest("DELETE", "/workspaces/"+wsID.String()+"/installs/bad", nil)
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", "bad")
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleDeleteInstall(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestHandler_UpdateInstallVersion_InvalidVersionId(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	installID := uuid.New()
+	body := map[string]string{"version_id": "bad"}
+	bodyJSON, _ := json.Marshal(body)
+	req := httptest.NewRequest("PUT", "/workspaces/"+wsID.String()+"/installs/"+installID.String()+"/version", bytes.NewReader(bodyJSON))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", installID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleUpdateInstallVersion(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestHandler_CreateBlueprint_InvalidBody(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	req := httptest.NewRequest("POST", "/workspaces/"+wsID.String()+"/blueprints", bytes.NewReader([]byte("not json")))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleCreateBlueprint(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestHandler_UpdateBlueprint_InvalidBody(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	bpID := uuid.New()
+	req := httptest.NewRequest("PUT", "/workspaces/"+wsID.String()+"/blueprints/"+bpID.String(), bytes.NewReader([]byte("not json")))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", bpID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleUpdateBlueprint(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestHandler_CreateVersion_InvalidBody(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	bpID := uuid.New()
+	req := httptest.NewRequest("POST", "/workspaces/"+wsID.String()+"/blueprints/"+bpID.String()+"/versions", bytes.NewReader([]byte("not json")))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", bpID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleCreateVersion(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestHandler_UpdateInstall_InvalidBody(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	installID := uuid.New()
+	req := httptest.NewRequest("PUT", "/workspaces/"+wsID.String()+"/installs/"+installID.String(), bytes.NewReader([]byte("not json")))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", installID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleUpdateInstall(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestHandler_UpdateInstallVersion_InvalidBody(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	installID := uuid.New()
+	req := httptest.NewRequest("PUT", "/workspaces/"+wsID.String()+"/installs/"+installID.String()+"/version", bytes.NewReader([]byte("not json")))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", installID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleUpdateInstallVersion(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+// --- Store error tests ---
+
+func TestHandler_ListBlueprints_StoreError(t *testing.T) {
+	handler := NewHandler(&mockStoreError{}, nil)
+	wsID := uuid.New()
+	req := httptest.NewRequest("GET", "/workspaces/"+wsID.String()+"/blueprints", nil)
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleListBlueprints(w, req)
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
+}
+
+func TestHandler_ListInstalls_StoreError(t *testing.T) {
+	handler := NewHandler(&mockStoreError{}, nil)
+	wsID := uuid.New()
+	req := httptest.NewRequest("GET", "/workspaces/"+wsID.String()+"/installs", nil)
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleListInstalls(w, req)
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
+}
+
+func TestHandler_ListVersions_StoreError(t *testing.T) {
+	handler := NewHandler(&mockStoreError{}, nil)
+	wsID := uuid.New()
+	bpID := uuid.New()
+	req := httptest.NewRequest("GET", "/workspaces/"+wsID.String()+"/blueprints/"+bpID.String()+"/versions", nil)
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", bpID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleListVersions(w, req)
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
+}
+
+func TestHandler_CreateBlueprint_StoreError(t *testing.T) {
+	handler := NewHandler(&mockStoreError{}, nil)
+	wsID := uuid.New()
+	body := map[string]string{"name": "Test", "slug": "test-agent"}
+	bodyJSON, _ := json.Marshal(body)
+	req := httptest.NewRequest("POST", "/workspaces/"+wsID.String()+"/blueprints", bytes.NewReader(bodyJSON))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleCreateBlueprint(w, req)
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
+}
+
+func TestHandler_CreateVersion_StoreError(t *testing.T) {
+	handler := NewHandler(&mockStoreError{}, nil)
+	wsID := uuid.New()
+	bpID := uuid.New()
+	body := map[string]interface{}{"version": "1.0.0", "manifest": map[string]interface{}{"instructions": "test"}}
+	bodyJSON, _ := json.Marshal(body)
+	req := httptest.NewRequest("POST", "/workspaces/"+wsID.String()+"/blueprints/"+bpID.String()+"/versions", bytes.NewReader(bodyJSON))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", bpID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleCreateVersion(w, req)
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
+}
+
+func TestHandler_DeleteBlueprint_StoreError(t *testing.T) {
+	handler := NewHandler(&mockStoreError{}, nil)
+	wsID := uuid.New()
+	bpID := uuid.New()
+	req := httptest.NewRequest("DELETE", "/workspaces/"+wsID.String()+"/blueprints/"+bpID.String(), nil)
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", bpID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleDeleteBlueprint(w, req)
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
+}
+
+func TestHandler_UpdateBlueprint_StoreError(t *testing.T) {
+	handler := NewHandler(&mockStoreError{}, nil)
+	wsID := uuid.New()
+	bpID := uuid.New()
+	body := map[string]string{"name": "New", "status": "published", "visibility": "org"}
+	bodyJSON, _ := json.Marshal(body)
+	req := httptest.NewRequest("PUT", "/workspaces/"+wsID.String()+"/blueprints/"+bpID.String(), bytes.NewReader(bodyJSON))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", bpID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleUpdateBlueprint(w, req)
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
+}
+
+func TestHandler_UpdateInstall_StoreError(t *testing.T) {
+	handler := NewHandler(&mockStoreError{}, nil)
+	wsID := uuid.New()
+	installID := uuid.New()
+	body := map[string]string{"display_name": "New", "status": "active", "update_channel": "pinned"}
+	bodyJSON, _ := json.Marshal(body)
+	req := httptest.NewRequest("PUT", "/workspaces/"+wsID.String()+"/installs/"+installID.String(), bytes.NewReader(bodyJSON))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", installID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleUpdateInstall(w, req)
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
+}
+
+func TestHandler_DeleteInstall_StoreError(t *testing.T) {
+	handler := NewHandler(&mockStoreError{}, nil)
+	wsID := uuid.New()
+	installID := uuid.New()
+	req := httptest.NewRequest("DELETE", "/workspaces/"+wsID.String()+"/installs/"+installID.String(), nil)
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", installID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleDeleteInstall(w, req)
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
+}
+
+func TestHandler_UpdateInstallVersion_StoreError(t *testing.T) {
+	handler := NewHandler(&mockStoreError{}, nil)
+	wsID := uuid.New()
+	installID := uuid.New()
+	body := map[string]string{"version_id": uuid.New().String()}
+	bodyJSON, _ := json.Marshal(body)
+	req := httptest.NewRequest("PUT", "/workspaces/"+wsID.String()+"/installs/"+installID.String()+"/version", bytes.NewReader(bodyJSON))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	rctx.URLParams.Add("id", installID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleUpdateInstallVersion(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestHandler_NilChecker(t *testing.T) {
+	handler := NewHandler(&mockStore{}, nil)
+	wsID := uuid.New()
+
+	body := map[string]interface{}{
+		"name": "Test Agent", "slug": "test-agent", "description": "A test",
+	}
+	bodyJSON, _ := json.Marshal(body)
+
+	req := httptest.NewRequest("POST", "/workspaces/"+wsID.String()+"/blueprints", bytes.NewReader(bodyJSON))
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	w := httptest.NewRecorder()
+	handler.HandleCreateBlueprint(w, req)
+	assert.Equal(t, http.StatusCreated, w.Code)
+}

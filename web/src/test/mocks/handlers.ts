@@ -446,6 +446,108 @@ export const handlers = [
     return new HttpResponse(null, { status: 204 });
   }),
 
+  // Agent Blueprints
+  http.get(`${BASE}/workspaces/:wsId/blueprints`, () => {
+    return HttpResponse.json({
+      blueprints: [
+        {
+          id: 'bp-1',
+          workspace_id: 'ws-1',
+          slug: 'test-agent',
+          name: 'Test Agent',
+          description: 'A test agent',
+          status: 'published',
+          visibility: 'org',
+          current_version_id: 'v-1',
+          created_at: '2026-04-23T00:00:00Z',
+          updated_at: '2026-04-23T00:00:00Z',
+        },
+      ],
+    });
+  }),
+
+  http.post(`${BASE}/workspaces/:wsId/blueprints`, async ({ request }) => {
+    const body = await request.json() as any;
+    return HttpResponse.json({
+      id: 'bp-1',
+      workspace_id: 'ws-1',
+      slug: body.slug,
+      name: body.name,
+      description: body.description || '',
+      status: 'draft',
+      visibility: 'private',
+      current_version_id: null,
+      created_at: '2026-04-23T00:00:00Z',
+      updated_at: '2026-04-23T00:00:00Z',
+    }, { status: 201 });
+  }),
+
+  http.post(`${BASE}/workspaces/:wsId/blueprints/:id/versions`, async ({ request }) => {
+    const body = await request.json() as any;
+    return HttpResponse.json({
+      id: 'v-1',
+      blueprint_id: 'bp-1',
+      version: body.version,
+      manifest: body.manifest,
+      published_at: '2026-04-23T00:00:00Z',
+      created_at: '2026-04-23T00:00:00Z',
+    }, { status: 201 });
+  }),
+
+  // Agent Installs
+  http.get(`${BASE}/workspaces/:wsId/installs`, () => {
+    return HttpResponse.json({
+      installs: [
+        {
+          id: 'install-1',
+          workspace_id: 'ws-1',
+          blueprint_id: 'bp-1',
+          blueprint_version_id: 'v-1',
+          display_name: 'My Agent',
+          status: 'active',
+          update_channel: 'pinned',
+          overrides: null,
+          blueprint_name: 'Test Agent',
+          version_string: '1.0.0',
+          created_at: '2026-04-23T00:00:00Z',
+          updated_at: '2026-04-23T00:00:00Z',
+        },
+      ],
+    });
+  }),
+
+  http.post(`${BASE}/workspaces/:wsId/installs`, async ({ request }) => {
+    const body = await request.json() as any;
+    return HttpResponse.json({
+      id: 'install-1',
+      workspace_id: 'ws-2',
+      blueprint_id: body.blueprint_id,
+      blueprint_version_id: body.blueprint_version_id,
+      display_name: body.display_name,
+      status: 'active',
+      update_channel: 'pinned',
+      overrides: null,
+      created_at: '2026-04-23T00:00:00Z',
+      updated_at: '2026-04-23T00:00:00Z',
+    }, { status: 201 });
+  }),
+
+  http.put(`${BASE}/workspaces/:wsId/installs/:id/version`, async ({ request }) => {
+    const body = await request.json() as any;
+    return HttpResponse.json({
+      id: 'install-1',
+      workspace_id: 'ws-1',
+      blueprint_id: 'bp-1',
+      blueprint_version_id: body.version_id,
+      display_name: 'My Agent',
+      status: 'active',
+      update_channel: 'pinned',
+      overrides: null,
+      created_at: '2026-04-23T00:00:00Z',
+      updated_at: '2026-04-23T00:00:00Z',
+    });
+  }),
+
   // Health check
   http.get('/readyz', () => {
     return HttpResponse.json({

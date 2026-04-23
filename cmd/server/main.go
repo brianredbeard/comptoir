@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/redhat/chatplatform/internal/admin"
+	"github.com/redhat/chatplatform/internal/agents"
 	"github.com/redhat/chatplatform/internal/assets"
 	"github.com/redhat/chatplatform/internal/audit"
 	"github.com/redhat/chatplatform/internal/auth"
@@ -312,6 +313,11 @@ func run(logger *slog.Logger) error {
 			collabStore := collab.NewStore(pool.Pool)
 			collabHandler := collab.NewHandler(collabStore, rebacClient, adminUserStore)
 			collabHandler.RegisterRoutes(r, adminUserStore)
+
+			// Agents (blueprints + installs)
+			agentStore := agents.NewStore(pool.Pool)
+			agentHandler := agents.NewHandler(agentStore, rebacClient)
+			agentHandler.RegisterRoutes(r)
 
 			// Prompts
 			promptStore := prompts.NewStore(pool.Pool)

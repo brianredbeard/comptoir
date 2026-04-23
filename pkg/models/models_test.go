@@ -277,3 +277,217 @@ func TestWorkspace_JSONSerialization(t *testing.T) {
 		assert.False(t, hasDescription, "description should be omitted when empty")
 	})
 }
+
+func TestBlueprintManifest_JSONSerialization(t *testing.T) {
+	t.Run("marshal and unmarshal preserves all fields", func(t *testing.T) {
+		manifest := BlueprintManifest{
+			Instructions: "You are a helpful automation agent",
+			InterfaceSchema: map[string]interface{}{
+				"input":  map[string]interface{}{"type": "object"},
+				"output": map[string]interface{}{"type": "string"},
+			},
+			ToolRequirements: []ToolRequirement{
+				{Name: "web-search", Category: "search", Required: true},
+				{Name: "calculator", Category: "compute", Required: false},
+			},
+			ExecutionContract: &ExecutionContract{
+				ModelFamilies: []string{"claude-3", "gpt-4"},
+				RuntimeImage:  "ghcr.io/example/agent:v1",
+			},
+		}
+
+		data, err := json.Marshal(&manifest)
+		require.NoError(t, err)
+
+		var decoded BlueprintManifest
+		err = json.Unmarshal(data, &decoded)
+		require.NoError(t, err)
+
+		assert.Equal(t, manifest.Instructions, decoded.Instructions)
+		assert.Equal(t, manifest.InterfaceSchema, decoded.InterfaceSchema)
+		require.Len(t, decoded.ToolRequirements, 2)
+		assert.Equal(t, manifest.ToolRequirements[0].Name, decoded.ToolRequirements[0].Name)
+		require.NotNil(t, decoded.ExecutionContract)
+		assert.Equal(t, manifest.ExecutionContract.ModelFamilies, decoded.ExecutionContract.ModelFamilies)
+	})
+
+	t.Run("omits optional fields when nil or empty", func(t *testing.T) {
+		manifest := BlueprintManifest{
+			Instructions: "Simple agent",
+		}
+
+		data, err := json.Marshal(&manifest)
+		require.NoError(t, err)
+
+		var jsonMap map[string]any
+		err = json.Unmarshal(data, &jsonMap)
+		require.NoError(t, err)
+
+		_, hasInterface := jsonMap["interface_schema"]
+		_, hasTools := jsonMap["tool_requirements"]
+		_, hasContract := jsonMap["execution_contract"]
+
+		assert.False(t, hasInterface, "interface_schema should be omitted when nil")
+		assert.False(t, hasTools, "tool_requirements should be omitted when nil")
+		assert.False(t, hasContract, "execution_contract should be omitted when nil")
+	})
+}
+
+func TestAgentBlueprint_JSONSerialization(t *testing.T) {
+	t.Run("marshal and unmarshal preserves all fields", func(t *testing.T) {
+		now := time.Now().UTC().Truncate(time.Millisecond)
+		versionID := uuid.New()
+
+		bp := &AgentBlueprint{
+			ID:               uuid.New(),
+			WorkspaceID:      uuid.New(),
+			Slug:             "my-agent",
+			Name:             "My Agent",
+			Description:      "A helpful agent",
+			Status:           "published",
+			Visibility:       "org",
+			CurrentVersionID: &versionID,
+			CreatedBy:        uuid.New(),
+			CreatedAt:        now,
+			UpdatedAt:        now,
+		}
+
+		data, err := json.Marshal(bp)
+		require.NoError(t, err)
+
+		var decoded AgentBlueprint
+		err = json.Unmarshal(data, &decoded)
+		require.NoError(t, err)
+
+		assert.Equal(t, bp.ID, decoded.ID)
+		assert.Equal(t, bp.WorkspaceID, decoded.WorkspaceID)
+		assert.Equal(t, bp.Slug, decoded.Slug)
+		assert.Equal(t, bp.Name, decoded.Name)
+		assert.Equal(t, bp.Description, decoded.Description)
+		assert.Equal(t, bp.Status, decoded.Status)
+		assert.Equal(t, bp.Visibility, decoded.Visibility)
+		require.NotNil(t, decoded.CurrentVersionID)
+		assert.Equal(t, *bp.CurrentVersionID, *decoded.CurrentVersionID)
+		assert.Equal(t, bp.CreatedBy, decoded.CreatedBy)
+		assert.True(t, bp.CreatedAt.Equal(decoded.CreatedAt))
+		assert.True(t, bp.UpdatedAt.Equal(decoded.UpdatedAt))
+	})
+}
+
+func TestAgentBlueprintVersion_JSONSerialization(t *testing.T) {
+	t.Run("marshal and unmarshal with JSONB manifest", func(t *testing.T) {
+		now := time.Now().UTC().Truncate(time.Millisecond)
+		manifest := BlueprintManifest{
+			Instructions: "Test instructions",
+			ToolRequirements: []ToolRequirement{
+				{Name: "search", Category: "web", Required: true},
+			},
+		}
+		manifestJSON, err := json.Marshal(&manifest)
+		require.NoError(t, err)
+
+		version := &AgentBlueprintVersion{
+			ID:          uuid.New(),
+			BlueprintID: uuid.New(),
+			Version:     "1.0.0",
+			Manifest:    manifestJSON,
+			PublishedAt: now,
+			CreatedBy:   uuid.New(),
+			CreatedAt:   now,
+		}
+
+		data, err := json.Marshal(version)
+		require.NoError(t, err)
+
+		var decoded AgentBlueprintVersion
+		err = json.Unmarshal(data, &decoded)
+		require.NoError(t, err)
+
+		assert.Equal(t, version.ID, decoded.ID)
+		assert.Equal(t, version.BlueprintID, decoded.BlueprintID)
+		assert.Equal(t, version.Version, decoded.Version)
+		assert.JSONEq(t, string(version.Manifest), string(decoded.Manifest))
+
+		// Verify manifest can be unmarshaled
+		var decodedManifest BlueprintManifest
+		err = json.Unmarshal(decoded.Manifest, &decodedManifest)
+		require.NoError(t, err)
+		assert.Equal(t, manifest.Instructions, decodedManifest.Instructions)
+	})
+}
+
+func TestInstallOverrides_JSONSerialization(t *testing.T) {
+	t.Run("marshal and unmarshal preserves all fields", func(t *testing.T) {
+		overrides := InstallOverrides{
+			DisplayName: "My Custom Agent",
+			ModelFamily: "claude-3-opus",
+			ToolConfig: map[string]interface{}{
+				"api_key": "secret",
+				"timeout": 30.0,
+			},
+		}
+
+		data, err := json.Marshal(&overrides)
+		require.NoError(t, err)
+
+		var decoded InstallOverrides
+		err = json.Unmarshal(data, &decoded)
+		require.NoError(t, err)
+
+		assert.Equal(t, overrides.DisplayName, decoded.DisplayName)
+		assert.Equal(t, overrides.ModelFamily, decoded.ModelFamily)
+		require.NotNil(t, decoded.ToolConfig)
+		assert.Equal(t, "secret", decoded.ToolConfig["api_key"])
+		assert.Equal(t, 30.0, decoded.ToolConfig["timeout"])
+	})
+}
+
+func TestAgentInstall_JSONSerialization(t *testing.T) {
+	t.Run("marshal and unmarshal with JSONB overrides", func(t *testing.T) {
+		now := time.Now().UTC().Truncate(time.Millisecond)
+		overrides := InstallOverrides{
+			ModelFamily: "gpt-4",
+		}
+		overridesJSON, err := json.Marshal(&overrides)
+		require.NoError(t, err)
+
+		bpID := uuid.New()
+		versionID := uuid.New()
+
+		install := &AgentInstall{
+			ID:                 uuid.New(),
+			WorkspaceID:        uuid.New(),
+			BlueprintID:        &bpID,
+			BlueprintVersionID: &versionID,
+			DisplayName:        "Sales Bot",
+			Status:             "active",
+			UpdateChannel:      "auto_minor",
+			Overrides:          overridesJSON,
+			CreatedBy:          uuid.New(),
+			CreatedAt:          now,
+			UpdatedAt:          now,
+		}
+
+		data, err := json.Marshal(install)
+		require.NoError(t, err)
+
+		var decoded AgentInstall
+		err = json.Unmarshal(data, &decoded)
+		require.NoError(t, err)
+
+		assert.Equal(t, install.ID, decoded.ID)
+		assert.Equal(t, install.WorkspaceID, decoded.WorkspaceID)
+		require.NotNil(t, decoded.BlueprintID)
+		assert.Equal(t, *install.BlueprintID, *decoded.BlueprintID)
+		require.NotNil(t, decoded.BlueprintVersionID)
+		assert.Equal(t, *install.BlueprintVersionID, *decoded.BlueprintVersionID)
+		assert.Equal(t, install.DisplayName, decoded.DisplayName)
+		assert.JSONEq(t, string(install.Overrides), string(decoded.Overrides))
+
+		// Verify overrides can be unmarshaled
+		var decodedOverrides InstallOverrides
+		err = json.Unmarshal(decoded.Overrides, &decodedOverrides)
+		require.NoError(t, err)
+		assert.Equal(t, overrides.ModelFamily, decodedOverrides.ModelFamily)
+	})
+}
