@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"net/http"
@@ -25,21 +26,29 @@ type SessionData struct {
 	CreatedAt    time.Time
 }
 
-// SessionStore is an in-memory session store
-type SessionStore struct {
+// SessionStore is an in-memory session store (deprecated: use MemorySessionStore)
+type SessionStore = MemorySessionStore
+
+// MemorySessionStore is an in-memory session store
+type MemorySessionStore struct {
 	mu       sync.RWMutex
 	sessions map[string]*SessionData
 }
 
-// NewSessionStore creates a new session store
+// NewSessionStore creates a new session store (deprecated: use NewMemorySessionStore)
 func NewSessionStore() *SessionStore {
-	return &SessionStore{
+	return NewMemorySessionStore()
+}
+
+// NewMemorySessionStore creates a new in-memory session store
+func NewMemorySessionStore() *MemorySessionStore {
+	return &MemorySessionStore{
 		sessions: make(map[string]*SessionData),
 	}
 }
 
 // Create generates a new session ID and stores the data
-func (s *SessionStore) Create(data *SessionData) (string, error) {
+func (s *MemorySessionStore) Create(ctx context.Context, data *SessionData) (string, error) {
 	id, err := generateSessionID()
 	if err != nil {
 		return "", err
@@ -55,7 +64,7 @@ func (s *SessionStore) Create(data *SessionData) (string, error) {
 }
 
 // Get retrieves session data by ID
-func (s *SessionStore) Get(id string) (*SessionData, bool) {
+func (s *MemorySessionStore) Get(ctx context.Context, id string) (*SessionData, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -73,7 +82,7 @@ func (s *SessionStore) Get(id string) (*SessionData, bool) {
 }
 
 // Delete removes a session
-func (s *SessionStore) Delete(id string) {
+func (s *MemorySessionStore) Delete(ctx context.Context, id string) {
 	s.mu.Lock()
 	delete(s.sessions, id)
 	s.mu.Unlock()
@@ -87,6 +96,7 @@ func SetSessionCookie(w http.ResponseWriter, sessionID string) {
 		Path:     "/",
 		MaxAge:   sessionMaxAge,
 		HttpOnly: true,
+		Secure:   true,
 		SameSite: http.SameSiteLaxMode,
 	})
 }

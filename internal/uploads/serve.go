@@ -4,17 +4,16 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Handler returns an HTTP handler that serves files from the upload directory
-// with appropriate cache headers.
+// with security headers that prevent stored XSS.
 func Handler(uploadDir string) http.Handler {
 	absPath, err := filepath.Abs(uploadDir)
 	if err != nil {
 		absPath = uploadDir
 	}
-
-	fileServer := http.FileServer(http.Dir(absPath))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Security: prevent directory traversal
@@ -24,10 +23,22 @@ func Handler(uploadDir string) http.Handler {
 			return
 		}
 
-		// Set cache headers for uploaded files
+		fullPath := filepath.Join(absPath, filepath.FromSlash(cleanPath))
+
+		// Verify the resolved path is still within the upload directory
+		if !strings.HasPrefix(fullPath, absPath+string(filepath.Separator)) && fullPath != absPath {
+			http.Error(w, "Invalid path", http.StatusBadRequest)
+			return
+		}
+
+		// Force download — never allow the browser to render uploaded content
+		// in the application origin (prevents stored XSS via .html/.svg uploads)
+		w.Header().Set("Content-Disposition", "attachment")
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cache-Control", "public, max-age=86400")
 
-		fileServer.ServeHTTP(w, r)
+		http.ServeFile(w, r, fullPath)
 	})
 }
 

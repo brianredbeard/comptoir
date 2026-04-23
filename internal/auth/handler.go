@@ -20,22 +20,34 @@ type PostLoginHook func(ctx context.Context, userID uuid.UUID, displayName strin
 
 // Handler handles authentication endpoints
 type Handler struct {
-	oidc          *OIDCProvider
-	sessions      *SessionStore
+	provider      Provider
+	oidc          *OIDCProvider // Keep for backward compatibility during transition
+	sessions      SessionStoreInterface
 	users         *UserStore
 	groupSync     *GroupSyncer
 	postLoginHook PostLoginHook
 }
 
 // NewHandler creates a new auth handler
-func NewHandler(oidc *OIDCProvider, sessions *SessionStore, users *UserStore, groupSync *GroupSyncer, postLoginHook PostLoginHook) *Handler {
+func NewHandler(oidc *OIDCProvider, sessions SessionStoreInterface, users *UserStore, groupSync *GroupSyncer, postLoginHook PostLoginHook) *Handler {
+	var provider Provider
+	if oidc != nil {
+		provider = NewOIDCAuthProvider(oidc)
+	}
 	return &Handler{
+		provider:      provider,
 		oidc:          oidc,
 		sessions:      sessions,
 		users:         users,
 		groupSync:     groupSync,
 		postLoginHook: postLoginHook,
 	}
+}
+
+// WithProvider sets the auth provider (allows runtime provider injection)
+func (h *Handler) WithProvider(provider Provider) *Handler {
+	h.provider = provider
+	return h
 }
 
 // HandleLogin redirects to Keycloak authorization endpoint
@@ -53,6 +65,7 @@ func (h *Handler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		Path:     "/",
 		MaxAge:   300, // 5 minutes
 		HttpOnly: true,
+		Secure:   true,
 		SameSite: http.SameSiteLaxMode,
 	})
 
@@ -156,7 +169,7 @@ func (h *Handler) HandleCallback(w http.ResponseWriter, r *http.Request) {
 		Token:       token,
 	}
 
-	sessionID, err := h.sessions.Create(sessionData)
+	sessionID, err := h.sessions.Create(r.Context(), sessionData)
 	if err != nil {
 		api.WriteError(w, http.StatusInternalServerError, "SESSION_ERROR", "failed to create session")
 		return
@@ -172,7 +185,7 @@ func (h *Handler) HandleCallback(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) HandleLogout(w http.ResponseWriter, r *http.Request) {
 	sessionID := GetSessionID(r)
 	if sessionID != "" {
-		h.sessions.Delete(sessionID)
+		h.sessions.Delete(r.Context(), sessionID)
 	}
 	ClearSessionCookie(w)
 
@@ -199,7 +212,7 @@ func (h *Handler) HandleMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	session, ok := h.sessions.Get(sessionID)
+	session, ok := h.sessions.Get(r.Context(), sessionID)
 	if !ok {
 		ClearSessionCookie(w)
 		api.WriteError(w, http.StatusUnauthorized, "SESSION_EXPIRED", "session expired")
@@ -271,4 +284,83 @@ func (h *Handler) HandleUserInfo(w http.ResponseWriter, r *http.Request) {
 // oauth2StaticToken creates a static token source for UserInfo calls
 func oauth2StaticToken(token string) oauth2.TokenSource {
 	return oauth2.StaticTokenSource(&oauth2.Token{AccessToken: token})
+}
+
+// LocalLoginRequest is the request body for local login
+type LocalLoginRequest struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+// HandleLocalLogin handles local username/password login
+func (h *Handler) HandleLocalLogin(w http.ResponseWriter, r *http.Request) {
+	var req LocalLoginRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_BODY", "invalid request body")
+		return
+	}
+
+	if req.Username == "" || req.Password == "" {
+		api.WriteError(w, http.StatusBadRequest, "MISSING_CREDENTIALS", "username and password required")
+		return
+	}
+
+	// Cast provider to LocalAuthProvider
+	localProvider, ok := h.provider.(*LocalAuthProvider)
+	if !ok {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_AUTH_MODE", "local login not available in this mode")
+		return
+	}
+
+	userInfo, err := localProvider.Login(r.Context(), req.Username, req.Password)
+	if err != nil {
+		slog.Warn("local login failed", "username", req.Username, "error", err)
+		api.WriteError(w, http.StatusUnauthorized, "INVALID_CREDENTIALS", "invalid username or password")
+		return
+	}
+
+	// Upsert user in DB (reuse OIDC upsert - works for any provider)
+	user, err := h.users.UpsertFromOIDC(r.Context(), userInfo.Subject, userInfo.Email, userInfo.DisplayName)
+	if err != nil {
+		slog.Error("user upsert failed", "error", err)
+		api.WriteError(w, http.StatusInternalServerError, "USER_ERROR", "failed to create user")
+		return
+	}
+
+	slog.Info("user authenticated (local)", "user_id", user.ID, "username", req.Username)
+
+	audit.LogEvent(r.Context(), user.ID.String(), "user", "auth.login.local", "user", user.ID.String())
+
+	// Post-login hook (e.g., create personal workspace)
+	if h.postLoginHook != nil {
+		h.postLoginHook(r.Context(), user.ID, userInfo.DisplayName)
+	}
+
+	// Create session
+	sessionData := &SessionData{
+		UserSub:     userInfo.Subject,
+		Email:       userInfo.Email,
+		DisplayName: userInfo.DisplayName,
+		Groups:      []string{}, // No groups in LOCAL mode
+	}
+
+	sessionID, err := h.sessions.Create(r.Context(), sessionData)
+	if err != nil {
+		api.WriteError(w, http.StatusInternalServerError, "SESSION_ERROR", "failed to create session")
+		return
+	}
+
+	SetSessionCookie(w, sessionID)
+
+	// Check if password must be changed
+	localUser, _ := localProvider.GetUser(r.Context(), req.Username)
+	if localUser != nil && localUser.PasswordMustChange {
+		api.WriteJSON(w, http.StatusOK, map[string]interface{}{
+			"status":               "authenticated",
+			"password_must_change": true,
+		})
+		return
+	}
+
+	api.WriteJSON(w, http.StatusOK, map[string]string{"status": "authenticated"})
 }

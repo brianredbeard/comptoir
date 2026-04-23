@@ -256,12 +256,26 @@ func TestHandleUpload(t *testing.T) {
 }
 
 func TestHandleGet(t *testing.T) {
-	t.Run("invalid ID", func(t *testing.T) {
+	t.Run("unauthorized", func(t *testing.T) {
 		h := NewHandler(nil, nil, nil)
 		req := httptest.NewRequest("GET", "/documents/bad-id", nil)
 		rctx := chi.NewRouteContext()
 		rctx.URLParams.Add("id", "bad-id")
 		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+
+		h.HandleGet(w, req)
+
+		assert.Equal(t, http.StatusUnauthorized, w.Code)
+	})
+
+	t.Run("invalid ID", func(t *testing.T) {
+		h := NewHandler(nil, nil, nil)
+		req := httptest.NewRequest("GET", "/documents/bad-id", nil)
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", "bad-id")
+		ctx := context.WithValue(userCtx(), chi.RouteCtxKey, rctx)
+		req = req.WithContext(ctx)
 		w := httptest.NewRecorder()
 
 		h.HandleGet(w, req)
@@ -277,7 +291,8 @@ func TestHandleGet(t *testing.T) {
 		req := httptest.NewRequest("GET", "/documents/"+id.String(), nil)
 		rctx := chi.NewRouteContext()
 		rctx.URLParams.Add("id", id.String())
-		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		ctx := context.WithValue(userCtx(), chi.RouteCtxKey, rctx)
+		req = req.WithContext(ctx)
 		w := httptest.NewRecorder()
 
 		h.HandleGet(w, req)
@@ -294,7 +309,8 @@ func TestHandleGet(t *testing.T) {
 		req := httptest.NewRequest("GET", "/documents/"+id.String(), nil)
 		rctx := chi.NewRouteContext()
 		rctx.URLParams.Add("id", id.String())
-		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		ctx := context.WithValue(userCtx(), chi.RouteCtxKey, rctx)
+		req = req.WithContext(ctx)
 		w := httptest.NewRecorder()
 
 		h.HandleGet(w, req)
@@ -304,9 +320,20 @@ func TestHandleGet(t *testing.T) {
 }
 
 func TestHandleList(t *testing.T) {
+	t.Run("unauthorized", func(t *testing.T) {
+		h := NewHandler(nil, nil, nil)
+		req := httptest.NewRequest("GET", "/documents", nil)
+		w := httptest.NewRecorder()
+
+		h.HandleList(w, req)
+
+		assert.Equal(t, http.StatusUnauthorized, w.Code)
+	})
+
 	t.Run("missing workspace_id", func(t *testing.T) {
 		h := NewHandler(nil, nil, nil)
 		req := httptest.NewRequest("GET", "/documents", nil)
+		req = req.WithContext(userCtx())
 		w := httptest.NewRecorder()
 
 		h.HandleList(w, req)
@@ -317,6 +344,7 @@ func TestHandleList(t *testing.T) {
 	t.Run("invalid workspace_id", func(t *testing.T) {
 		h := NewHandler(nil, nil, nil)
 		req := httptest.NewRequest("GET", "/documents?workspace_id=bad-id", nil)
+		req = req.WithContext(userCtx())
 		w := httptest.NewRecorder()
 
 		h.HandleList(w, req)
@@ -331,6 +359,7 @@ func TestHandleList(t *testing.T) {
 
 		wsID := uuid.New()
 		req := httptest.NewRequest("GET", "/documents?workspace_id="+wsID.String(), nil)
+		req = req.WithContext(userCtx())
 		w := httptest.NewRecorder()
 
 		h.HandleList(w, req)
@@ -344,6 +373,7 @@ func TestHandleList(t *testing.T) {
 
 		wsID := uuid.New()
 		req := httptest.NewRequest("GET", "/documents?workspace_id="+wsID.String(), nil)
+		req = req.WithContext(userCtx())
 		w := httptest.NewRecorder()
 
 		h.HandleList(w, req)
@@ -353,7 +383,7 @@ func TestHandleList(t *testing.T) {
 }
 
 func TestHandleDelete(t *testing.T) {
-	t.Run("invalid ID", func(t *testing.T) {
+	t.Run("unauthorized", func(t *testing.T) {
 		h := NewHandler(nil, nil, nil)
 		req := httptest.NewRequest("DELETE", "/documents/bad", nil)
 		rctx := chi.NewRouteContext()
@@ -363,18 +393,50 @@ func TestHandleDelete(t *testing.T) {
 
 		h.HandleDelete(w, req)
 
+		assert.Equal(t, http.StatusUnauthorized, w.Code)
+	})
+
+	t.Run("invalid ID", func(t *testing.T) {
+		h := NewHandler(nil, nil, nil)
+		req := httptest.NewRequest("DELETE", "/documents/bad", nil)
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", "bad")
+		ctx := context.WithValue(userCtx(), chi.RouteCtxKey, rctx)
+		req = req.WithContext(ctx)
+		w := httptest.NewRecorder()
+
+		h.HandleDelete(w, req)
+
 		assert.Equal(t, http.StatusBadRequest, w.Code)
+	})
+
+	t.Run("not found", func(t *testing.T) {
+		store := &mockDocStore{}
+		h := NewHandler(store, nil, nil)
+		id := uuid.New()
+
+		req := httptest.NewRequest("DELETE", "/documents/"+id.String(), nil)
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", id.String())
+		ctx := context.WithValue(userCtx(), chi.RouteCtxKey, rctx)
+		req = req.WithContext(ctx)
+		w := httptest.NewRecorder()
+
+		h.HandleDelete(w, req)
+
+		assert.Equal(t, http.StatusNotFound, w.Code)
 	})
 
 	t.Run("deletes document", func(t *testing.T) {
 		id := uuid.New()
-		store := &mockDocStore{docs: map[uuid.UUID]*models.Document{id: {}}}
+		store := &mockDocStore{docs: map[uuid.UUID]*models.Document{id: {WorkspaceID: uuid.New()}}}
 		h := NewHandler(store, nil, nil)
 
 		req := httptest.NewRequest("DELETE", "/documents/"+id.String(), nil)
 		rctx := chi.NewRouteContext()
 		rctx.URLParams.Add("id", id.String())
-		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		ctx := context.WithValue(userCtx(), chi.RouteCtxKey, rctx)
+		req = req.WithContext(ctx)
 		w := httptest.NewRecorder()
 
 		h.HandleDelete(w, req)
@@ -384,13 +446,15 @@ func TestHandleDelete(t *testing.T) {
 
 	t.Run("store error returns 500", func(t *testing.T) {
 		id := uuid.New()
-		store := &mockDocStore{deleteErr: assert.AnError}
+		doc := &models.Document{ID: id, WorkspaceID: uuid.New()}
+		store := &mockDocStore{docs: map[uuid.UUID]*models.Document{id: doc}, deleteErr: assert.AnError}
 		h := NewHandler(store, nil, nil)
 
 		req := httptest.NewRequest("DELETE", "/documents/"+id.String(), nil)
 		rctx := chi.NewRouteContext()
 		rctx.URLParams.Add("id", id.String())
-		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		ctx := context.WithValue(userCtx(), chi.RouteCtxKey, rctx)
+		req = req.WithContext(ctx)
 		w := httptest.NewRecorder()
 
 		h.HandleDelete(w, req)

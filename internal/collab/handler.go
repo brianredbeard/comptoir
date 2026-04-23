@@ -99,11 +99,32 @@ func (h *Handler) HandleList(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) HandleGet(w http.ResponseWriter, r *http.Request) {
+	user := auth.UserFromContext(r.Context())
+	if user == nil {
+		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
+		return
+	}
+
 	id, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		api.WriteError(w, http.StatusBadRequest, "INVALID_ID", "invalid workspace ID")
 		return
 	}
+
+	if h.checker != nil {
+		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
+			ResourceType: "workspace",
+			ResourceID:   id.String(),
+			Permission:   "view",
+			SubjectType:  "user",
+			SubjectID:    user.ID.String(),
+		})
+		if err != nil || !allowed {
+			api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "workspace not found")
+			return
+		}
+	}
+
 	ws, err := h.store.GetByID(r.Context(), id)
 	if err != nil || ws == nil {
 		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "workspace not found")
@@ -124,6 +145,22 @@ func (h *Handler) HandleDelete(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusBadRequest, "INVALID_ID", "invalid workspace ID")
 		return
 	}
+
+	// Require manage permission to delete a workspace
+	if h.checker != nil {
+		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
+			ResourceType: "workspace",
+			ResourceID:   id.String(),
+			Permission:   "manage",
+			SubjectType:  "user",
+			SubjectID:    user.ID.String(),
+		})
+		if err != nil || !allowed {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "manage permission required")
+			return
+		}
+	}
+
 	if err := h.store.Delete(r.Context(), id); err != nil {
 		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to delete workspace")
 		return
@@ -194,6 +231,12 @@ type AddMemberRequest struct {
 }
 
 func (h *Handler) HandleAddMember(w http.ResponseWriter, r *http.Request) {
+	user := auth.UserFromContext(r.Context())
+	if user == nil {
+		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
+		return
+	}
+
 	wsID, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		api.WriteError(w, http.StatusBadRequest, "INVALID_ID", "invalid workspace ID")
@@ -206,7 +249,27 @@ func (h *Handler) HandleAddMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Validate role
+	validRoles := map[string]bool{"viewer": true, "editor": true, "admin": true}
+	if !validRoles[req.Role] {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_ROLE", "role must be viewer, editor, or admin")
+		return
+	}
+
+	// Require manage permission to add members
 	if h.checker != nil {
+		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
+			ResourceType: "workspace",
+			ResourceID:   wsID.String(),
+			Permission:   "manage",
+			SubjectType:  "user",
+			SubjectID:    user.ID.String(),
+		})
+		if err != nil || !allowed {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "manage permission required")
+			return
+		}
+
 		h.checker.WriteRelationships(r.Context(), []rebac.RelationshipUpdate{
 			{Operation: rebac.RelationshipCreate, ResourceType: "workspace", ResourceID: wsID.String(), Relation: req.Role, SubjectType: "user", SubjectID: req.UserID},
 		})

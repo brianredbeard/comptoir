@@ -191,13 +191,25 @@ func TestHandleList(t *testing.T) {
 }
 
 func TestHandleGet(t *testing.T) {
+	t.Run("unauthorized", func(t *testing.T) {
+		h := NewHandler(nil, nil, nil)
+		req := httptest.NewRequest("GET", "/workspaces/bad", nil)
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", "bad")
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+		h.HandleGet(w, req)
+		assert.Equal(t, http.StatusUnauthorized, w.Code)
+	})
+
 	t.Run("invalid ID", func(t *testing.T) {
 		h := NewHandler(nil, nil, nil)
 
 		req := httptest.NewRequest("GET", "/workspaces/bad", nil)
 		rctx := chi.NewRouteContext()
 		rctx.URLParams.Add("id", "bad")
-		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		ctx := context.WithValue(userContext(), chi.RouteCtxKey, rctx)
+		req = req.WithContext(ctx)
 		w := httptest.NewRecorder()
 
 		h.HandleGet(w, req)
@@ -214,7 +226,8 @@ func TestHandleGet(t *testing.T) {
 		req := httptest.NewRequest("GET", "/workspaces/"+id.String(), nil)
 		rctx := chi.NewRouteContext()
 		rctx.URLParams.Add("id", id.String())
-		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		ctx := context.WithValue(userContext(), chi.RouteCtxKey, rctx)
+		req = req.WithContext(ctx)
 		w := httptest.NewRecorder()
 
 		h.HandleGet(w, req)
@@ -284,12 +297,24 @@ func TestHandleDelete(t *testing.T) {
 }
 
 func TestHandleAddMember(t *testing.T) {
-	t.Run("invalid workspace ID", func(t *testing.T) {
+	t.Run("unauthorized", func(t *testing.T) {
 		h := NewHandler(nil, nil, nil)
 		req := httptest.NewRequest("POST", "/workspaces/bad/members", nil)
 		rctx := chi.NewRouteContext()
 		rctx.URLParams.Add("id", "bad")
 		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+		h.HandleAddMember(w, req)
+		assert.Equal(t, http.StatusUnauthorized, w.Code)
+	})
+
+	t.Run("invalid workspace ID", func(t *testing.T) {
+		h := NewHandler(nil, nil, nil)
+		req := httptest.NewRequest("POST", "/workspaces/bad/members", nil)
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", "bad")
+		ctx := context.WithValue(userContext(), chi.RouteCtxKey, rctx)
+		req = req.WithContext(ctx)
 		w := httptest.NewRecorder()
 
 		h.HandleAddMember(w, req)
@@ -303,7 +328,8 @@ func TestHandleAddMember(t *testing.T) {
 		req := httptest.NewRequest("POST", "/workspaces/"+wsID.String()+"/members", bytes.NewReader([]byte("bad")))
 		rctx := chi.NewRouteContext()
 		rctx.URLParams.Add("id", wsID.String())
-		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		ctx := context.WithValue(userContext(), chi.RouteCtxKey, rctx)
+		req = req.WithContext(ctx)
 		w := httptest.NewRecorder()
 
 		h.HandleAddMember(w, req)
@@ -320,7 +346,8 @@ func TestHandleAddMember(t *testing.T) {
 		req := httptest.NewRequest("POST", "/workspaces/"+wsID.String()+"/members", body)
 		rctx := chi.NewRouteContext()
 		rctx.URLParams.Add("id", wsID.String())
-		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		ctx := context.WithValue(userContext(), chi.RouteCtxKey, rctx)
+		req = req.WithContext(ctx)
 		w := httptest.NewRecorder()
 
 		h.HandleAddMember(w, req)

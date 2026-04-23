@@ -60,6 +60,21 @@ func (h *Handler) HandleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Check user has edit permission on the workspace
+	if h.checker != nil {
+		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
+			ResourceType: "workspace",
+			ResourceID:   workspaceID.String(),
+			Permission:   "edit",
+			SubjectType:  "user",
+			SubjectID:    user.ID.String(),
+		})
+		if err != nil || !allowed {
+			api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "workspace not found")
+			return
+		}
+	}
+
 	file, header, err := r.FormFile("file")
 	if err != nil {
 		api.WriteError(w, http.StatusBadRequest, "MISSING_FILE", "file is required")
@@ -124,6 +139,12 @@ func (h *Handler) HandleUpload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) HandleGet(w http.ResponseWriter, r *http.Request) {
+	user := auth.UserFromContext(r.Context())
+	if user == nil {
+		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
+		return
+	}
+
 	id, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		api.WriteError(w, http.StatusBadRequest, "INVALID_ID", "invalid document ID")
@@ -136,10 +157,31 @@ func (h *Handler) HandleGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Check user has view permission on the document's workspace
+	if h.checker != nil {
+		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
+			ResourceType: "workspace",
+			ResourceID:   doc.WorkspaceID.String(),
+			Permission:   "view",
+			SubjectType:  "user",
+			SubjectID:    user.ID.String(),
+		})
+		if err != nil || !allowed {
+			api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "document not found")
+			return
+		}
+	}
+
 	api.WriteJSON(w, http.StatusOK, doc)
 }
 
 func (h *Handler) HandleList(w http.ResponseWriter, r *http.Request) {
+	user := auth.UserFromContext(r.Context())
+	if user == nil {
+		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
+		return
+	}
+
 	wsID := r.URL.Query().Get("workspace_id")
 	if wsID == "" {
 		api.WriteError(w, http.StatusBadRequest, "MISSING_WORKSPACE", "workspace_id query param required")
@@ -152,6 +194,21 @@ func (h *Handler) HandleList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Check user has view permission on the workspace
+	if h.checker != nil {
+		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
+			ResourceType: "workspace",
+			ResourceID:   workspaceID.String(),
+			Permission:   "view",
+			SubjectType:  "user",
+			SubjectID:    user.ID.String(),
+		})
+		if err != nil || !allowed {
+			api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "workspace not found")
+			return
+		}
+	}
+
 	docs, err := h.store.ListByWorkspace(r.Context(), workspaceID)
 	if err != nil {
 		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to list documents")
@@ -162,10 +219,38 @@ func (h *Handler) HandleList(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) HandleDelete(w http.ResponseWriter, r *http.Request) {
+	user := auth.UserFromContext(r.Context())
+	if user == nil {
+		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
+		return
+	}
+
 	id, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		api.WriteError(w, http.StatusBadRequest, "INVALID_ID", "invalid document ID")
 		return
+	}
+
+	// Fetch the document to get its workspace for permission check
+	doc, err := h.store.GetByID(r.Context(), id)
+	if err != nil || doc == nil {
+		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "document not found")
+		return
+	}
+
+	// Check user has edit permission on the document's workspace
+	if h.checker != nil {
+		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
+			ResourceType: "workspace",
+			ResourceID:   doc.WorkspaceID.String(),
+			Permission:   "edit",
+			SubjectType:  "user",
+			SubjectID:    user.ID.String(),
+		})
+		if err != nil || !allowed {
+			api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "document not found")
+			return
+		}
 	}
 
 	if err := h.store.Delete(r.Context(), id); err != nil {
@@ -173,6 +258,7 @@ func (h *Handler) HandleDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	audit.LogEvent(r.Context(), user.ID.String(), "user", "document.delete", "document", id.String())
 	w.WriteHeader(http.StatusNoContent)
 }
 

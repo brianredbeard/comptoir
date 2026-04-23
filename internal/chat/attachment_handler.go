@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -65,19 +66,17 @@ func (h *AttachmentHandler) HandleUpload(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	// ReBAC check — need edit permission to upload attachments
-	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "conversation",
-			ResourceID:   convID.String(),
-			Permission:   "edit",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "conversation not found")
-			return
-		}
+	// Authorization check — need edit permission to upload attachments
+	allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
+		ResourceType: "conversation",
+		ResourceID:   convID.String(),
+		Permission:   "edit",
+		SubjectType:  "user",
+		SubjectID:    user.ID.String(),
+	})
+	if err != nil || !allowed {
+		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "conversation not found")
+		return
 	}
 
 	// Limit request body to 32MB
@@ -105,9 +104,24 @@ func (h *AttachmentHandler) HandleUpload(w http.ResponseWriter, r *http.Request)
 	// Generate unique ID for this upload
 	attID := uuid.New()
 
+	// Sanitize filename: strip any directory components to prevent path traversal
+	safeFilename := filepath.Base(header.Filename)
+	if safeFilename == "." || safeFilename == "/" || safeFilename == string(filepath.Separator) {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_FILENAME", "invalid filename")
+		return
+	}
+
 	// Storage path: <conv_id>/<att_id>/<filename>
-	storagePath := filepath.Join(convID.String(), attID.String(), header.Filename)
+	storagePath := filepath.Join(convID.String(), attID.String(), safeFilename)
 	fullPath := filepath.Join(h.uploadDir, storagePath)
+
+	// Verify resolved path is within upload directory
+	absUploadDir, _ := filepath.Abs(h.uploadDir)
+	absFullPath, _ := filepath.Abs(fullPath)
+	if !strings.HasPrefix(absFullPath, absUploadDir+string(filepath.Separator)) {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_FILENAME", "invalid filename")
+		return
+	}
 
 	// Create directory
 	if err := os.MkdirAll(filepath.Dir(fullPath), 0755); err != nil {
@@ -160,7 +174,7 @@ func (h *AttachmentHandler) HandleUpload(w http.ResponseWriter, r *http.Request)
 
 	att := &models.Attachment{
 		ConversationID: convID,
-		Filename:       header.Filename,
+		Filename:       safeFilename,
 		MimeType:       mimeType,
 		SizeBytes:      header.Size,
 		StoragePath:    storagePath,
@@ -270,11 +284,16 @@ func (h *AttachmentHandler) HandleDelete(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	// Clean up file from disk
+	// Clean up file from disk — validate path stays within upload directory
 	fullPath := filepath.Join(h.uploadDir, att.StoragePath)
-	if err := os.Remove(fullPath); err != nil {
-		slog.Warn("failed to remove attachment file", "path", fullPath, "error", err)
-		// Don't fail the request — DB record is already deleted
+	absUploadDir, _ := filepath.Abs(h.uploadDir)
+	absFullPath, _ := filepath.Abs(fullPath)
+	if strings.HasPrefix(absFullPath, absUploadDir+string(filepath.Separator)) {
+		if err := os.Remove(absFullPath); err != nil {
+			slog.Warn("failed to remove attachment file", "path", absFullPath, "error", err)
+		}
+	} else {
+		slog.Error("attachment path escapes upload dir, skipping delete", "path", att.StoragePath)
 	}
 
 	audit.LogEvent(r.Context(), user.ID.String(), "user", "attachment.delete", "attachment", attID.String())
