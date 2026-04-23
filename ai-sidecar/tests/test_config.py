@@ -24,7 +24,7 @@ def test_load_config_defaults():
     assert config.rag_embedding_provider == "local"
     assert config.rag_local_backend == "onnx"
     assert config.rag_onnx_provider == "auto"
-    assert config.rag_embedding_model == "all-MiniLM-L6-v2"
+    assert config.rag_embedding_model == "sentence-transformers/all-MiniLM-L6-v2"
     assert config.rag_embedding_base_url == ""
     assert config.rag_embedding_remote_model == "text-embedding-3-small"
     assert config.rag_db_pool_min == 2

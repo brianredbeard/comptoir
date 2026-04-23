@@ -21,7 +21,7 @@ class SidecarConfig(BaseSettings):
     rag_embedding_provider: str = "local"  # local or remote
     rag_local_backend: str = "onnx"  # onnx or torch
     rag_onnx_provider: str = "auto"  # auto|cpu|cuda|coreml|directml|rocm
-    rag_embedding_model: str = "all-MiniLM-L6-v2"  # HuggingFace model name for local
+    rag_embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"  # HuggingFace model name for local
     rag_embedding_base_url: str = ""  # Optional base URL for remote provider
     rag_embedding_remote_model: str = "text-embedding-3-small"  # Model name for remote
     rag_embedding_remote_dimension: int = 0  # 0 = derive from model name

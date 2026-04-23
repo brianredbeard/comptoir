@@ -12,7 +12,7 @@ def test_factory_creates_local_provider():
     """Factory should create LocalEmbeddingProvider for local config."""
     config = SidecarConfig(
         rag_embedding_provider="local",
-        rag_embedding_model="all-MiniLM-L6-v2",
+        rag_embedding_model="sentence-transformers/all-MiniLM-L6-v2",
         rag_local_backend="onnx",
         rag_onnx_provider="cpu",
     )
@@ -20,7 +20,7 @@ def test_factory_creates_local_provider():
     provider = create_embedding_provider(config)
 
     assert isinstance(provider, LocalEmbeddingProvider)
-    assert provider._model_name == "all-MiniLM-L6-v2"
+    assert provider._model_name == "sentence-transformers/all-MiniLM-L6-v2"
     assert provider._backend == "onnx"
     assert provider._onnx_provider == "cpu"
 
