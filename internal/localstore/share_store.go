@@ -113,6 +113,35 @@ func (s *ShareStore) ListByConversation(ctx context.Context, conversationID uuid
 	return shares, rows.Err()
 }
 
+// GetByID retrieves a share by its ID
+func (s *ShareStore) GetByID(ctx context.Context, id uuid.UUID) (*models.SharedLink, error) {
+	share := &models.SharedLink{}
+	var expiresAt sql.NullTime
+	var messageID sql.NullString
+
+	err := s.db.QueryRowContext(ctx, `
+		SELECT id, conversation_id, message_id, token, visibility, created_by, created_at, expires_at
+		FROM shares WHERE id = ?
+	`, id).Scan(&share.ID, &share.ConversationID, &messageID, &share.Token, &share.Visibility, &share.CreatedBy, &share.CreatedAt, &expiresAt)
+
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get share by id: %w", err)
+	}
+
+	if messageID.Valid {
+		msgID, _ := uuid.Parse(messageID.String)
+		share.MessageID = &msgID
+	}
+	if expiresAt.Valid {
+		share.ExpiresAt = &expiresAt.Time
+	}
+
+	return share, nil
+}
+
 // Delete removes a share
 func (s *ShareStore) Delete(ctx context.Context, id uuid.UUID) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM shares WHERE id = ?`, id)

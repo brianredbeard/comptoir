@@ -23,9 +23,12 @@ func Middleware(sessions SessionStoreInterface, users *UserStore, oidc *OIDCProv
 			if sessionID := GetSessionID(r); sessionID != "" {
 				if session, ok := sessions.Get(r.Context(), sessionID); ok {
 					user := userFromSession(session)
-					if dbUser, err := users.GetBySub(r.Context(), session.UserSub); err == nil {
-						user = dbUser
-						user.Groups = session.Groups
+					// Enrich from DB if UserStore available (STANDARD/SCALED)
+					if users != nil {
+						if dbUser, err := users.GetBySub(r.Context(), session.UserSub); err == nil {
+							user = dbUser
+							user.Groups = session.Groups
+						}
 					}
 					ctx := WithUser(r.Context(), user)
 					next.ServeHTTP(w, r.WithContext(ctx))

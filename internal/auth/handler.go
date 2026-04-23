@@ -52,6 +52,11 @@ func (h *Handler) WithProvider(provider Provider) *Handler {
 
 // HandleLogin redirects to Keycloak authorization endpoint
 func (h *Handler) HandleLogin(w http.ResponseWriter, r *http.Request) {
+	if h.oidc == nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_AUTH_MODE", "OIDC login not available in this mode — use /auth/local/login")
+		return
+	}
+
 	state, err := generateState()
 	if err != nil {
 		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to generate state")
@@ -319,17 +324,21 @@ func (h *Handler) HandleLocalLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Upsert user in DB (reuse OIDC upsert - works for any provider)
-	user, err := h.users.UpsertFromOIDC(r.Context(), userInfo.Subject, userInfo.Email, userInfo.DisplayName)
-	if err != nil {
-		slog.Error("user upsert failed", "error", err)
-		api.WriteError(w, http.StatusInternalServerError, "USER_ERROR", "failed to create user")
-		return
+	// In LOCAL mode, create a user object from local auth info (no Postgres UserStore)
+	user := userInfo.ToUser()
+
+	// If Postgres UserStore is available, upsert for consistency
+	if h.users != nil {
+		dbUser, err := h.users.UpsertFromOIDC(r.Context(), userInfo.Subject, userInfo.Email, userInfo.DisplayName)
+		if err != nil {
+			slog.Error("user upsert failed", "error", err)
+			api.WriteError(w, http.StatusInternalServerError, "USER_ERROR", "failed to create user")
+			return
+		}
+		user = dbUser
 	}
 
 	slog.Info("user authenticated (local)", "user_id", user.ID, "username", req.Username)
-
-	audit.LogEvent(r.Context(), user.ID.String(), "user", "auth.login.local", "user", user.ID.String())
 
 	// Post-login hook (e.g., create personal workspace)
 	if h.postLoginHook != nil {

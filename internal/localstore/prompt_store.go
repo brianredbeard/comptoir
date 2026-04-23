@@ -112,20 +112,49 @@ func (s *PromptStore) List(ctx context.Context, workspaceID *uuid.UUID) ([]*mode
 	return prompts, rows.Err()
 }
 
-// Update updates a prompt template
-func (s *PromptStore) Update(ctx context.Context, id uuid.UUID, name, content string, variables *string) error {
-	var vars sql.NullString
-	if variables != nil {
-		vars = sql.NullString{String: *variables, Valid: true}
-	}
-
+// Update updates a prompt template (matches prompts.StoreInterface)
+func (s *PromptStore) Update(ctx context.Context, id uuid.UUID, pt *models.PromptTemplate) error {
 	_, err := s.db.ExecContext(ctx, `
 		UPDATE prompt_templates
 		SET name = ?, content = ?, variables = ?, version = version + 1
 		WHERE id = ?
-	`, name, content, vars, id)
+	`, pt.Name, pt.Content, pt.Variables, id)
 
 	return err
+}
+
+// ListCommands returns prompt templates that have a command set
+func (s *PromptStore) ListCommands(ctx context.Context) ([]*models.PromptTemplate, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, workspace_id, name, content, variables, tags, is_enabled, version, created_by, created_at
+		FROM prompt_templates
+		WHERE is_enabled = 1
+		ORDER BY name ASC
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("list commands: %w", err)
+	}
+	defer rows.Close()
+
+	var prompts []*models.PromptTemplate
+	for rows.Next() {
+		prompt := &models.PromptTemplate{}
+		var wsID sql.NullString
+
+		err := rows.Scan(&prompt.ID, &wsID, &prompt.Name, &prompt.Content, &prompt.Variables, &prompt.Tags, &prompt.IsEnabled, &prompt.Version, &prompt.CreatedBy, &prompt.CreatedAt)
+		if err != nil {
+			return nil, err
+		}
+
+		if wsID.Valid {
+			id, _ := uuid.Parse(wsID.String)
+			prompt.WorkspaceID = &id
+		}
+
+		prompts = append(prompts, prompt)
+	}
+
+	return prompts, rows.Err()
 }
 
 // Delete removes a prompt template
