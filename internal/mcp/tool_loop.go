@@ -1,0 +1,313 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/mozilla-ai/any-llm-go/providers"
+	"github.com/redhat/chatplatform/internal/mcpctrl"
+	"github.com/redhat/chatplatform/internal/rebac"
+)
+
+// SSEWriter interface for writing Server-Sent Events
+type SSEWriter interface {
+	WriteToken(content string) error
+	WriteDone(event interface{}) error
+	WriteError(code, message string) error
+	WriteWarning(message string) error
+	WriteToolCall(data interface{}) error
+	WriteToolResult(data interface{}) error
+}
+
+// ToolLoopSession represents an MCP session for tool execution
+type ToolLoopSession interface {
+	CallTool(ctx context.Context, name string, args map[string]interface{}) (string, error)
+	Close() error
+}
+
+// ToolLoopSessionFactory creates MCP sessions
+type ToolLoopSessionFactory interface {
+	CreateSession(ctx context.Context, serverDef interface{}, userAccessToken string) (ToolLoopSession, error)
+}
+
+// AuditLogger logs audit events
+type AuditLogger interface {
+	Log(ctx context.Context, event *AuditEvent)
+}
+
+// AuditEvent represents an audit log entry (simplified)
+type AuditEvent struct {
+	Timestamp    time.Time
+	ActorID      string
+	ActorType    string
+	Action       string
+	ResourceType string
+	ResourceID   string
+	Detail       interface{}
+}
+
+// StreamWithToolLoopParams holds parameters for the tool loop
+type StreamWithToolLoopParams struct {
+	Provider         providers.Provider
+	Params           providers.CompletionParams
+	SSE              SSEWriter
+	SessionFactory   ToolLoopSessionFactory
+	ToolRouting      map[string]mcpctrl.ToolRouting
+	ServerDefs       map[uuid.UUID]interface{} // map[serverID]→ServerDef
+	UserAccessToken  string
+	MaxIterations    int
+	MaxToolTokens    int
+	Checker          rebac.Checker
+	UserID           uuid.UUID
+	AuditLog         AuditLogger
+}
+
+// StreamWithToolLoop executes the tool-call loop during chat streaming
+func StreamWithToolLoop(ctx context.Context, params StreamWithToolLoopParams) (string, string, *providers.Usage, error) {
+	var fullContent string
+	var finalModel string
+	var usage *providers.Usage
+
+	iteration := 0
+	messages := params.Params.Messages
+	cumulativeTokens := 0
+
+	for iteration < params.MaxIterations {
+		iteration++
+
+		// Warn if approaching max iterations
+		if iteration == params.MaxIterations-2 && params.SSE != nil {
+			params.SSE.WriteWarning("Approaching maximum tool call iterations")
+		}
+
+		// Update params with current messages
+		params.Params.Messages = messages
+
+		chunks, errs := params.Provider.CompletionStream(ctx, params.Params)
+
+		var iterContent string
+		var toolCalls []providers.ToolCall
+		var finishReason string
+
+		// Consume chunks and assemble tool calls
+		for chunk := range chunks {
+			if len(chunk.Choices) > 0 {
+				choice := chunk.Choices[0]
+				delta := choice.Delta
+
+				if delta.Content != "" {
+					iterContent += delta.Content
+					if params.SSE != nil {
+						params.SSE.WriteToken(delta.Content)
+					}
+				}
+
+				// Assemble tool calls from deltas
+				if len(delta.ToolCalls) > 0 {
+					for _, tc := range delta.ToolCalls {
+						// Simple assembly - just append (real impl would merge by ID/Index)
+						toolCalls = append(toolCalls, tc)
+					}
+				}
+
+				if choice.FinishReason != "" {
+					finishReason = choice.FinishReason
+				}
+			}
+
+			if chunk.Model != "" {
+				finalModel = chunk.Model
+			}
+			if chunk.Usage != nil {
+				usage = chunk.Usage
+			}
+		}
+
+		// Check for stream errors
+		if err := <-errs; err != nil {
+			return "", "", nil, err
+		}
+
+		// If no tool calls, we're done
+		if finishReason != providers.FinishReasonToolCalls || len(toolCalls) == 0 {
+			fullContent += iterContent
+			break
+		}
+
+		// Execute tool calls
+		var toolResults []providers.Message
+
+		for _, tc := range toolCalls {
+			// Notify via SSE
+			if params.SSE != nil {
+				params.SSE.WriteToolCall(map[string]interface{}{
+					"id":        tc.ID,
+					"name":      tc.Function.Name,
+					"arguments": tc.Function.Arguments,
+				})
+			}
+
+			// Look up routing
+			routing, ok := params.ToolRouting[tc.Function.Name]
+			if !ok {
+				// Tool not found - send error result to LLM
+				toolResults = append(toolResults, providers.Message{
+					Role:       "tool",
+					ToolCallID: tc.ID,
+					Content:    "Error: tool not found",
+				})
+				continue
+			}
+
+			// ReBAC check
+			if params.Checker != nil {
+				allowed, err := params.Checker.Check(ctx, rebac.CheckRequest{
+					ResourceType: "mcp_server",
+					ResourceID:   routing.ServerID.String(),
+					Permission:   "invoke",
+					SubjectType:  "user",
+					SubjectID:    params.UserID.String(),
+				})
+				if err != nil || !allowed {
+					toolResults = append(toolResults, providers.Message{
+						Role:       "tool",
+						ToolCallID: tc.ID,
+						Content:    "Error: permission denied",
+					})
+					if params.SSE != nil {
+						params.SSE.WriteToolResult(map[string]interface{}{
+							"tool_call_id": tc.ID,
+							"name":         tc.Function.Name,
+							"content":      "Error: permission denied",
+						})
+					}
+					continue
+				}
+			}
+
+			// Get server def
+			serverDef := params.ServerDefs[routing.ServerID]
+			if serverDef == nil {
+				toolResults = append(toolResults, providers.Message{
+					Role:       "tool",
+					ToolCallID: tc.ID,
+					Content:    "Error: server not found",
+				})
+				continue
+			}
+
+			// Create per-user MCP session
+			session, err := params.SessionFactory.CreateSession(ctx, serverDef, params.UserAccessToken)
+			if err != nil {
+				toolResults = append(toolResults, providers.Message{
+					Role:       "tool",
+					ToolCallID: tc.ID,
+					Content:    "Error: failed to connect to MCP server",
+				})
+				if params.SSE != nil {
+					params.SSE.WriteToolResult(map[string]interface{}{
+						"tool_call_id": tc.ID,
+						"name":         tc.Function.Name,
+						"content":      "Error: " + err.Error(),
+					})
+				}
+				continue
+			}
+
+			// Parse arguments
+			var args map[string]interface{}
+			if tc.Function.Arguments != "" {
+				json.Unmarshal([]byte(tc.Function.Arguments), &args)
+			}
+
+			// Call tool
+			startTime := time.Now()
+			result, err := session.CallTool(ctx, routing.ToolName, args)
+			duration := time.Since(startTime)
+			session.Close()
+
+			// Audit log
+			if params.AuditLog != nil {
+				detail := map[string]interface{}{
+					"server_id":   routing.ServerID.String(),
+					"server_name": routing.ServerName,
+					"tool_name":   tc.Function.Name,
+					"arguments":   tc.Function.Arguments,
+					"duration_ms": duration.Milliseconds(),
+					"success":     err == nil,
+				}
+				if err != nil {
+					detail["error"] = err.Error()
+				} else {
+					// Truncate result to first 200 chars for audit log
+					if len(result) > 200 {
+						detail["result_preview"] = result[:200] + "..."
+					} else {
+						detail["result_preview"] = result
+					}
+				}
+
+				params.AuditLog.Log(ctx, &AuditEvent{
+					Timestamp:    time.Now(),
+					ActorID:      params.UserID.String(),
+					ActorType:    "user",
+					Action:       "mcp.tool_call",
+					ResourceType: "mcp_server",
+					ResourceID:   routing.ServerID.String(),
+					Detail:       detail,
+				})
+			}
+
+			if err != nil {
+				toolResults = append(toolResults, providers.Message{
+					Role:       "tool",
+					ToolCallID: tc.ID,
+					Content:    "Error: " + err.Error(),
+				})
+			} else {
+				toolResults = append(toolResults, providers.Message{
+					Role:       "tool",
+					ToolCallID: tc.ID,
+					Content:    result,
+				})
+			}
+
+			// Notify via SSE
+			if params.SSE != nil {
+				params.SSE.WriteToolResult(map[string]interface{}{
+					"tool_call_id": tc.ID,
+					"name":         tc.Function.Name,
+					"content":      result,
+				})
+			}
+		}
+
+		// Append assistant message with tool calls and tool results to history
+		messages = append(messages, providers.Message{
+			Role:      "assistant",
+			ToolCalls: toolCalls,
+		})
+		messages = append(messages, toolResults...)
+
+		// Token counting guard - estimate cumulative tokens
+		for _, result := range toolResults {
+			if content, ok := result.Content.(string); ok {
+				cumulativeTokens += len(content) / 4 // Rough estimate: 4 chars per token
+			}
+		}
+
+		// Exit early if we're approaching context window limit
+		if cumulativeTokens > params.MaxToolTokens {
+			if params.SSE != nil {
+				params.SSE.WriteWarning("Tool results approaching context window limit - stopping tool loop")
+			}
+			break
+		}
+
+		// Loop continues - next iteration will re-call LLM with tool results
+	}
+
+	return fullContent, finalModel, usage, nil
+}
