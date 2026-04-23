@@ -142,7 +142,7 @@ describe('MessageList', () => {
         role: 'user',
         content: 'Check this file',
         attachments: [
-          { id: 'att-1', conversation_id: 'conv-1', filename: 'test.pdf', mime_type: 'application/pdf', size_bytes: 1024, status: 'ready' },
+          { id: 'att-1', conversation_id: 'conv-1', filename: 'test.pdf', mime_type: 'application/pdf', size_bytes: 1024, storage_path: 'uploads/test.pdf', category: 'document', mode: 'full' as const, created_at: '2026-04-18T00:00:00Z', status: 'ready' },
         ],
         created_at: '2026-04-18T00:00:00Z',
       },
@@ -160,18 +160,16 @@ describe('MessageList', () => {
     expect(screen.getByText('Check this file')).toBeInTheDocument();
   });
 
-  it('renders with streaming content prop', () => {
+  it('renders with empty messages', () => {
     const { container } = renderWithAuth(
       <MessageList
-        messages={mockMessages}
+        messages={[]}
         conversationId="conv-1"
         onUpdate={vi.fn()}
         onRefreshUsage={vi.fn()}
-        streamingContent="Thinking..."
       />
     );
 
-    // Streaming content should be rendered somewhere in the component
     expect(container).toBeInTheDocument();
   });
 

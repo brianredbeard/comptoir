@@ -11,6 +11,7 @@ export interface Attachment {
   category: string;
   extracted_content?: string;
   metadata?: Record<string, unknown>;
+  status?: string;
   mode: 'full' | 'rag';
   uploaded_by?: string;
   created_at: string;

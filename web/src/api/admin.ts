@@ -144,9 +144,78 @@ export const adminApi = {
   },
 };
 
+// Budget API
+export interface BudgetOverride {
+  id: string;
+  user_id: string;
+  override_usd: number;
+  budget_reset_day: number;
+}
+
+export interface BudgetUser {
+  user_id: string;
+  email: string;
+  display_name: string;
+  monthly_budget_usd: number | null;
+  budget_reset_day: number;
+  current_spend: number;
+  percent_used: number;
+  status: string;
+  default_cost_center?: string;
+  active_override?: BudgetOverride;
+}
+
+export function listBudgets() {
+  return adminRequest<{ users: BudgetUser[] }>('/budgets');
+}
+
+export function setBudget(userId: string, monthlyBudget: number | null, resetDay: number) {
+  return adminRequest('/budgets', {
+    method: 'POST',
+    body: JSON.stringify({ user_id: userId, monthly_budget_usd: monthlyBudget, budget_reset_day: resetDay }),
+  });
+}
+
+export function createOverride(userId: string, amount: number, expiry: string, reason?: string) {
+  return adminRequest(`/users/${userId}/budget-override`, {
+    method: 'POST',
+    body: JSON.stringify({ amount, expiry, reason }),
+  });
+}
+
+// Deleted messages API
+export interface DeletedMessage {
+  id: string;
+  conversation_id: string;
+  conversation_title: string;
+  owner_email: string;
+  user_email: string;
+  content: string;
+  role: string;
+  model_id?: string;
+  deleted_at: string;
+}
+
+export function listDeletedMessages(limit: number = 50, offset: number = 0) {
+  return adminRequest<{ messages: DeletedMessage[]; total: number }>(`/moderation/deleted?limit=${limit}&offset=${offset}`);
+}
+
 // Moderation API
+export interface Flag {
+  id: string;
+  message_id: string;
+  message_content: string;
+  conversation_id: string;
+  conversation_title: string;
+  reporter_email: string;
+  model_id: string;
+  status: string;
+  reason?: string;
+  created_at: string;
+}
+
 export function listFlags(status: string = 'pending') {
-  return adminRequest<{ flags: any[] }>(`/moderation?status=${status}`);
+  return adminRequest<{ flags: Flag[] }>(`/moderation?status=${status}`);
 }
 
 export function resolveFlag(id: string, status: string, note?: string) {

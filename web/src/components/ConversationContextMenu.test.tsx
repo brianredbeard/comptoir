@@ -82,7 +82,7 @@ describe('ConversationContextMenu', () => {
   it('shows move option when workspaces available', () => {
     const propsWithWorkspaces = {
       ...defaultProps,
-      workspaces: [{ id: 'ws-1', name: 'Team WS', owner_id: 'user-1', created_at: '' }],
+      workspaces: [{ id: 'ws-1', name: 'Team WS', description: '', owner_id: 'user-1', created_at: '' }],
     };
     renderWithAuth(<ConversationContextMenu {...propsWithWorkspaces} />);
     const trigger = screen.getByRole('button');

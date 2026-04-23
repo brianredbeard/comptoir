@@ -44,6 +44,37 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   return resp.json();
 }
 
+// Exported request helpers for other API modules
+export async function requestJson<T>(path: string, options?: RequestInit): Promise<T> {
+  return request<T>(path, options);
+}
+
+export async function requestVoid(path: string, options?: RequestInit): Promise<void> {
+  const resp = await fetch(`${BASE_URL}${path}`, {
+    ...options,
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      ...options?.headers,
+    },
+  });
+  if (!resp.ok) {
+    const err: ApiError = await resp.json().catch(() => ({
+      error: { code: 'UNKNOWN', message: resp.statusText },
+    }));
+    throw new Error(err.error.message);
+  }
+}
+
+export interface ToolCall {
+  id: string;
+  type?: string;
+  function: {
+    name: string;
+    arguments: string;
+  };
+}
+
 export interface User {
   id: string;
   email: string;
@@ -67,6 +98,8 @@ export interface Message {
   role: 'system' | 'user' | 'assistant' | 'tool';
   content: string;
   model_id?: string;
+  token_count?: number;
+  tool_calls?: ToolCall[];
   created_at: string;
   attachments?: Attachment[];
 }
@@ -204,5 +237,11 @@ export const api = {
     fetch(`${BASE_URL}/saved-queries/${id}`, {
       method: 'DELETE',
       credentials: 'include',
+    }),
+
+  updateMyProfile: (data: { default_cost_center?: string }) =>
+    request<User>('/profile', {
+      method: 'PATCH',
+      body: JSON.stringify(data),
     }),
 };

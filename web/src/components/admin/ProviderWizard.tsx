@@ -51,6 +51,8 @@ export function ProviderWizard({ isOpen, onClose, onSave }: ProviderWizardProps)
         displayName: m.name,
         enabled: false,
         maxContextTokens: undefined,
+        costPerInputToken: undefined,
+        costPerOutputToken: undefined,
       })));
     }
   };

@@ -1,21 +1,8 @@
 import { useState, useEffect } from 'react';
 import { Button, TextInput, NumberInput, Label } from '@patternfly/react-core';
-import { listBudgets, setBudget, createOverride, BudgetOverride } from '../../api/admin';
+import { listBudgets, setBudget, createOverride, type BudgetUser } from '../../api/admin';
 import { requestJson } from '../../api/client';
 import { useAlerts } from '../../contexts/AlertProvider';
-
-interface BudgetUser {
-  user_id: string;
-  email: string;
-  display_name: string;
-  monthly_budget_usd: number | null;
-  budget_reset_day: number;
-  current_spend: number;
-  percent_used: number;
-  status: 'ok' | 'warning' | 'exceeded';
-  default_cost_center?: string;
-  active_override?: BudgetOverride;
-}
 
 export function BudgetManager(): React.JSX.Element {
   const { addAlert } = useAlerts();
