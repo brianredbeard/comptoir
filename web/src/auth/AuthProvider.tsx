@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { api, User } from '../api/client';
+import { api, User, markAuthenticated } from '../api/client';
 
 interface AuthContextType {
   user: User | null;
@@ -19,7 +19,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     api.getMe()
-      .then(setUser)
+      .then((u) => {
+        setUser(u);
+        markAuthenticated();
+      })
       .catch(() => setUser(null))
       .finally(() => setLoading(false));
   }, []);

@@ -2,6 +2,13 @@ import { Attachment } from './attachments';
 
 const BASE_URL = '/api/v1';
 
+// Track whether the user has been authenticated in this session
+let hasBeenAuthenticated = false;
+
+export function markAuthenticated(): void {
+  hasBeenAuthenticated = true;
+}
+
 export interface ApiError {
   error: {
     code: string;
@@ -25,8 +32,9 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
       error: { code: resp.status === 401 ? 'UNAUTHORIZED' : 'UNKNOWN', message: resp.statusText },
     }));
 
-    // Fire session-expired event on 401
-    if (resp.status === 401) {
+    // Fire session-expired only if user was previously authenticated
+    // (not on initial auth check when user hasn't logged in yet)
+    if (resp.status === 401 && hasBeenAuthenticated) {
       window.dispatchEvent(new CustomEvent('session-expired'));
     }
 
