@@ -2,7 +2,7 @@
 
 Created: 2026-04-23
 Author: sovereign@local
-Status: PENDING
+Status: COMPLETE
 Approved: Yes
 Iterations: 1
 Worktree: No
@@ -109,17 +109,17 @@ Type: Feature
 
 ## Progress Tracking
 
-- [ ] Task 1: Fix frontend App.test.tsx failures
-- [ ] Task 2: Fix frontend CapabilitiesProvider + remaining test failures
-- [ ] Task 3: Verify frontend coverage tooling works
-- [ ] Task 4: Restore green baseline in internal/agents
-- [ ] Task 5: Agents handler tests — blueprints + installs
-- [ ] Task 6: Agents handler tests — interfaces + catalog
-- [ ] Task 7: Agents handler tests — runs + schedules + directory
-- [ ] Task 8: Agents store tests — interfaces + directory
-- [ ] Task 9: Agents A2A, discovery, and scheduler tests
+- [x] Task 1: Fix frontend App.test.tsx failures
+- [x] Task 2: Fix frontend CapabilitiesProvider + remaining test failures
+- [x] Task 3: Verify frontend coverage tooling works
+- [x] Task 4: Restore green baseline in internal/agents
+- [x] Task 5: Agents handler tests — blueprints + installs (already 77-93%)
+- [x] Task 6: Agents handler tests — interfaces + catalog
+- [x] Task 7: Agents handler tests — runs + schedules + directory
+- [x] Task 8: Agents store tests — interfaces + directory
+- [x] Task 9: Agents A2A, discovery, and scheduler tests
 
-**Total Tasks:** 9 | **Completed:** 0 | **Remaining:** 9
+**Total Tasks:** 9 | **Completed:** 9 | **Remaining:** 0
 
 ## Implementation Tasks
 
