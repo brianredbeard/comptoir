@@ -149,9 +149,20 @@ export const handlers = [
           name: 'Code Review',
           command: 'review',
           content: 'Review this code',
-          version: 1,
+          version: 2,
           variables: [],
           is_enabled: true,
+          tags: ['code'],
+          created_at: '2026-04-20T00:00:00Z',
+        },
+        {
+          id: 'prompt-1-v1',
+          name: 'Code Review',
+          command: 'review',
+          content: 'Old review template',
+          version: 1,
+          variables: [],
+          is_enabled: false,
           tags: ['code'],
           created_at: '2026-04-18T00:00:00Z',
         },
@@ -433,5 +444,17 @@ export const handlers = [
 
   http.put(`${BASE}/admin/system/:key`, () => {
     return new HttpResponse(null, { status: 204 });
+  }),
+
+  // Health check
+  http.get('/readyz', () => {
+    return HttpResponse.json({
+      status: {
+        db: 'ok',
+        spicedb: 'ok',
+        providers: 'ok',
+        rag: 'ok',
+      },
+    });
   }),
 ];
