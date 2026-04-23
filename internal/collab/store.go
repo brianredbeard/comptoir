@@ -95,7 +95,13 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
-func (s *Store) Update(ctx context.Context, id uuid.UUID, name, description string) error {
+func (s *Store) Update(ctx context.Context, id uuid.UUID, name, description string, costCenter *string) error {
+	if costCenter != nil {
+		_, err := s.pool.Exec(ctx, `
+			UPDATE workspaces SET name=$2, description=$3, cost_center=$4, updated_at=NOW() WHERE id=$1
+		`, id, name, description, *costCenter)
+		return err
+	}
 	_, err := s.pool.Exec(ctx, `
 		UPDATE workspaces SET name=$2, description=$3, updated_at=NOW() WHERE id=$1
 	`, id, name, description)
