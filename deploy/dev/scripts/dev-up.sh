@@ -214,7 +214,7 @@ else
         "$SSH_HOST:~/.local/share/chatplatform/ai-sidecar/proto/"
 
     echo "==> Building ai-sidecar image on ${PODMAN_CONNECTION}..."
-    $PODMAN build -t "$SIDECAR_IMAGE" "$REMOTE_BASE/ai-sidecar"
+    ssh -i "$SSH_KEY" "$SSH_HOST" "cd $REMOTE_BASE/ai-sidecar && podman build -t $SIDECAR_IMAGE ."
 
     echo "==> Creating AI sidecar container"
 
