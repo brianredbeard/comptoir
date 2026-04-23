@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	ragpb "github.com/redhat/chatplatform/internal/platform/provider/gen/chatplatform/rag/v1"
+	ragpb "github.com/redhat/chatplatform/internal/platform/provider/gen/ragv1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
@@ -81,7 +81,7 @@ type RetrievedChunk struct {
 }
 
 // Retrieve finds relevant chunks for a query.
-// If focusedDocIDs is non-empty, results are filtered to only those documents.
+// If focusedDocIDs is non-empty, they are sent to the sidecar for server-side filtering.
 func (r *RAGClient) Retrieve(ctx context.Context, query string, limit int32, workspaceID string, focusedDocIDs []string) ([]RetrievedChunk, error) {
 	req := &ragpb.RetrieveRequest{
 		Query: query,
@@ -90,23 +90,19 @@ func (r *RAGClient) Retrieve(ctx context.Context, query string, limit int32, wor
 	if workspaceID != "" {
 		req.WorkspaceId = &workspaceID
 	}
+	// Server-side filtering by document IDs (prevents post-limit filtering misses)
+	if len(focusedDocIDs) > 0 {
+		req.DocumentIds = focusedDocIDs
+	}
 
 	resp, err := r.client.Retrieve(ctx, req)
 	if err != nil {
 		return nil, fmt.Errorf("retrieve: %w", err)
 	}
 
-	// Build focused doc set for filtering
-	focusedSet := make(map[string]bool, len(focusedDocIDs))
-	for _, id := range focusedDocIDs {
-		focusedSet[id] = true
-	}
-
+	// Convert response chunks to Go structs (no client-side filtering needed anymore)
 	chunks := make([]RetrievedChunk, 0, len(resp.Chunks))
 	for _, c := range resp.Chunks {
-		if len(focusedSet) > 0 && !focusedSet[c.DocumentId] {
-			continue
-		}
 		chunks = append(chunks, RetrievedChunk{
 			DocumentID: c.DocumentId,
 			ChunkIndex: c.ChunkIndex,

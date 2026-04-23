@@ -6,12 +6,21 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redhat/chatplatform/pkg/models"
 )
 
+// AttachmentPoolInterface abstracts pgxpool for testing
+type AttachmentPoolInterface interface {
+	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	Begin(ctx context.Context) (pgx.Tx, error)
+}
+
 type AttachmentStore struct {
-	pool *pgxpool.Pool
+	pool AttachmentPoolInterface
 }
 
 func NewAttachmentStore(pool *pgxpool.Pool) *AttachmentStore {
@@ -106,8 +115,27 @@ func (s *AttachmentStore) UpdateMode(ctx context.Context, id uuid.UUID, mode str
 	return err
 }
 
-// Delete removes an attachment
+// Delete removes an attachment and its RAG chunks atomically
 func (s *AttachmentStore) Delete(ctx context.Context, id uuid.UUID) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM message_attachments WHERE id = $1`, id)
-	return err
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	// Delete RAG chunks first (child data)
+	// Attachment-sourced documents use "attachment:<uuid>" as document_id
+	docID := "attachment:" + id.String()
+	_, err = tx.Exec(ctx, "DELETE FROM document_chunks WHERE document_id = $1", docID)
+	if err != nil {
+		return fmt.Errorf("delete attachment chunks: %w", err)
+	}
+
+	// Delete the attachment row
+	_, err = tx.Exec(ctx, "DELETE FROM message_attachments WHERE id = $1", id)
+	if err != nil {
+		return fmt.Errorf("delete attachment: %w", err)
+	}
+
+	return tx.Commit(ctx)
 }
