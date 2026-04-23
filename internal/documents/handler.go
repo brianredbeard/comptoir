@@ -121,16 +121,19 @@ func (h *Handler) HandleUpload(w http.ResponseWriter, r *http.Request) {
 	audit.LogEvent(r.Context(), user.ID.String(), "user", "document.upload", "document", doc.ID.String())
 
 	// Trigger async ingest via sidecar gRPC
+	// Use detached context — ingest runs in background after HTTP response is sent.
+	// r.Context() is cancelled when the response completes, which would abort the gRPC call.
 	if h.ragClient != nil {
 		go func() {
-			h.store.UpdateStatus(r.Context(), doc.ID, "processing", 0)
-			chunkCount, err := h.ragClient.IngestDocument(r.Context(), doc.ID.String(), doc.Filename, content, doc.MimeType)
+			ctx := context.Background()
+			h.store.UpdateStatus(ctx, doc.ID, "processing", 0)
+			chunkCount, err := h.ragClient.IngestDocument(ctx, doc.ID.String(), doc.Filename, content, doc.MimeType)
 			if err != nil {
 				slog.Error("document ingest failed", "doc_id", doc.ID, "error", err)
-				h.store.UpdateStatus(r.Context(), doc.ID, "error", 0)
+				h.store.UpdateStatus(ctx, doc.ID, "error", 0)
 				return
 			}
-			h.store.UpdateStatus(r.Context(), doc.ID, "ready", int(chunkCount))
+			h.store.UpdateStatus(ctx, doc.ID, "ready", int(chunkCount))
 			slog.Info("document ingested", "doc_id", doc.ID, "chunks", chunkCount)
 		}()
 	}
