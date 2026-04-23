@@ -13,7 +13,7 @@ echo "    WARNING: This deletes all data volumes!"
 echo ""
 
 # Stop and remove containers
-for container in chatplatform-spicedb chatplatform-keycloak chatplatform-postgres; do
+for container in chatplatform-ai-sidecar chatplatform-spicedb chatplatform-keycloak chatplatform-postgres; do
     if $PODMAN container exists "$container" 2>/dev/null; then
         echo "    Removing $container"
         $PODMAN rm -f "$container" 2>/dev/null || true

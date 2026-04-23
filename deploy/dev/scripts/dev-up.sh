@@ -194,6 +194,59 @@ echo "    gRPC:    berstuk:50051 (token: $SPICEDB_TOKEN)"
 echo "    HTTP:    http://berstuk:8443"
 echo "    Metrics: http://berstuk:9090"
 
+# --- AI Sidecar (RAG / Embeddings) ---
+SIDECAR_CONTAINER="chatplatform-ai-sidecar"
+SIDECAR_IMAGE="chatplatform-ai-sidecar:dev"
+DB_URL="postgresql://chatplatform:devpassword@chatplatform-postgres:5432/chatplatform"
+
+if $PODMAN container exists "$SIDECAR_CONTAINER" 2>/dev/null; then
+    echo "==> Container $SIDECAR_CONTAINER already exists, starting if stopped"
+    $PODMAN start "$SIDECAR_CONTAINER" 2>/dev/null || true
+else
+    echo "==> Syncing ai-sidecar source to ${PODMAN_CONNECTION}..."
+    rsync -az --delete -e "ssh -i $SSH_KEY" \
+        "$PROJECT_ROOT/ai-sidecar/" \
+        "$SSH_HOST:~/.local/share/chatplatform/ai-sidecar/"
+
+    # Also sync proto files (needed for gRPC stubs)
+    rsync -az -e "ssh -i $SSH_KEY" \
+        "$PROJECT_ROOT/proto/" \
+        "$SSH_HOST:~/.local/share/chatplatform/ai-sidecar/proto/"
+
+    echo "==> Building ai-sidecar image on ${PODMAN_CONNECTION}..."
+    $PODMAN build -t "$SIDECAR_IMAGE" "$REMOTE_BASE/ai-sidecar"
+
+    echo "==> Creating AI sidecar container"
+
+    $PODMAN run -d \
+        --name "$SIDECAR_CONTAINER" \
+        --network "$NETWORK" \
+        --publish 50052:50052 \
+        --env CHATPLATFORM_DATABASE_URL="$DB_URL" \
+        --env CHATPLATFORM_SIDECAR_PORT=50052 \
+        --env CHATPLATFORM_RAG_EMBEDDING_PROVIDER=local \
+        --env CHATPLATFORM_RAG_LOCAL_BACKEND=onnx \
+        --env CHATPLATFORM_RAG_ONNX_PROVIDER=auto \
+        "$SIDECAR_IMAGE"
+
+    echo "==> Waiting for AI sidecar to be ready..."
+    for i in $(seq 1 60); do
+        if $PODMAN exec "$SIDECAR_CONTAINER" python -c "import grpc; ch = grpc.insecure_channel('localhost:50052'); grpc.channel_ready_future(ch).result(timeout=1)" &>/dev/null; then
+            echo "==> AI sidecar is ready"
+            break
+        fi
+        if [ "$i" -eq 60 ]; then
+            echo "WARNING: AI sidecar may not be ready yet (continuing anyway)"
+            echo "         Check logs: podman --connection $PODMAN_CONNECTION logs $SIDECAR_CONTAINER"
+            break
+        fi
+        sleep 2
+    done
+fi
+
+echo "==> AI sidecar available at ${PODMAN_CONNECTION}:50052 (gRPC)"
+echo "    Embedding model: all-MiniLM-L6-v2 (local ONNX)"
+
 echo ""
 echo "============================================"
 echo "  All dev services are running on $PODMAN_CONNECTION"

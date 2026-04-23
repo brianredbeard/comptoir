@@ -5,10 +5,10 @@ include .env.dev
 export
 
 .PHONY: help dev-up dev-down dev-reset dev-wait dev-status dev-logs \
-        test test-integration proto-gen web-build build
+        test test-integration test-e2e proto-gen web-build build docker-build
 
 help: ## Show available commands
-	@grep -hE '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
+	@grep -hE '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
 		awk 'BEGIN {FS = ":.*?## "}; {printf "  %-20s %s\n", $$1, $$2}'
 
 # --- Dev Infrastructure ---
