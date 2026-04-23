@@ -57,6 +57,12 @@ func (h *ProfileHandler) HandleUpdateProfile(w http.ResponseWriter, r *http.Requ
 	api.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
+// RegisterRoutes mounts profile routes
+func (h *ProfileHandler) RegisterRoutes(r chi.Router) {
+	r.Patch("/users/me", h.HandleUpdateProfile)
+	r.With(AdminOnly).Put("/admin/users/{userId}/profile", h.HandleAdminUpdateProfile)
+}
+
 // HandleAdminUpdateProfile handles PUT /admin/users/{id}/profile for admin overrides
 func (h *ProfileHandler) HandleAdminUpdateProfile(w http.ResponseWriter, r *http.Request) {
 	userID, err := uuid.Parse(chi.URLParam(r, "userId"))

@@ -80,11 +80,16 @@ func (s *Store) resolveChargebackMetadata(ctx context.Context, userID uuid.UUID,
 	return meta, nil
 }
 
-// Record inserts a usage record with cost calculation
+// Record inserts a usage record with cost calculation.
+// Falls back to zero cost if pricing lookup fails (provider may return aliased model IDs).
+// Use ValidatePricing for upfront rejection of unpriced models.
 func (s *Store) Record(ctx context.Context, userID uuid.UUID, workspaceID *uuid.UUID, providerName, modelID string, conversationID, messageID uuid.UUID, inputTokens, outputTokens int) error {
 	inputRate, outputRate, providerID, err := s.LookupCostRates(ctx, providerName, modelID)
 	if err != nil {
-		return err
+		// Model not found or aliased by provider — record with zero cost rather than dropping the row
+		providerID = uuid.Nil
+		inputRate = nil
+		outputRate = nil
 	}
 
 	meta, err := s.resolveChargebackMetadata(ctx, userID, workspaceID)
