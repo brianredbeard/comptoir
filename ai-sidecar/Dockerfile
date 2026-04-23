@@ -1,11 +1,11 @@
 # Python AI Sidecar
-FROM registry.access.redhat.com/ubi10/python-312:latest
+FROM registry.access.redhat.com/ubi10/python-312-minimal:latest
 
 WORKDIR /app
 
 # System deps for docling/OpenCV (PDF processing needs libGL)
 USER 0
-RUN dnf install -y --nodocs mesa-libGL && dnf clean all
+RUN microdnf install -y --nodocs mesa-libGL && microdnf clean all
 
 # Install uv
 RUN pip install --no-cache-dir uv
