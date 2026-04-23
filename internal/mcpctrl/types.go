@@ -37,6 +37,19 @@ type ToolRouting struct {
 	ToolName   string
 }
 
+// ToolFunction describes a tool's callable interface
+type ToolFunction struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	Parameters  map[string]any `json:"parameters"`
+}
+
+// Tool represents an MCP tool exposed to the LLM
+type Tool struct {
+	Type     string       `json:"type"`
+	Function ToolFunction `json:"function"`
+}
+
 // SessionFactoryInterface creates MCP sessions
 type SessionFactoryInterface interface {
 	CreateSession(ctx context.Context, serverDef *models.MCPServerDefinition, userAccessToken string) (MCPSession, error)

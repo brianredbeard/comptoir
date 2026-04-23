@@ -1,19 +1,34 @@
 definition user {}
 
+definition service_account {}
+
 definition team {
-    relation member: user
-    relation maintainer: user
+    relation member: user | service_account
+    relation maintainer: user | service_account
     permission manage = maintainer
 }
 
 definition workspace {
-    relation owner: user
-    relation admin: user | team#member
-    relation editor: user | team#member
-    relation viewer: user | team#member
+    relation owner: user | service_account
+    relation admin: user | service_account | team#member
+    relation editor: user | service_account | team#member
+    relation viewer: user | service_account | team#member
+    relation tool_user: user | service_account | team#member
+    relation prompt_user: user | service_account | team#member
+    relation document_user: user | service_account | team#member
+    relation agent_runner: user | service_account | team#member
+    relation integration_admin: user | service_account | team#member
+    relation billing_viewer: user | service_account | team#member
+
     permission manage = owner + admin
     permission edit = manage + editor
     permission view = edit + viewer
+    permission use_tools = manage + tool_user
+    permission use_prompts = manage + prompt_user
+    permission use_documents = manage + document_user
+    permission run_agents = manage + agent_runner
+    permission manage_integrations = manage + integration_admin
+    permission view_billing = manage + billing_viewer
 }
 
 definition conversation {
@@ -27,10 +42,12 @@ definition conversation {
 }
 
 definition mcp_server {
-    relation admin: user | team#member
-    relation invoker: user | team#member
-    permission manage = admin
-    permission invoke = manage + invoker
+    relation workspace: workspace
+    relation admin: user | service_account | team#member
+    relation invoker: user | service_account | team#member
+    permission manage = workspace->manage_integrations + admin
+    permission invoke = workspace->use_tools + manage + invoker
+    permission view = invoke + manage
 }
 
 definition model {

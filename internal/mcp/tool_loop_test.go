@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/mozilla-ai/any-llm-go/providers"
+	"github.com/redhat/chatplatform/internal/auth"
 	"github.com/redhat/chatplatform/internal/mcpctrl"
 	"github.com/redhat/chatplatform/internal/rebac"
 	"github.com/stretchr/testify/assert"
@@ -120,10 +121,12 @@ func (m *mockSSEWriter) WriteToolResult(data interface{}) error {
 
 // mockChecker for testing
 type mockCheckerTool struct {
-	allowed bool
+	allowed      bool
+	lastCheckReq *rebac.CheckRequest
 }
 
 func (m *mockCheckerTool) Check(ctx context.Context, req rebac.CheckRequest) (bool, error) {
+	m.lastCheckReq = &req
 	return m.allowed, nil
 }
 
@@ -311,4 +314,105 @@ type mockAuditLogger struct {
 
 func (m *mockAuditLogger) Log(ctx context.Context, event *AuditEvent) {
 	m.events = append(m.events, event)
+}
+
+func TestStreamWithToolLoop_UsesPrincipalSubjectType(t *testing.T) {
+	ctx := context.Background()
+
+	// Service account principal
+	saID := uuid.New()
+	principal := &auth.PrincipalContext{
+		PrincipalType:    auth.PrincipalServiceAccount,
+		PrincipalID:      "client-automation-bot",
+		AuthMethod:       auth.AuthMethodClientCredential,
+		ServiceAccountID: &saID,
+		KeycloakClientID: stringPtr("client-automation-bot"),
+	}
+	ctx = auth.WithPrincipal(ctx, principal)
+
+	provider := &mockProvider{
+		responses: []providers.ChatCompletion{
+			{
+				Model: "test-model",
+				Choices: []providers.Choice{
+					{
+						Message: providers.Message{
+							ToolCalls: []providers.ToolCall{
+								{
+									ID: "call_456",
+									Function: providers.FunctionCall{
+										Name:      "list_files",
+										Arguments: `{"path":"/data"}`,
+									},
+								},
+							},
+						},
+						FinishReason: providers.FinishReasonToolCalls,
+					},
+				},
+			},
+			{
+				Model: "test-model",
+				Choices: []providers.Choice{
+					{Message: providers.Message{Content: "Found 3 files"}},
+				},
+				Usage: &providers.Usage{PromptTokens: 40, CompletionTokens: 10, TotalTokens: 50},
+			},
+		},
+	}
+
+	mockSession := &mockMCPSessionToolLoop{
+		results: map[string]string{
+			"list_files": `["file1.txt", "file2.txt", "file3.txt"]`,
+		},
+	}
+
+	mockFactory := &mockSessionFactoryToolLoop{
+		session: mockSession,
+	}
+
+	sse := &mockSSEWriter{}
+	checker := &mockCheckerTool{allowed: true}
+
+	serverID := uuid.New()
+	routing := map[string]mcpctrl.ToolRouting{
+		"list_files": {
+			ServerID:   serverID,
+			ToolName:   "list_files",
+			ServerName: "File API",
+		},
+	}
+
+	serverDefs := map[uuid.UUID]interface{}{
+		serverID: &MockServerDef{ID: serverID, Name: "File API", EndpointURL: "http://test"},
+	}
+
+	mockAudit := &mockAuditLogger{}
+
+	params := StreamWithToolLoopParams{
+		Provider:         provider,
+		Params:           providers.CompletionParams{Model: "test-model", Messages: []providers.Message{}},
+		SSE:              sse,
+		SessionFactory:   mockFactory,
+		ToolRouting:      routing,
+		ServerDefs:       serverDefs,
+		UserAccessToken:  "test-token",
+		MaxIterations:    10,
+		MaxToolTokens:    4000,
+		Checker:          checker,
+		UserID:           saID, // Service account ID
+		AuditLog:         mockAudit,
+	}
+
+	_, _, _, err := StreamWithToolLoop(ctx, params)
+	require.NoError(t, err)
+
+	// Verify checker was called with service_account subject type (not hardcoded "user")
+	require.NotNil(t, checker.lastCheckReq, "Checker should have been called")
+	assert.Equal(t, "service_account", checker.lastCheckReq.SubjectType, "Should use service_account from PrincipalContext")
+	assert.Equal(t, saID.String(), checker.lastCheckReq.SubjectID, "Should use ServiceAccountID from PrincipalContext")
+}
+
+func stringPtr(s string) *string {
+	return &s
 }

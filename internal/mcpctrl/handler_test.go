@@ -94,10 +94,21 @@ func (m *mockChecker) ReadRelationships(ctx context.Context, req rebac.ReadRelat
 }
 
 func userCtx() context.Context {
-	return auth.WithUser(context.Background(), &models.User{
-		ID:    uuid.New(),
-		Email: "test@example.com",
-	})
+	userID := uuid.New()
+	user := &models.User{
+		ID:      userID,
+		Subject: "auth0|test123",
+		Email:   "test@example.com",
+	}
+	principal := &auth.PrincipalContext{
+		PrincipalType:   auth.PrincipalUser,
+		PrincipalID:     user.Subject,
+		AuthMethod:      auth.AuthMethodSession,
+		UserID:          &userID,
+		KeycloakSubject: user.Subject,
+	}
+	ctx := auth.WithPrincipal(context.Background(), principal)
+	return auth.WithUser(ctx, user)
 }
 
 func TestHandleCreate(t *testing.T) {
@@ -461,6 +472,7 @@ func TestHandler_ListAvailableTools_MissingWorkspaceID(t *testing.T) {
 	handler := NewHandler(store, nil)
 
 	req := httptest.NewRequest("GET", "/mcp/tools", nil)
+	req = req.WithContext(userCtx())
 	w := httptest.NewRecorder()
 
 	handler.HandleListAvailableTools(w, req)
@@ -473,6 +485,7 @@ func TestHandler_ListAvailableTools_InvalidWorkspaceID(t *testing.T) {
 	handler := NewHandler(store, nil)
 
 	req := httptest.NewRequest("GET", "/mcp/tools?workspace_id=invalid", nil)
+	req = req.WithContext(userCtx())
 	w := httptest.NewRecorder()
 
 	handler.HandleListAvailableTools(w, req)
@@ -486,6 +499,7 @@ func TestHandler_ListAvailableTools_Success(t *testing.T) {
 
 	wsID := uuid.New()
 	req := httptest.NewRequest("GET", "/mcp/tools?workspace_id="+wsID.String(), nil)
+	req = req.WithContext(userCtx())
 	w := httptest.NewRecorder()
 
 	handler.HandleListAvailableTools(w, req)
@@ -496,4 +510,56 @@ func TestHandler_ListAvailableTools_Success(t *testing.T) {
 	err := json.Unmarshal(w.Body.Bytes(), &resp)
 	assert.NoError(t, err)
 	assert.Contains(t, resp, "tools")
+}
+
+func TestHandleListAvailableTools_RequiresWorkspaceUseTools(t *testing.T) {
+	store := &mockMCPStore{}
+	checker := &mockChecker{checkResult: true}
+	handler := NewHandler(store, checker)
+
+	userID := uuid.New()
+	principal := &auth.PrincipalContext{
+		PrincipalType:   auth.PrincipalUser,
+		PrincipalID:     "auth0|user123",
+		AuthMethod:      auth.AuthMethodSession,
+		UserID:          &userID,
+		KeycloakSubject: "auth0|user123",
+	}
+	ctx := auth.WithPrincipal(context.Background(), principal)
+
+	wsID := uuid.New()
+	req := httptest.NewRequest("GET", "/mcp/tools?workspace_id="+wsID.String(), nil)
+	req = req.WithContext(ctx)
+	w := httptest.NewRecorder()
+
+	handler.HandleListAvailableTools(w, req)
+
+	// Should pass authorization check and return 200
+	assert.Equal(t, http.StatusOK, w.Code)
+}
+
+func TestHandleListAvailableTools_ForbiddenWhenCheckerDenies(t *testing.T) {
+	store := &mockMCPStore{}
+	checker := &mockChecker{checkResult: false} // Authorization denied
+	handler := NewHandler(store, checker)
+
+	userID := uuid.New()
+	principal := &auth.PrincipalContext{
+		PrincipalType:   auth.PrincipalUser,
+		PrincipalID:     "auth0|user123",
+		AuthMethod:      auth.AuthMethodSession,
+		UserID:          &userID,
+		KeycloakSubject: "auth0|user123",
+	}
+	ctx := auth.WithPrincipal(context.Background(), principal)
+
+	wsID := uuid.New()
+	req := httptest.NewRequest("GET", "/mcp/tools?workspace_id="+wsID.String(), nil)
+	req = req.WithContext(ctx)
+	w := httptest.NewRecorder()
+
+	handler.HandleListAvailableTools(w, req)
+
+	// Should return 403 Forbidden when checker denies
+	assert.Equal(t, http.StatusForbidden, w.Code)
 }

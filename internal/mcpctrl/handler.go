@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/redhat/chatplatform/internal/admin"
 	"github.com/redhat/chatplatform/internal/auth"
+	"github.com/redhat/chatplatform/internal/authz"
 	"github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/pkg/api"
 	"github.com/redhat/chatplatform/pkg/models"
@@ -336,6 +337,12 @@ func (h *Handler) HandleSetAllowedHosts(w http.ResponseWriter, r *http.Request) 
 
 // HandleListAvailableTools returns tools available for the given workspace
 func (h *Handler) HandleListAvailableTools(w http.ResponseWriter, r *http.Request) {
+	principal := auth.PrincipalFromContext(r.Context())
+	if principal == nil {
+		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
+		return
+	}
+
 	workspaceIDStr := r.URL.Query().Get("workspace_id")
 	if workspaceIDStr == "" {
 		api.WriteError(w, http.StatusBadRequest, "WORKSPACE_ID_REQUIRED", "workspace_id query parameter is required")
@@ -346,6 +353,18 @@ func (h *Handler) HandleListAvailableTools(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		api.WriteError(w, http.StatusBadRequest, "INVALID_WORKSPACE_ID", "invalid workspace_id format")
 		return
+	}
+
+	// Require workspace:use_tools permission
+	if h.checker != nil {
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType: "workspace",
+			ResourceID:   workspaceID.String(),
+			Permission:   "use_tools",
+		}); err != nil {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "permission denied")
+			return
+		}
 	}
 
 	// Model ID is optional — not currently used for tool filtering but included for future per-model governance

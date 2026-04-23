@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/mozilla-ai/any-llm-go/providers"
+	"github.com/redhat/chatplatform/internal/auth"
 	"github.com/redhat/chatplatform/internal/mcpctrl"
 	"github.com/redhat/chatplatform/internal/rebac"
 )
@@ -161,14 +162,33 @@ func StreamWithToolLoop(ctx context.Context, params StreamWithToolLoopParams) (s
 				continue
 			}
 
-			// ReBAC check
+			// ReBAC check - derive subject from PrincipalContext
 			if params.Checker != nil {
+				principal := auth.PrincipalFromContext(ctx)
+				subjectType := "user"
+				subjectID := params.UserID.String()
+
+				if principal != nil {
+					switch principal.PrincipalType {
+					case auth.PrincipalUser:
+						subjectType = "user"
+						if principal.UserID != nil {
+							subjectID = principal.UserID.String()
+						}
+					case auth.PrincipalServiceAccount:
+						subjectType = "service_account"
+						if principal.ServiceAccountID != nil {
+							subjectID = principal.ServiceAccountID.String()
+						}
+					}
+				}
+
 				allowed, err := params.Checker.Check(ctx, rebac.CheckRequest{
 					ResourceType: "mcp_server",
 					ResourceID:   routing.ServerID.String(),
 					Permission:   "invoke",
-					SubjectType:  "user",
-					SubjectID:    params.UserID.String(),
+					SubjectType:  subjectType,
+					SubjectID:    subjectID,
 				})
 				if err != nil || !allowed {
 					toolResults = append(toolResults, providers.Message{
@@ -230,6 +250,14 @@ func StreamWithToolLoop(ctx context.Context, params StreamWithToolLoopParams) (s
 
 			// Audit log
 			if params.AuditLog != nil {
+				principal := auth.PrincipalFromContext(ctx)
+				actorType := "user"
+				actorID := params.UserID.String()
+				if principal != nil {
+					actorType = string(principal.PrincipalType)
+					actorID = principal.PrincipalID
+				}
+
 				detail := map[string]interface{}{
 					"server_id":   routing.ServerID.String(),
 					"server_name": routing.ServerName,
@@ -251,8 +279,8 @@ func StreamWithToolLoop(ctx context.Context, params StreamWithToolLoopParams) (s
 
 				params.AuditLog.Log(ctx, &AuditEvent{
 					Timestamp:    time.Now(),
-					ActorID:      params.UserID.String(),
-					ActorType:    "user",
+					ActorID:      actorID,
+					ActorType:    actorType,
 					Action:       "mcp.tool_call",
 					ResourceType: "mcp_server",
 					ResourceID:   routing.ServerID.String(),

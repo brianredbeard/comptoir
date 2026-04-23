@@ -100,19 +100,6 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
-// ToolFunction describes a tool's callable interface
-type ToolFunction struct {
-	Name        string         `json:"name"`
-	Description string         `json:"description"`
-	Parameters  map[string]any `json:"parameters"`
-}
-
-// Tool represents an MCP tool exposed to the LLM
-type Tool struct {
-	Type     string       `json:"type"`
-	Function ToolFunction `json:"function"`
-}
-
 // GetToolsForConversation returns tools available for a conversation based on its model and workspace.
 // Returns the tool list and a routing map (tool name → server ID) for dispatching tool calls.
 func (s *Store) GetToolsForConversation(ctx context.Context, modelID string, workspaceID *uuid.UUID) ([]Tool, map[string]ToolRouting, error) {
