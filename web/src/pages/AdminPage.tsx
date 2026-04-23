@@ -16,6 +16,7 @@ import { UserList } from '../components/admin/UserList';
 import { AuditLog } from '../components/admin/AuditLog';
 import { UsageDashboard } from '../components/admin/UsageDashboard';
 import { ModerationQueue } from '../components/admin/ModerationQueue';
+import { MCPServerManager } from '../components/admin/MCPServerManager';
 import { HelpTooltip } from '../components/help/HelpTooltip';
 
 type Section = 'overview' | 'providers' | 'mcp-servers' | 'users' | 'budgets' | 'usage' | 'audit' | 'moderation' | 'deleted-messages';
@@ -81,12 +82,7 @@ export function AdminPage(): React.JSX.Element {
         return <ProviderList />;
 
       case 'mcp-servers':
-        return (
-          <div style={{ padding: '2rem', textAlign: 'center', color: '#6a6e73' }}>
-            <h3 style={{ marginBottom: '1rem' }}>MCP Servers — Not Yet Available</h3>
-            <p>MCP server management will allow you to configure Model Context Protocol servers for tool access.</p>
-          </div>
-        );
+        return <MCPServerManager />;
 
       case 'users':
         return <UserList />;
