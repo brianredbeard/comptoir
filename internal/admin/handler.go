@@ -417,6 +417,11 @@ func (h *Handler) HandleRefreshModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if h.wizard == nil || h.wizard.tester == nil {
+		api.WriteError(w, http.StatusServiceUnavailable, "NOT_AVAILABLE", "model discovery not available in this mode")
+		return
+	}
+
 	modelIDs, err := h.wizard.tester.TestProviderCredentials(r.Context(), provider.Type, creds)
 	if err != nil {
 		api.WriteError(w, http.StatusBadGateway, "DISCOVERY_FAILED", err.Error())

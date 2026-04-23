@@ -65,7 +65,6 @@ Access at `http://localhost:8080`.
 
 ❌ **Not available (requires STANDARD mode):**
 - Workspace collaboration / team members
-- Admin console
 - Documents and RAG/embeddings
 - MCP server governance
 - Usage analytics and budgets
@@ -84,7 +83,18 @@ All config via environment variables:
 | `CHATPLATFORM_LISTEN_ADDR` | `:8080` | HTTP listen address |
 | `CHATPLATFORM_UPLOAD_DIR` | `data/uploads/` | Attachment storage |
 
-Provider overrides not needed - LOCAL mode sets all providers automatically.
+Provider overrides not needed — LOCAL mode sets all providers automatically.
+
+### LLM Provider Setup
+
+After first login, navigate to **Admin** in the top nav to configure an AI provider:
+
+1. Click **Add Provider**
+2. Select provider type (OpenAI, Anthropic, Ollama, etc.)
+3. Enter API key or endpoint URL
+4. Enable desired models
+
+Once configured, the model picker in Chat will show available models.
 
 ---
 

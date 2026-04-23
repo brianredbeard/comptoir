@@ -57,6 +57,11 @@ func (h *WizardHandler) HandleTestProvider(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	if h.tester == nil {
+		api.WriteError(w, http.StatusServiceUnavailable, "NOT_AVAILABLE", "provider testing not available in this mode")
+		return
+	}
+
 	// Test provider credentials via any-llm-go
 	modelIDs, err := h.tester.TestProviderCredentials(r.Context(), req.Type, req.Credentials)
 	if err != nil {

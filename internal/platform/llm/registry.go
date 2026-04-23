@@ -39,6 +39,10 @@ func NewRegistry(pool *pgxpool.Pool, vaultReader VaultReader) *ProviderRegistry 
 // GetProviderForModel retrieves or creates a provider for a model ID (format: "provider/model").
 // Falls back to the first enabled provider if modelID has no provider prefix (e.g., "default").
 func (r *ProviderRegistry) GetProviderForModel(ctx context.Context, modelID string) (providers.Provider, string, error) {
+	if r.pool == nil {
+		return nil, "", fmt.Errorf("no LLM providers configured — add a provider in Admin settings")
+	}
+
 	providerName, model := splitModelID(modelID)
 	if providerName == "" {
 		// No provider prefix — try to resolve from first enabled provider+model in DB

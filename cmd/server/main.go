@@ -241,6 +241,11 @@ func run(logger *slog.Logger) error {
 		providerRegistry = llm.NewRegistry(rt.DB.Pool.Pool, vaultClient)
 	}
 
+	// LOCAL mode: create registry with nil pool — providers loaded on demand
+	if providerRegistry == nil {
+		providerRegistry = llm.NewRegistry(nil, nil)
+	}
+
 	// Set up upload directory
 	if err := uploads.EnsureDir(cfg.Upload.Dir); err != nil {
 		return fmt.Errorf("creating upload directory: %w", err)
@@ -354,11 +359,14 @@ func run(logger *slog.Logger) error {
 		attHandler = attHandler.WithRAGClient(ragClient)
 	}
 
-	// Set up sharing module (STANDARD/SCALED only - LOCAL shares use basic links)
+	// Set up sharing module
 	var sharingHandler *sharing.Handler
 	if rt.DB.Pool != nil {
 		sharingStore := sharing.NewStore(rt.DB.Pool.Pool)
 		sharingHandler = sharing.NewHandler(sharingStore, rt.AuthzChecker).WithStores(chatStore, msgStore)
+	} else if rt.DB.SQLite != nil {
+		sharingStore := localstore.NewShareStore(rt.DB.SQLite.DB)
+		sharingHandler = sharing.NewHandler(sharingStore, rt.AuthzChecker).WithStores(chatStore, msgStoreIface)
 	}
 
 	// API routes
@@ -421,10 +429,13 @@ func run(logger *slog.Logger) error {
 				agentHandler.RegisterRoutes(r)
 			}
 
-			// Prompts
-			var promptStore *prompts.Store
+			// Prompts (available in all modes)
 			if rt.DB.Pool != nil {
-				promptStore = prompts.NewStore(rt.DB.Pool.Pool)
+				promptStore := prompts.NewStore(rt.DB.Pool.Pool)
+				promptHandler := prompts.NewHandler(promptStore)
+				promptHandler.RegisterRoutes(r)
+			} else if rt.DB.SQLite != nil {
+				promptStore := localstore.NewPromptStore(rt.DB.SQLite.DB)
 				promptHandler := prompts.NewHandler(promptStore)
 				promptHandler.RegisterRoutes(r)
 			}
@@ -436,7 +447,7 @@ func run(logger *slog.Logger) error {
 				feedbackHandler := feedback.NewHandler(voteStore).WithFlagStore(flagStore)
 				feedbackHandler.RegisterVoteRoutes(r)
 
-				// Admin and usage handlers (STANDARD/SCALED only)
+				// Full admin (STANDARD/SCALED only)
 				if capabilities.Admin {
 					providerStore := admin.NewProviderStore(rt.DB.Pool.Pool)
 					modelStore := admin.NewModelStore(rt.DB.Pool.Pool)
@@ -445,19 +456,21 @@ func run(logger *slog.Logger) error {
 					adminHandler := admin.NewHandler(providerStore, modelStore, adminUserStore, auditStoreGlobal, configStore, wizardHandler, vaultClient)
 					usageHandler := usage.NewHandler(usageStore)
 
-					// Admin endpoints
 					adminHandler.RegisterRoutes(r)
 
-					// Profile endpoints (self + admin cost center updates)
 					profileHandler := admin.NewProfileHandler(adminUserStore)
 					profileHandler.RegisterRoutes(r)
 
-					// Usage analytics
 					usageHandler.RegisterRoutes(r)
-
-					// Moderation routes
 					feedbackHandler.RegisterAdminRoutes(r)
 				}
+			} else if rt.DB.SQLite != nil {
+				// LOCAL mode: provider/model config only (no users, moderation, usage)
+				localProviderStore := localstore.NewProviderStore(rt.DB.SQLite.DB)
+				localModelStore := localstore.NewModelStore(rt.DB.SQLite.DB)
+				wizardHandler := admin.NewWizardHandler(providerRegistry)
+				adminHandler := admin.NewHandler(localProviderStore, localModelStore, nil, nil, nil, wizardHandler, nil)
+				adminHandler.RegisterProviderRoutes(r)
 			}
 
 			// Sharing endpoints
