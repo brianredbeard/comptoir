@@ -14,6 +14,7 @@ import (
 )
 
 func TestSessionStore(t *testing.T) {
+	ctx := context.Background()
 	store := NewSessionStore()
 
 	t.Run("create and get session", func(t *testing.T) {
@@ -24,11 +25,11 @@ func TestSessionStore(t *testing.T) {
 			Groups:      []string{"engineering"},
 		}
 
-		id, err := store.Create(data)
+		id, err := store.Create(ctx, data)
 		require.NoError(t, err)
 		assert.NotEmpty(t, id)
 
-		retrieved, ok := store.Get(id)
+		retrieved, ok := store.Get(ctx, id)
 		assert.True(t, ok)
 		assert.Equal(t, "test-sub", retrieved.UserSub)
 		assert.Equal(t, "test@example.com", retrieved.Email)
@@ -36,17 +37,17 @@ func TestSessionStore(t *testing.T) {
 	})
 
 	t.Run("get nonexistent session returns false", func(t *testing.T) {
-		_, ok := store.Get("nonexistent")
+		_, ok := store.Get(ctx, "nonexistent")
 		assert.False(t, ok)
 	})
 
 	t.Run("delete session", func(t *testing.T) {
 		data := &SessionData{UserSub: "delete-me"}
-		id, _ := store.Create(data)
+		id, _ := store.Create(ctx, data)
 
-		store.Delete(id)
+		store.Delete(ctx, id)
 
-		_, ok := store.Get(id)
+		_, ok := store.Get(ctx, id)
 		assert.False(t, ok)
 	})
 }
