@@ -226,6 +226,7 @@ else
         --env CHATPLATFORM_SIDECAR_PORT=50052 \
         --env CHATPLATFORM_RAG_EMBEDDING_PROVIDER=local \
         --env CHATPLATFORM_RAG_LOCAL_BACKEND=torch \
+        --env CHATPLATFORM_RAG_EMBEDDING_MODEL=sentence-transformers/all-MiniLM-L6-v2 \
         "$SIDECAR_IMAGE"
 
     echo "==> Waiting for AI sidecar to be ready (up to 60s)..."
