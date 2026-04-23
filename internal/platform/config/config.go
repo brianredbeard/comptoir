@@ -8,14 +8,27 @@ import (
 
 // Config holds all application configuration
 type Config struct {
-	DB         DatabaseConfig
-	Keycloak   KeycloakConfig
-	SpiceDB    SpiceDBConfig
-	Vault      VaultConfig
-	OTLP       OTLPConfig
-	RAG        RAGConfig
-	Upload     UploadConfig
-	ListenAddr string
+	Mode        string
+	Providers   ProvidersConfig
+	ExternalURL string
+	SQLitePath  string
+	DB          DatabaseConfig
+	Keycloak    KeycloakConfig
+	SpiceDB     SpiceDBConfig
+	Vault       VaultConfig
+	OTLP        OTLPConfig
+	RAG         RAGConfig
+	Upload      UploadConfig
+	ListenAddr  string
+}
+
+// ProvidersConfig defines runtime provider selections
+type ProvidersConfig struct {
+	Auth    string // local, oidc
+	Authz   string // local, spicedb
+	Session string // memory, postgres
+	DB      string // sqlite, postgres
+	RAG     string // disabled, sidecar
 }
 
 type DatabaseConfig struct {
@@ -59,6 +72,32 @@ type UploadConfig struct {
 
 // Load reads configuration from environment variables
 func Load() (*Config, error) {
+	// Runtime mode
+	mode := getEnvOrDefault("CHATPLATFORM_MODE", "standard")
+	if err := validateMode(mode); err != nil {
+		return nil, err
+	}
+
+	// Provider defaults based on mode
+	providers := defaultProviders(mode)
+
+	// Allow explicit provider overrides
+	if v := os.Getenv("CHATPLATFORM_AUTH_PROVIDER"); v != "" {
+		providers.Auth = v
+	}
+	if v := os.Getenv("CHATPLATFORM_AUTHZ_PROVIDER"); v != "" {
+		providers.Authz = v
+	}
+	if v := os.Getenv("CHATPLATFORM_SESSION_PROVIDER"); v != "" {
+		providers.Session = v
+	}
+	if v := os.Getenv("CHATPLATFORM_DB_PROVIDER"); v != "" {
+		providers.DB = v
+	}
+	if v := os.Getenv("CHATPLATFORM_RAG_PROVIDER"); v != "" {
+		providers.RAG = v
+	}
+
 	dbPort, err := strconv.Atoi(getEnvOrDefault("CHATPLATFORM_DB_PORT", "5432"))
 	if err != nil {
 		return nil, fmt.Errorf("invalid CHATPLATFORM_DB_PORT: %w", err)
@@ -67,6 +106,10 @@ func Load() (*Config, error) {
 	spicedbInsecure := getEnvOrDefault("CHATPLATFORM_SPICEDB_INSECURE", "false") == "true"
 
 	cfg := &Config{
+		Mode:        mode,
+		Providers:   providers,
+		ExternalURL: os.Getenv("CHATPLATFORM_EXTERNAL_URL"),
+		SQLitePath:  getEnvOrDefault("CHATPLATFORM_SQLITE_PATH", "data/chatplatform.db"),
 		DB: DatabaseConfig{
 			Host:     getEnvOrDefault("CHATPLATFORM_DB_HOST", "localhost"),
 			Port:     dbPort,
@@ -103,6 +146,45 @@ func Load() (*Config, error) {
 	}
 
 	return cfg, nil
+}
+
+func validateMode(mode string) error {
+	switch mode {
+	case "local", "standard", "scaled":
+		return nil
+	default:
+		return fmt.Errorf("invalid mode %q: must be local, standard, or scaled", mode)
+	}
+}
+
+func defaultProviders(mode string) ProvidersConfig {
+	switch mode {
+	case "local":
+		return ProvidersConfig{
+			Auth:    "local",
+			Authz:   "local",
+			Session: "memory",
+			DB:      "sqlite",
+			RAG:     "disabled",
+		}
+	case "standard", "scaled":
+		return ProvidersConfig{
+			Auth:    "oidc",
+			Authz:   "spicedb",
+			Session: "postgres",
+			DB:      "postgres",
+			RAG:     "sidecar",
+		}
+	default:
+		// Fallback to standard (already validated)
+		return ProvidersConfig{
+			Auth:    "oidc",
+			Authz:   "spicedb",
+			Session: "postgres",
+			DB:      "postgres",
+			RAG:     "sidecar",
+		}
+	}
 }
 
 func getEnvOrDefault(key, defaultValue string) string {
