@@ -37,6 +37,7 @@ import (
 	appOtel "github.com/redhat/chatplatform/internal/platform/otel"
 	"github.com/redhat/chatplatform/internal/platform/llm"
 	"github.com/redhat/chatplatform/internal/platform/provider"
+	"github.com/redhat/chatplatform/internal/platform/runtime"
 	"github.com/redhat/chatplatform/internal/platform/vault"
 	"github.com/redhat/chatplatform/internal/uploads"
 	"github.com/redhat/chatplatform/internal/usage"
@@ -68,34 +69,60 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("loading config: %w", err)
 	}
 
+	// Log runtime mode and providers
+	slog.Info("runtime configuration",
+		"mode", cfg.Mode,
+		"auth_provider", cfg.Providers.Auth,
+		"authz_provider", cfg.Providers.Authz,
+		"session_provider", cfg.Providers.Session,
+		"db_provider", cfg.Providers.DB,
+		"rag_provider", cfg.Providers.RAG,
+	)
+
+	// Bootstrap runtime based on mode and providers
+	rt, err := runtime.Bootstrap(ctx, cfg)
+	if err != nil {
+		return fmt.Errorf("runtime bootstrap failed: %w", err)
+	}
+
+	capabilities := rt.Capabilities
+	slog.Info("runtime capabilities",
+		"conversations", capabilities.Conversations,
+		"collaboration", capabilities.Collaboration,
+		"admin", capabilities.Admin,
+		"documents", capabilities.Documents,
+	)
+
+	// Defer cleanup based on active providers
+	if rt.DB.Pool != nil {
+		defer rt.DB.Pool.Close()
+	}
+	if rt.DB.SQLite != nil {
+		defer rt.DB.SQLite.Close()
+	}
+
+	// Run Postgres migrations if using Postgres
+	if rt.DB.Pool != nil {
+		connStr := db.ConnString(
+			cfg.DB.Host,
+			strconv.Itoa(cfg.DB.Port),
+			cfg.DB.Name,
+			cfg.DB.User,
+			cfg.DB.Password,
+			cfg.DB.SSLMode,
+		)
+		migrationsPath := "internal/platform/db/migrations"
+		if err := db.RunMigrations(connStr, migrationsPath); err != nil {
+			slog.Warn("postgres migrations failed (may be expected if already applied)", "error", err)
+		}
+	}
+
 	// Set up OpenTelemetry
 	shutdownTracer, err := appOtel.Setup(ctx, cfg.OTLP.Endpoint, "chatplatform-api")
 	if err != nil {
 		return fmt.Errorf("setting up OTLP: %w", err)
 	}
 	defer shutdownTracer(ctx)
-
-	// Connect to PostgreSQL
-	connStr := db.ConnString(
-		cfg.DB.Host,
-		strconv.Itoa(cfg.DB.Port),
-		cfg.DB.Name,
-		cfg.DB.User,
-		cfg.DB.Password,
-		cfg.DB.SSLMode,
-	)
-
-	pool, err := db.NewPool(ctx, connStr)
-	if err != nil {
-		return fmt.Errorf("connecting to database: %w", err)
-	}
-	defer pool.Close()
-
-	// Run migrations
-	migrationsPath := "internal/platform/db/migrations"
-	if err := db.RunMigrations(connStr, migrationsPath); err != nil {
-		slog.Warn("migrations failed (may be expected if already applied)", "error", err)
-	}
 
 	// Build router
 	r := chi.NewRouter()
@@ -122,37 +149,43 @@ func run(logger *slog.Logger) error {
 	// Prometheus metrics
 	r.Handle("/metrics", promhttp.Handler())
 
-	// Set up auth
-	issuerURL := fmt.Sprintf("%s/realms/%s", cfg.Keycloak.URL, cfg.Keycloak.Realm)
-	redirectURL := fmt.Sprintf("http://localhost%s/api/v1/auth/callback", cfg.ListenAddr)
+	// Extract providers from runtime
+	sessions := rt.SessionStore
 
-	oidcProvider, err := auth.NewOIDCProvider(ctx, issuerURL, cfg.Keycloak.ClientID, cfg.Keycloak.ClientSecret, redirectURL)
-	if err != nil {
-		slog.Warn("OIDC provider setup failed (Keycloak may not be running)", "error", err)
-	}
-
-	// Set up ReBAC client (SpiceDB)
-	var rebacClient *appRebac.Client
-	rebacClient, err = appRebac.NewClient(cfg.SpiceDB.Endpoint, cfg.SpiceDB.Token, cfg.SpiceDB.Insecure)
-	if err != nil {
-		slog.Warn("SpiceDB connection failed (SpiceDB may not be running)", "error", err)
-	}
-
-	sessions := auth.NewSessionStore()
-	userStore := auth.NewUserStore(pool.Pool)
+	// Initialize stores based on DB provider
+	var userStore *auth.UserStore
+	var patStore *auth.PATStore
 	var groupSync *auth.GroupSyncer
-	if rebacClient != nil {
-		groupSync = auth.NewGroupSyncer(pool.Pool, rebacClient)
+	var collabStoreForHook *collab.Store
+
+	if rt.DB.Pool != nil {
+		// Postgres mode (STANDARD/SCALED)
+		userStore = auth.NewUserStore(rt.DB.Pool.Pool)
+		patStore = auth.NewPATStore(rt.DB.Pool.Pool)
+
+		// Group sync only in STANDARD/SCALED with SpiceDB
+		if spiceClient, ok := rt.AuthzChecker.(*appRebac.Client); ok {
+			groupSync = auth.NewGroupSyncer(rt.DB.Pool.Pool, spiceClient)
+		}
+
+		collabStoreForHook = collab.NewStore(rt.DB.Pool.Pool)
+	} else if rt.DB.SQLite != nil {
+		// LOCAL mode - user store still needed for session lookup
+		// TODO: Implement SQLite user store
+		return fmt.Errorf("SQLite user store not yet implemented")
 	}
-	patStore := auth.NewPATStore(pool.Pool)
 
 	// Post-login hook: auto-create personal workspace
-	collabStoreForHook := collab.NewStore(pool.Pool)
 	postLoginHook := func(ctx context.Context, userID uuid.UUID, displayName string) {
+		if collabStoreForHook == nil {
+			return // LOCAL mode - no workspace creation needed yet
+		}
+
 		existing, _ := collabStoreForHook.GetPersonalWorkspace(ctx, userID)
 		if existing != nil {
-			return // already has personal workspace
+			return
 		}
+
 		ws := &models.Workspace{
 			Name:    displayName + "'s Workspace",
 			OwnerID: userID,
@@ -161,40 +194,58 @@ func run(logger *slog.Logger) error {
 			slog.Warn("auto-create personal workspace failed", "user_id", userID, "error", err)
 			return
 		}
-		// Write owner relationship to SpiceDB
-		if rebacClient != nil {
-			rebacClient.WriteRelationships(ctx, []appRebac.RelationshipUpdate{
-				{Operation: appRebac.RelationshipCreate, ResourceType: "workspace", ResourceID: ws.ID.String(), Relation: "owner", SubjectType: "user", SubjectID: userID.String()},
-			})
-		}
+
+		rt.AuthzChecker.WriteRelationships(ctx, []appRebac.RelationshipUpdate{
+			{Operation: appRebac.RelationshipCreate, ResourceType: "workspace", ResourceID: ws.ID.String(), Relation: "owner", SubjectType: "user", SubjectID: userID.String()},
+		})
+
 		slog.Info("personal workspace created", "user_id", userID, "workspace_id", ws.ID)
 	}
 
-	authHandler := auth.NewHandler(oidcProvider, sessions, userStore, groupSync, postLoginHook)
-	patHandler := auth.NewPATHandler(patStore)
+	// Build auth handler with runtime provider
+	var oidcProvider *auth.OIDCProvider
+	if oidcAuth, ok := rt.AuthProvider.(*auth.OIDCAuthProvider); ok {
+		oidcProvider = oidcAuth.GetOIDC()
+	}
+
+	authHandler := auth.NewHandler(oidcProvider, sessions, userStore, groupSync, postLoginHook).WithProvider(rt.AuthProvider)
+
+	var patHandler *auth.PATHandler
+	if patStore != nil {
+		patHandler = auth.NewPATHandler(patStore)
+	}
+
 	authMiddleware := auth.Middleware(sessions, userStore, oidcProvider, patStore)
 
-	// Set up Vault client (optional — falls back to encrypted DB)
-	vaultClient, err := vault.NewClient(cfg.Vault.Addr, cfg.Vault.Token)
-	if err != nil && cfg.Vault.Addr != "" {
-		slog.Error("vault configured but unreachable (will use encrypted DB fallback)", "error", err, "addr", cfg.Vault.Addr)
-	}
-	if vaultClient != nil {
-		defer vaultClient.Close()
-	}
+	// STANDARD/SCALED-only services (require Postgres)
+	var vaultClient *vault.Client
+	var auditStoreGlobal *audit.Store
+	var auditLogger *audit.Logger
+	var providerRegistry *llm.ProviderRegistry
 
-	// Set up audit logger
-	auditStoreGlobal := audit.NewStore(pool.Pool)
-	auditLogger := audit.NewLogger(auditStoreGlobal, 1000)
-	defer auditLogger.Close()
+	if rt.DB.Pool != nil {
+		// Set up Vault client (optional)
+		vaultClient, err = vault.NewClient(cfg.Vault.Addr, cfg.Vault.Token)
+		if err != nil && cfg.Vault.Addr != "" {
+			slog.Error("vault configured but unreachable (will use encrypted DB fallback)", "error", err, "addr", cfg.Vault.Addr)
+		}
+		if vaultClient != nil {
+			defer vaultClient.Close()
+		}
+
+		// Set up audit logger
+		auditStoreGlobal = audit.NewStore(rt.DB.Pool.Pool)
+		auditLogger = audit.NewLogger(auditStoreGlobal, 1000)
+		defer auditLogger.Close()
+
+		// Set up provider registry
+		providerRegistry = llm.NewRegistry(rt.DB.Pool.Pool, vaultClient)
+	}
 
 	// Set up upload directory
 	if err := uploads.EnsureDir(cfg.Upload.Dir); err != nil {
 		return fmt.Errorf("creating upload directory: %w", err)
 	}
-
-	// Set up provider registry for chat (any-llm-go)
-	providerRegistry := llm.NewRegistry(pool.Pool, vaultClient)
 
 	// Set up RAG client (separate gRPC connection to Python sidecar)
 	var ragClient *provider.RAGClient
@@ -211,15 +262,21 @@ func run(logger *slog.Logger) error {
 	// Register /readyz now that all components are initialized
 	r.Get("/readyz", func(w http.ResponseWriter, req *http.Request) {
 		dbStatus := "ok"
-		if err := pool.HealthCheck(req.Context()); err != nil {
-			dbStatus = "error"
+		if rt.DB.Pool != nil {
+			if err := rt.DB.Pool.HealthCheck(req.Context()); err != nil {
+				dbStatus = "error"
+			}
+		} else if rt.DB.SQLite != nil {
+			if err := rt.DB.SQLite.HealthCheck(req.Context()); err != nil {
+				dbStatus = "error"
+			}
 		}
 
 		spicedbStatus := "ok"
-		if rebacClient == nil {
+		if _, ok := rt.AuthzChecker.(*appRebac.Client); !ok {
 			spicedbStatus = "unavailable"
-		} else {
-			_, err := rebacClient.ReadRelationships(req.Context(), appRebac.ReadRelationshipsRequest{
+		} else if spiceClient, ok := rt.AuthzChecker.(*appRebac.Client); ok {
+			_, err := spiceClient.ReadRelationships(req.Context(), appRebac.ReadRelationshipsRequest{
 				ResourceType: "conversation",
 				ResourceID:   "health-check",
 			})
@@ -249,7 +306,13 @@ func run(logger *slog.Logger) error {
 			status = http.StatusServiceUnavailable
 		}
 
+		// Report mode, providers, and capabilities
+		healthReport := runtime.NewHealthReport(cfg.Mode, cfg.Providers)
+
 		api.WriteJSON(w, status, map[string]interface{}{
+			"mode":         healthReport.Mode,
+			"providers":    healthReport.Providers,
+			"capabilities": healthReport.Capabilities,
 			"status": map[string]string{
 				"db":        dbStatus,
 				"spicedb":   spicedbStatus,
@@ -259,31 +322,57 @@ func run(logger *slog.Logger) error {
 		})
 	})
 
-	// Set up chat module
-	chatStore := chat.NewStore(pool.Pool)
-	msgStore := chat.NewMessageStore(pool.Pool)
-	modelLister := chat.NewDBModelLister(pool.Pool)
-	chatHandler := chat.NewHandler(chatStore, providerRegistry, rebacClient, modelLister)
-	modelLimitStore := admin.NewModelStore(pool.Pool)
-	attStore := chat.NewAttachmentStore(pool.Pool)
-	usageStore := usage.NewStore(pool.Pool)
-	msgHandler := chat.NewMessageHandler(msgStore, chatStore, providerRegistry, rebacClient, ragClient, modelLimitStore).WithAttachmentStore(attStore).WithUsageStore(usageStore)
-	attHandler := chat.NewAttachmentHandler(attStore, rebacClient, cfg.Upload.Dir)
+	// Set up chat module (requires database - Postgres or SQLite)
+	var chatStore chat.ConversationStoreInterface
+	var msgStore *chat.MessageStore
+	var modelLister chat.ModelLister
+	var modelLimitStore *admin.ModelStore
+	var attStore *chat.AttachmentStore
+	var usageStore *usage.Store
+
+	if rt.DB.Pool != nil {
+		// STANDARD/SCALED mode - use Postgres stores
+		chatStore = chat.NewStore(rt.DB.Pool.Pool)
+		msgStore = chat.NewMessageStore(rt.DB.Pool.Pool)
+		modelLister = chat.NewDBModelLister(rt.DB.Pool.Pool)
+		modelLimitStore = admin.NewModelStore(rt.DB.Pool.Pool)
+		attStore = chat.NewAttachmentStore(rt.DB.Pool.Pool)
+		usageStore = usage.NewStore(rt.DB.Pool.Pool)
+	} else {
+		// LOCAL mode - SQLite stores not yet wired (placeholder)
+		// TODO: Wire localstore implementations
+		return fmt.Errorf("LOCAL mode chat stores not yet wired")
+	}
+
+	chatHandler := chat.NewHandler(chatStore, providerRegistry, rt.AuthzChecker, modelLister)
+	msgHandler := chat.NewMessageHandler(msgStore, chatStore, providerRegistry, rt.AuthzChecker, ragClient, modelLimitStore).WithAttachmentStore(attStore).WithUsageStore(usageStore)
+	attHandler := chat.NewAttachmentHandler(attStore, rt.AuthzChecker, cfg.Upload.Dir)
 	if ragClient != nil {
 		attHandler = attHandler.WithRAGClient(ragClient)
 	}
 
 	// Set up sharing module
-	sharingStore := sharing.NewStore(pool.Pool)
-	sharingHandler := sharing.NewHandler(sharingStore, rebacClient).WithStores(chatStore, msgStore)
+	var sharingStore *sharing.Store
+	if rt.DB.Pool != nil {
+		sharingStore = sharing.NewStore(rt.DB.Pool.Pool)
+	} else {
+		// LOCAL mode - placeholder
+		return fmt.Errorf("LOCAL mode sharing store not yet wired")
+	}
+	sharingHandler := sharing.NewHandler(sharingStore, rt.AuthzChecker).WithStores(chatStore, msgStore)
 
 	// API routes
 	r.Route("/api/v1", func(r chi.Router) {
-		// Audit middleware — injects logger into context for all API routes
-		r.Use(audit.Middleware(auditLogger))
+		// Audit middleware — injects logger into context for all API routes (STANDARD/SCALED only)
+		if auditLogger != nil {
+			r.Use(audit.Middleware(auditLogger))
+		}
 
 		// OpenAPI spec
 		r.Get("/openapi.json", openapi.Handler())
+
+		// Capabilities endpoint (public - frontend needs this before login)
+		r.Get("/capabilities", runtime.NewCapabilitiesHandler(cfg.Mode, capabilities))
 
 		// Public auth routes
 		authHandler.RegisterRoutes(r)
@@ -294,71 +383,93 @@ func run(logger *slog.Logger) error {
 			chatHandler.RegisterRoutes(r)
 			msgHandler.RegisterMessageRoutes(r)
 			attHandler.RegisterAttachmentRoutes(r)
-			patHandler.RegisterPATRoutes(r)
+			if patHandler != nil {
+				patHandler.RegisterPATRoutes(r)
+			}
 
-			// MCP server management
-			mcpStore := mcpctrl.NewStore(pool.Pool)
-			mcpHandler := mcpctrl.NewHandler(mcpStore, rebacClient)
-			mcpHandler.RegisterRoutes(r)
+			// MCP server management (STANDARD/SCALED only)
+			if capabilities.MCPGovernance && rt.DB.Pool != nil {
+				mcpStore := mcpctrl.NewStore(rt.DB.Pool.Pool)
+				mcpHandler := mcpctrl.NewHandler(mcpStore, rt.AuthzChecker)
+				mcpHandler.RegisterRoutes(r)
+			}
 
-			// Documents
-			docStore := documents.NewStore(pool.Pool)
-			docHandler := documents.NewHandler(docStore, rebacClient, ragClient)
-			docHandler.RegisterRoutes(r)
+			// Documents (STANDARD/SCALED only)
+			if capabilities.Documents && rt.DB.Pool != nil {
+				docStore := documents.NewStore(rt.DB.Pool.Pool)
+				docHandler := documents.NewHandler(docStore, rt.AuthzChecker, ragClient)
+				docHandler.RegisterRoutes(r)
+			}
 
-			// User store (needed by workspace member search)
-			adminUserStore := admin.NewUserStore(pool.Pool)
+			// User store (needed by workspace member search and admin) - STANDARD/SCALED only
+			var adminUserStore *admin.UserStore
+			if rt.DB.Pool != nil {
+				adminUserStore = admin.NewUserStore(rt.DB.Pool.Pool)
+			}
 
-			// Workspaces
-			collabStore := collab.NewStore(pool.Pool)
-			collabHandler := collab.NewHandler(collabStore, rebacClient, adminUserStore)
-			collabHandler.RegisterRoutes(r, adminUserStore)
+			// Workspaces/Collaboration (STANDARD/SCALED only)
+			if capabilities.Collaboration && rt.DB.Pool != nil {
+				collabStore := collab.NewStore(rt.DB.Pool.Pool)
+				collabHandler := collab.NewHandler(collabStore, rt.AuthzChecker, adminUserStore)
+				collabHandler.RegisterRoutes(r, adminUserStore)
+			}
 
 			// Agents (blueprints + installs)
-			agentStore := agents.NewStore(pool.Pool)
-			agentHandler := agents.NewHandler(agentStore, rebacClient)
-			agentHandler.RegisterRoutes(r)
+			if rt.DB.Pool != nil {
+				agentStore := agents.NewStore(rt.DB.Pool.Pool)
+				agentHandler := agents.NewHandler(agentStore, rt.AuthzChecker)
+				agentHandler.RegisterRoutes(r)
+			}
 
 			// Prompts
-			promptStore := prompts.NewStore(pool.Pool)
-			promptHandler := prompts.NewHandler(promptStore)
-			promptHandler.RegisterRoutes(r)
+			var promptStore *prompts.Store
+			if rt.DB.Pool != nil {
+				promptStore = prompts.NewStore(rt.DB.Pool.Pool)
+				promptHandler := prompts.NewHandler(promptStore)
+				promptHandler.RegisterRoutes(r)
+			}
 
-			// Feedback endpoints (votes and flags)
-			voteStore := feedback.NewVoteStore(pool.Pool)
-			flagStore := feedback.NewFlagStore(pool.Pool)
-			feedbackHandler := feedback.NewHandler(voteStore).WithFlagStore(flagStore)
-			feedbackHandler.RegisterVoteRoutes(r)
+			// Feedback endpoints (votes and flags) - STANDARD/SCALED only
+			if rt.DB.Pool != nil {
+				voteStore := feedback.NewVoteStore(rt.DB.Pool.Pool)
+				flagStore := feedback.NewFlagStore(rt.DB.Pool.Pool)
+				feedbackHandler := feedback.NewHandler(voteStore).WithFlagStore(flagStore)
+				feedbackHandler.RegisterVoteRoutes(r)
 
-			// Admin and usage handlers
-			providerStore := admin.NewProviderStore(pool.Pool)
-			modelStore := admin.NewModelStore(pool.Pool)
-			configStore := admin.NewConfigStore(pool.Pool)
-			wizardHandler := admin.NewWizardHandler(providerRegistry)
-			adminHandler := admin.NewHandler(providerStore, modelStore, adminUserStore, auditStoreGlobal, configStore, wizardHandler, vaultClient)
-			usageHandler := usage.NewHandler(usageStore)
+				// Admin and usage handlers (STANDARD/SCALED only)
+				if capabilities.Admin {
+					providerStore := admin.NewProviderStore(rt.DB.Pool.Pool)
+					modelStore := admin.NewModelStore(rt.DB.Pool.Pool)
+					configStore := admin.NewConfigStore(rt.DB.Pool.Pool)
+					wizardHandler := admin.NewWizardHandler(providerRegistry)
+					adminHandler := admin.NewHandler(providerStore, modelStore, adminUserStore, auditStoreGlobal, configStore, wizardHandler, vaultClient)
+					usageHandler := usage.NewHandler(usageStore)
 
-			// Admin endpoints (delegate to original pattern)
-			adminHandler.RegisterRoutes(r)
+					// Admin endpoints
+					adminHandler.RegisterRoutes(r)
 
-			// Profile endpoints (self + admin cost center updates)
-			profileHandler := admin.NewProfileHandler(adminUserStore)
-			profileHandler.RegisterRoutes(r)
+					// Profile endpoints (self + admin cost center updates)
+					profileHandler := admin.NewProfileHandler(adminUserStore)
+					profileHandler.RegisterRoutes(r)
 
-			// Usage analytics (inside /admin group)
-			usageHandler.RegisterRoutes(r)
+					// Usage analytics
+					usageHandler.RegisterRoutes(r)
 
-			// Moderation routes
-			feedbackHandler.RegisterAdminRoutes(r)
+					// Moderation routes
+					feedbackHandler.RegisterAdminRoutes(r)
+				}
+			}
 
 			// Sharing endpoints
 			sharingHandler.RegisterRoutes(r)
 			sharingHandler.RegisterAuthenticatedShareRoutes(r)
 
-			// Saved queries endpoints
-			savedStore := saved.NewStore(pool.Pool)
-			savedHandler := saved.NewHandler(savedStore)
-			savedHandler.RegisterRoutes(r)
+			// Saved queries endpoints (STANDARD/SCALED only)
+			if rt.DB.Pool != nil {
+				savedStore := saved.NewStore(rt.DB.Pool.Pool)
+				savedHandler := saved.NewHandler(savedStore)
+				savedHandler.RegisterRoutes(r)
+			}
 		})
 	})
 
