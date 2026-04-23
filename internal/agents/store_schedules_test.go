@@ -256,3 +256,66 @@ func TestStore_DisableSchedule(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
+
+func TestStore_ListSchedulesByWorkspace(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	require.NoError(t, err)
+	defer mock.Close()
+
+	store := &Store{pool: mock}
+	wsID := uuid.New()
+
+	rows := pgxmock.NewRows([]string{"id", "workspace_id", "install_id", "name", "cron_expr", "timezone", "enabled", "next_run_at", "last_run_at", "last_run_id", "input_params", "created_by", "created_at", "updated_at"}).
+		AddRow(uuid.New(), wsID, uuid.New(), "Daily", "0 9 * * *", "UTC", true, nil, nil, nil, nil, uuid.New(), time.Now(), time.Now())
+
+	mock.ExpectQuery("SELECT (.+) FROM agent_schedules WHERE workspace_id").
+		WithArgs(wsID).
+		WillReturnRows(rows)
+
+	schedules, err := store.ListSchedulesByWorkspace(context.Background(), wsID, nil)
+	require.NoError(t, err)
+	assert.Len(t, schedules, 1)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestStore_UpdateSchedule(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	require.NoError(t, err)
+	defer mock.Close()
+
+	store := &Store{pool: mock}
+	wsID := uuid.New()
+	schedID := uuid.New()
+
+	mock.ExpectExec("UPDATE agent_schedules").
+		WithArgs(schedID, wsID, "Updated", "0 12 * * *", "America/New_York", pgxmock.AnyArg(), nil).
+		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+
+	err = store.UpdateSchedule(context.Background(), wsID, schedID, "Updated", "0 12 * * *", "America/New_York", nil)
+	require.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestStore_DeleteSchedule(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	require.NoError(t, err)
+	defer mock.Close()
+
+	store := &Store{pool: mock}
+	wsID := uuid.New()
+	schedID := uuid.New()
+
+	mock.ExpectExec("DELETE FROM agent_schedules").
+		WithArgs(schedID, wsID).
+		WillReturnResult(pgxmock.NewResult("DELETE", 1))
+
+	err = store.DeleteSchedule(context.Background(), wsID, schedID)
+	require.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestStore_ContainsAny(t *testing.T) {
+	assert.True(t, containsAny("invalid cron expression", []string{"cron", "parse"}))
+	assert.True(t, containsAny("parse error", []string{"cron", "parse"}))
+	assert.False(t, containsAny("some other error", []string{"cron", "parse"}))
+}
