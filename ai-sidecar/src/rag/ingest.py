@@ -147,7 +147,8 @@ async def _parse_with_docling(
 
     def _sync_convert():
         """Synchronous conversion — runs in thread pool."""
-        from docling.document_converter import DocumentConverter
+        from docling.document_converter import DocumentConverter, PdfFormatOption
+        from docling.datamodel.base_models import InputFormat
         from docling.datamodel.pipeline_options import PdfPipelineOptions, TableStructureOptions
 
         # Configure pipeline based on settings
@@ -156,7 +157,12 @@ async def _parse_with_docling(
         if table_mode == "accurate":
             pipeline_options.table_structure_options = TableStructureOptions(do_cell_matching=True)
 
-        converter = DocumentConverter(pipeline_options=pipeline_options)
+        # docling >=2.x: pipeline_options passed via format_options dict
+        converter = DocumentConverter(
+            format_options={
+                InputFormat.PDF: PdfFormatOption(pipeline_options=pipeline_options),
+            }
+        )
 
         # docling needs a file path
         suffix = Path(filename).suffix
