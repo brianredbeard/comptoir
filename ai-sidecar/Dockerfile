@@ -22,6 +22,8 @@ COPY proto/ ./proto/
 RUN chown -R 1001:0 /app
 USER 1001
 ENV UV_CACHE_DIR=/app/.cache/uv
+ENV HF_HOME=/app/.cache/huggingface
+ENV TRANSFORMERS_CACHE=/app/.cache/huggingface
 
 EXPOSE 50052
 
