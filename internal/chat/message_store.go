@@ -91,3 +91,39 @@ func (s *MessageStore) GetConversationUsage(ctx context.Context, conversationID 
 	`, conversationID).Scan(&totalTokens)
 	return totalTokens, err
 }
+
+// ListDeletedMessages returns soft-deleted messages with conversation context for admin review
+func (s *MessageStore) ListDeletedMessages(ctx context.Context, limit, offset int) ([]DeletedMessageResult, int, error) {
+	var total int
+	err := s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM messages WHERE deleted_at IS NOT NULL`).Scan(&total)
+	if err != nil {
+		return nil, 0, fmt.Errorf("count deleted messages: %w", err)
+	}
+
+	rows, err := s.pool.Query(ctx, `
+		SELECT m.id, m.conversation_id, COALESCE(c.title, ''), m.role, m.content, m.model_id, m.deleted_at, ''
+		FROM messages m
+		LEFT JOIN conversations c ON c.id = m.conversation_id
+		WHERE m.deleted_at IS NOT NULL
+		ORDER BY m.deleted_at DESC
+		LIMIT $1 OFFSET $2
+	`, limit, offset)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list deleted messages: %w", err)
+	}
+	defer rows.Close()
+
+	var results []DeletedMessageResult
+	for rows.Next() {
+		var r DeletedMessageResult
+		var deletedAt interface{}
+		if err := rows.Scan(&r.ID, &r.ConversationID, &r.ConversationTitle, &r.Role, &r.Content, &r.ModelID, &deletedAt, &r.UserEmail); err != nil {
+			return nil, 0, fmt.Errorf("scan deleted message: %w", err)
+		}
+		if t, ok := deletedAt.(string); ok {
+			r.DeletedAt = t
+		}
+		results = append(results, r)
+	}
+	return results, total, rows.Err()
+}
