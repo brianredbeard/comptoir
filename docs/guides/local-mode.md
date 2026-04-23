@@ -124,6 +124,17 @@ LOCAL mode is **single-user only**:
 
 For multi-user scenarios, use **STANDARD mode** instead.
 
+### Authorization Differences
+
+LOCAL mode uses a simplified authorization model:
+- **Auth provider**: Local username/password (not Keycloak/OIDC)
+- **Authorization**: Owner-all policy (single user owns all resources)
+- **No SpiceDB**: Permission checks use a local checker that grants all permissions to the owner
+- **No service accounts**: Client credentials and service account principals are not supported in LOCAL mode
+- **No PAT scopes**: Personal Access Tokens work, but scope enforcement is not active
+
+For fine-grained permissions, workspace collaboration, and service account support, use **STANDARD mode** with Keycloak and SpiceDB.
+
 ---
 
 ## Sessions

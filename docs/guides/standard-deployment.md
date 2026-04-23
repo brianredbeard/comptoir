@@ -88,6 +88,76 @@ Environment=CHATPLATFORM_EXTERNAL_URL=https://chat.example.com
 
 ---
 
+## Authorization Model
+
+The platform uses a unified principal-based authorization model:
+
+### Authentication Methods
+
+| Method | Principal Type | Use Case |
+|--------|---------------|----------|
+| Web session | `user` | Browser-based UI access |
+| CLI PKCE/OIDC bearer | `user` | Human CLI users (`chatplatform login`) |
+| Personal Access Token (PAT) | `user` (delegated) | Automation with user scopes |
+| Client credentials | `service_account` | Machine-to-machine automation |
+
+### Workspace Permissions
+
+All workspace-scoped operations require SpiceDB permission checks:
+
+- `workspace:view` — List resources, view metadata
+- `workspace:edit` — Modify workspace settings
+- `workspace:manage` — Full admin (delete, manage members)
+- `workspace:use_tools` — Access MCP tools (`GET /mcp/tools`)
+- `workspace:use_prompts` — Create/use prompt templates
+- `workspace:use_documents` — Upload/view documents
+- `workspace:run_agents` — Execute agent runs
+- `workspace:manage_integrations` — Add/remove MCP servers
+- `workspace:view_billing` — View usage/costs
+
+### Service Account Setup
+
+For automation workflows, create a Keycloak confidential client:
+
+1. **Create client in Keycloak:**
+   - Client ID: `automation-bot`
+   - Access Type: `confidential`
+   - Service Accounts Enabled: `ON`
+   - Standard Flow: `OFF`
+
+2. **Obtain client credentials** from Keycloak client settings
+
+3. **Grant workspace access** via API (as workspace admin):
+   ```bash
+   curl -X POST http://localhost:8080/api/v1/workspaces/{workspace_id}/members \
+     -H "Authorization: Bearer ${ADMIN_TOKEN}" \
+     -H "Content-Type: application/json" \
+     -d '{"user_id": "automation-bot", "role": "viewer"}'
+   ```
+
+4. **Authenticate** using client credentials:
+   ```bash
+   TOKEN=$(curl -X POST http://localhost:8180/realms/chatplatform/protocol/openid-connect/token \
+     -d "grant_type=client_credentials" \
+     -d "client_id=automation-bot" \
+     -d "client_secret=${CLIENT_SECRET}" | jq -r .access_token)
+   ```
+
+5. **Use token** for API requests:
+   ```bash
+   curl http://localhost:8080/api/v1/mcp/tools?workspace_id={id} \
+     -H "Authorization: Bearer ${TOKEN}"
+   ```
+
+### Actor vs Billing Owner
+
+- **Actor:** The authenticated user or service account making the request
+- **Billing workspace:** The workspace that incurs usage charges
+
+A service account acting in a workspace is billed to the workspace, not to any user account.
+
+---
+
 ## Optional: Disable RAG
 
 If RAG features are not needed:

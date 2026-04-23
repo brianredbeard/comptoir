@@ -182,8 +182,40 @@ api:
 ### SpiceDB
 
 - **Deployment**: In-cluster or external
-- **Schema**: Deploy from `deploy/dev/spicedb/schema.zed`
+- **Schema**: Deploy from `deploy/dev/spicedb/schema.zed` (includes workspace capability permissions)
 - **Token**: Secure preshared key
+- **Required definitions**: `user`, `service_account`, `workspace` with capability permissions (`use_tools`, `use_prompts`, `use_documents`, `run_agents`, `manage_integrations`, `view_billing`)
+
+---
+
+## Authorization Model
+
+The platform uses a unified principal-based authorization system:
+
+### Authentication Methods
+
+| Method | Principal Type | Auth Flow |
+|--------|---------------|-----------|
+| Web session | `user` | OIDC authorization code flow |
+| CLI bearer token | `user` | PKCE flow via `chatplatform login` |
+| Personal Access Token | `user` (delegated) | Bearer token with scopes |
+| Client credentials | `service_account` | OAuth2 client credentials grant |
+
+### Service Account Setup for Automation
+
+1. **Create Keycloak confidential client** with service accounts enabled
+2. **Grant workspace access** - workspace admin adds service account via member management API
+3. **Authenticate** using client credentials grant to obtain bearer token
+4. **Authorization** - service accounts use the same SpiceDB permission checks as users
+
+Service accounts without workspace relationships receive 403 Forbidden on workspace-scoped endpoints.
+
+### Actor vs Billing Attribution
+
+- **Actor**: Authenticated principal (user or service account) making the request
+- **Billing workspace**: Workspace incurring the usage charge
+
+Audit logs and usage records capture both actor identity and billing workspace. Service account actions are billed to the workspace, not to a user account.
 
 ---
 
