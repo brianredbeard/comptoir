@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1d\x63hatplatform/rag/v1/rag.proto\x12\x13\x63hatplatform.rag.v1\"b\n\x15IngestDocumentRequest\x12\x13\n\x0b\x64ocument_id\x18\x01 \x01(\t\x12\x10\n\x08\x66ilename\x18\x02 \x01(\t\x12\x0f\n\x07\x63ontent\x18\x03 \x01(\x0c\x12\x11\n\tmime_type\x18\x04 \x01(\t\"R\n\x16IngestDocumentResponse\x12\x13\n\x0b\x64ocument_id\x18\x01 \x01(\t\x12\x13\n\x0b\x63hunk_count\x18\x02 \x01(\x05\x12\x0e\n\x06status\x18\x03 \x01(\t\"[\n\x0fRetrieveRequest\x12\r\n\x05query\x18\x01 \x01(\t\x12\r\n\x05limit\x18\x02 \x01(\x05\x12\x19\n\x0cworkspace_id\x18\x03 \x01(\tH\x00\x88\x01\x01\x42\x0f\n\r_workspace_id\"G\n\x10RetrieveResponse\x12\x33\n\x06\x63hunks\x18\x01 \x03(\x0b\x32#.chatplatform.rag.v1.RetrievedChunk\"l\n\x0eRetrievedChunk\x12\x13\n\x0b\x64ocument_id\x18\x01 \x01(\t\x12\x13\n\x0b\x63hunk_index\x18\x02 \x01(\x05\x12\x0f\n\x07\x63ontent\x18\x03 \x01(\t\x12\r\n\x05score\x18\x04 \x01(\x02\x12\x10\n\x08\x66ilename\x18\x05 \x01(\t\"\x1d\n\x0c\x45mbedRequest\x12\r\n\x05texts\x18\x01 \x03(\t\"C\n\rEmbedResponse\x12\x32\n\nembeddings\x18\x01 \x03(\x0b\x32\x1e.chatplatform.rag.v1.Embedding\"\x1b\n\tEmbedding\x12\x0e\n\x06values\x18\x01 \x03(\x02\x32\xa0\x02\n\nRAGService\x12i\n\x0eIngestDocument\x12*.chatplatform.rag.v1.IngestDocumentRequest\x1a+.chatplatform.rag.v1.IngestDocumentResponse\x12W\n\x08Retrieve\x12$.chatplatform.rag.v1.RetrieveRequest\x1a%.chatplatform.rag.v1.RetrieveResponse\x12N\n\x05\x45mbed\x12!.chatplatform.rag.v1.EmbedRequest\x1a\".chatplatform.rag.v1.EmbedResponseBEZCgithub.com/redhat/chatplatform/internal/platform/provider/gen/ragv1b\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1d\x63hatplatform/rag/v1/rag.proto\x12\x13\x63hatplatform.rag.v1\"b\n\x15IngestDocumentRequest\x12\x13\n\x0b\x64ocument_id\x18\x01 \x01(\t\x12\x10\n\x08\x66ilename\x18\x02 \x01(\t\x12\x0f\n\x07\x63ontent\x18\x03 \x01(\x0c\x12\x11\n\tmime_type\x18\x04 \x01(\t\"R\n\x16IngestDocumentResponse\x12\x13\n\x0b\x64ocument_id\x18\x01 \x01(\t\x12\x13\n\x0b\x63hunk_count\x18\x02 \x01(\x05\x12\x0e\n\x06status\x18\x03 \x01(\t\"\xfb\x01\n\x0fRetrieveRequest\x12\r\n\x05query\x18\x01 \x01(\t\x12\r\n\x05limit\x18\x02 \x01(\x05\x12\x19\n\x0cworkspace_id\x18\x03 \x01(\tH\x00\x88\x01\x01\x12\x14\n\x0c\x64ocument_ids\x18\x04 \x03(\t\x12Q\n\x0fmetadata_filter\x18\x05 \x03(\x0b\x32\x38.chatplatform.rag.v1.RetrieveRequest.MetadataFilterEntry\x1a\x35\n\x13MetadataFilterEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\t:\x02\x38\x01\x42\x0f\n\r_workspace_id\"G\n\x10RetrieveResponse\x12\x33\n\x06\x63hunks\x18\x01 \x03(\x0b\x32#.chatplatform.rag.v1.RetrievedChunk\"\xe2\x01\n\x0eRetrievedChunk\x12\x13\n\x0b\x64ocument_id\x18\x01 \x01(\t\x12\x13\n\x0b\x63hunk_index\x18\x02 \x01(\x05\x12\x0f\n\x07\x63ontent\x18\x03 \x01(\t\x12\r\n\x05score\x18\x04 \x01(\x02\x12\x10\n\x08\x66ilename\x18\x05 \x01(\t\x12\x43\n\x08metadata\x18\x06 \x03(\x0b\x32\x31.chatplatform.rag.v1.RetrievedChunk.MetadataEntry\x1a/\n\rMetadataEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\t:\x02\x38\x01\"\x1d\n\x0c\x45mbedRequest\x12\r\n\x05texts\x18\x01 \x03(\t\"C\n\rEmbedResponse\x12\x32\n\nembeddings\x18\x01 \x03(\x0b\x32\x1e.chatplatform.rag.v1.Embedding\"\x1b\n\tEmbedding\x12\x0e\n\x06values\x18\x01 \x03(\x02\"0\n\x19GetIngestionStatusRequest\x12\x13\n\x0b\x64ocument_id\x18\x01 \x01(\t\"V\n\x1aGetIngestionStatusResponse\x12\x13\n\x0b\x64ocument_id\x18\x01 \x01(\t\x12\x0e\n\x06status\x18\x02 \x01(\t\x12\x13\n\x0b\x63hunk_count\x18\x03 \x01(\x05\x32\x97\x03\n\nRAGService\x12i\n\x0eIngestDocument\x12*.chatplatform.rag.v1.IngestDocumentRequest\x1a+.chatplatform.rag.v1.IngestDocumentResponse\x12W\n\x08Retrieve\x12$.chatplatform.rag.v1.RetrieveRequest\x1a%.chatplatform.rag.v1.RetrieveResponse\x12N\n\x05\x45mbed\x12!.chatplatform.rag.v1.EmbedRequest\x1a\".chatplatform.rag.v1.EmbedResponse\x12u\n\x12GetIngestionStatus\x12..chatplatform.rag.v1.GetIngestionStatusRequest\x1a/.chatplatform.rag.v1.GetIngestionStatusResponseBEZCgithub.com/redhat/chatplatform/internal/platform/provider/gen/ragv1b\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -32,22 +32,34 @@ _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'chatplatform.rag.v1.rag_pb2
 if not _descriptor._USE_C_DESCRIPTORS:
   _globals['DESCRIPTOR']._loaded_options = None
   _globals['DESCRIPTOR']._serialized_options = b'ZCgithub.com/redhat/chatplatform/internal/platform/provider/gen/ragv1'
+  _globals['_RETRIEVEREQUEST_METADATAFILTERENTRY']._loaded_options = None
+  _globals['_RETRIEVEREQUEST_METADATAFILTERENTRY']._serialized_options = b'8\001'
+  _globals['_RETRIEVEDCHUNK_METADATAENTRY']._loaded_options = None
+  _globals['_RETRIEVEDCHUNK_METADATAENTRY']._serialized_options = b'8\001'
   _globals['_INGESTDOCUMENTREQUEST']._serialized_start=54
   _globals['_INGESTDOCUMENTREQUEST']._serialized_end=152
   _globals['_INGESTDOCUMENTRESPONSE']._serialized_start=154
   _globals['_INGESTDOCUMENTRESPONSE']._serialized_end=236
-  _globals['_RETRIEVEREQUEST']._serialized_start=238
-  _globals['_RETRIEVEREQUEST']._serialized_end=329
-  _globals['_RETRIEVERESPONSE']._serialized_start=331
-  _globals['_RETRIEVERESPONSE']._serialized_end=402
-  _globals['_RETRIEVEDCHUNK']._serialized_start=404
-  _globals['_RETRIEVEDCHUNK']._serialized_end=512
-  _globals['_EMBEDREQUEST']._serialized_start=514
-  _globals['_EMBEDREQUEST']._serialized_end=543
-  _globals['_EMBEDRESPONSE']._serialized_start=545
-  _globals['_EMBEDRESPONSE']._serialized_end=612
-  _globals['_EMBEDDING']._serialized_start=614
-  _globals['_EMBEDDING']._serialized_end=641
-  _globals['_RAGSERVICE']._serialized_start=644
-  _globals['_RAGSERVICE']._serialized_end=932
+  _globals['_RETRIEVEREQUEST']._serialized_start=239
+  _globals['_RETRIEVEREQUEST']._serialized_end=490
+  _globals['_RETRIEVEREQUEST_METADATAFILTERENTRY']._serialized_start=420
+  _globals['_RETRIEVEREQUEST_METADATAFILTERENTRY']._serialized_end=473
+  _globals['_RETRIEVERESPONSE']._serialized_start=492
+  _globals['_RETRIEVERESPONSE']._serialized_end=563
+  _globals['_RETRIEVEDCHUNK']._serialized_start=566
+  _globals['_RETRIEVEDCHUNK']._serialized_end=792
+  _globals['_RETRIEVEDCHUNK_METADATAENTRY']._serialized_start=745
+  _globals['_RETRIEVEDCHUNK_METADATAENTRY']._serialized_end=792
+  _globals['_EMBEDREQUEST']._serialized_start=794
+  _globals['_EMBEDREQUEST']._serialized_end=823
+  _globals['_EMBEDRESPONSE']._serialized_start=825
+  _globals['_EMBEDRESPONSE']._serialized_end=892
+  _globals['_EMBEDDING']._serialized_start=894
+  _globals['_EMBEDDING']._serialized_end=921
+  _globals['_GETINGESTIONSTATUSREQUEST']._serialized_start=923
+  _globals['_GETINGESTIONSTATUSREQUEST']._serialized_end=971
+  _globals['_GETINGESTIONSTATUSRESPONSE']._serialized_start=973
+  _globals['_GETINGESTIONSTATUSRESPONSE']._serialized_end=1059
+  _globals['_RAGSERVICE']._serialized_start=1062
+  _globals['_RAGSERVICE']._serialized_end=1469
 # @@protoc_insertion_point(module_scope)

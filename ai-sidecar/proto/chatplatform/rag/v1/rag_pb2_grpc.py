@@ -52,6 +52,11 @@ class RAGServiceStub(object):
                 request_serializer=chatplatform_dot_rag_dot_v1_dot_rag__pb2.EmbedRequest.SerializeToString,
                 response_deserializer=chatplatform_dot_rag_dot_v1_dot_rag__pb2.EmbedResponse.FromString,
                 _registered_method=True)
+        self.GetIngestionStatus = channel.unary_unary(
+                '/chatplatform.rag.v1.RAGService/GetIngestionStatus',
+                request_serializer=chatplatform_dot_rag_dot_v1_dot_rag__pb2.GetIngestionStatusRequest.SerializeToString,
+                response_deserializer=chatplatform_dot_rag_dot_v1_dot_rag__pb2.GetIngestionStatusResponse.FromString,
+                _registered_method=True)
 
 
 class RAGServiceServicer(object):
@@ -81,6 +86,13 @@ class RAGServiceServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def GetIngestionStatus(self, request, context):
+        """GetIngestionStatus returns processing state for a workspace document
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_RAGServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -98,6 +110,11 @@ def add_RAGServiceServicer_to_server(servicer, server):
                     servicer.Embed,
                     request_deserializer=chatplatform_dot_rag_dot_v1_dot_rag__pb2.EmbedRequest.FromString,
                     response_serializer=chatplatform_dot_rag_dot_v1_dot_rag__pb2.EmbedResponse.SerializeToString,
+            ),
+            'GetIngestionStatus': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetIngestionStatus,
+                    request_deserializer=chatplatform_dot_rag_dot_v1_dot_rag__pb2.GetIngestionStatusRequest.FromString,
+                    response_serializer=chatplatform_dot_rag_dot_v1_dot_rag__pb2.GetIngestionStatusResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -184,6 +201,33 @@ class RAGService(object):
             '/chatplatform.rag.v1.RAGService/Embed',
             chatplatform_dot_rag_dot_v1_dot_rag__pb2.EmbedRequest.SerializeToString,
             chatplatform_dot_rag_dot_v1_dot_rag__pb2.EmbedResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetIngestionStatus(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/chatplatform.rag.v1.RAGService/GetIngestionStatus',
+            chatplatform_dot_rag_dot_v1_dot_rag__pb2.GetIngestionStatusRequest.SerializeToString,
+            chatplatform_dot_rag_dot_v1_dot_rag__pb2.GetIngestionStatusResponse.FromString,
             options,
             channel_credentials,
             insecure,

@@ -16,6 +16,9 @@ service RAGService {
 
   // Embed generates embeddings for text
   rpc Embed(EmbedRequest) returns (EmbedResponse);
+
+  // GetIngestionStatus returns processing state for a workspace document
+  rpc GetIngestionStatus(GetIngestionStatusRequest) returns (GetIngestionStatusResponse);
 }
 
 message IngestDocumentRequest {
@@ -35,6 +38,8 @@ message RetrieveRequest {
   string query = 1;
   int32 limit = 2;
   optional string workspace_id = 3;
+  repeated string document_ids = 4;  // Optional filter: only return chunks from these document IDs
+  map<string, string> metadata_filter = 5;  // Optional: filter chunks by metadata (JSONB containment)
 }
 
 message RetrieveResponse {
@@ -47,6 +52,7 @@ message RetrievedChunk {
   string content = 3;
   float score = 4;
   string filename = 5;
+  map<string, string> metadata = 6;  // Flat scalar metadata (heading, headings_path, etc.)
 }
 
 message EmbedRequest {
@@ -59,4 +65,14 @@ message EmbedResponse {
 
 message Embedding {
   repeated float values = 1;
+}
+
+message GetIngestionStatusRequest {
+  string document_id = 1;
+}
+
+message GetIngestionStatusResponse {
+  string document_id = 1;
+  string status = 2;        // queued, processing, ready, failed, unavailable
+  int32 chunk_count = 3;
 }

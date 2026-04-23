@@ -16,15 +16,29 @@ dependencies = [
     "asyncpg>=0.30.0",
     "pgvector>=0.3.0",
     "docling>=2.0.0",
+    "docling-core[chunking]>=2.0.0",
+    # ONNX-first local embeddings
+    "sentence-transformers>=3.0.0",
+    "onnxruntime>=1.18.0",  # CPU provider always available
+    "optimum[onnxruntime]>=1.19.0",  # ONNX backend for sentence-transformers
 ]
 
 [project.optional-dependencies]
-local-embeddings = [
-    "sentence-transformers>=3.0.0",
+# Hardware-specific ONNX Runtime execution providers
+# Base install (uv pip install .): CPU-only, works everywhere
+# NVIDIA GPU (uv pip install ".[cuda]"): installs onnxruntime-gpu
+# Apple Silicon (uv pip install ".[apple]"): installs onnxruntime-silicon
+# AMD GPU: install onnxruntime-rocm manually (not on PyPI as extra)
+cuda = [
+    "onnxruntime-gpu>=1.18.0",
+]
+apple = [
+    "onnxruntime-silicon>=1.16.0",
 ]
 dev = [
     "pytest>=8.0.0",
     "pytest-asyncio>=1.0.0",
+    "pytest-cov>=6.0.0",
 ]
 
 [build-system]
@@ -37,3 +51,7 @@ packages = ["src"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+markers = [
+    "unit: Unit tests with mocked external dependencies",
+    "integration: Integration tests with real external services",
+]

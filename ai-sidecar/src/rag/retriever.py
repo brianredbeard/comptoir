@@ -1,3 +1,4 @@
+import json
 from dataclasses import dataclass
 
 import structlog
@@ -12,6 +13,7 @@ class RetrievedChunk:
     content: str
     score: float
     filename: str = ""
+    metadata: dict[str, str] | None = None
 
 
 class Retriever:
@@ -26,8 +28,18 @@ class Retriever:
         query: str,
         limit: int = 5,
         workspace_id: str | None = None,
+        document_ids: list[str] | None = None,
+        metadata_filter: dict[str, str] | None = None,
     ) -> list[RetrievedChunk]:
-        """Retrieve relevant chunks for a query using cosine similarity."""
+        """Retrieve relevant chunks for a query using cosine similarity.
+
+        Args:
+            query: Search query text
+            limit: Maximum number of chunks to return
+            workspace_id: Optional workspace filter (excludes attachments)
+            document_ids: Optional document ID filter (pre-filter before ranking)
+            metadata_filter: Optional JSONB containment filter (e.g., {"heading": "Introduction"})
+        """
         if self.db is None:
             return []
 
@@ -38,23 +50,42 @@ class Retriever:
 
         query_embedding = embeddings[0]
 
-        # pgvector cosine similarity search
         async with self.db.acquire() as conn:
             sql = """
                 SELECT dc.document_id, dc.chunk_index, dc.content,
-                       1 - (dc.embedding <=> $1::vector) as score,
-                       d.filename
+                       1 - (dc.embedding <=> $1) AS score,
+                       COALESCE(d.filename, '') AS filename,
+                       dc.metadata
                 FROM document_chunks dc
-                JOIN documents d ON d.id = dc.document_id::uuid
-                WHERE d.status = 'ready'
+                LEFT JOIN documents d ON d.id::text = dc.document_id
+                WHERE (d.status = 'ready' OR d.id IS NULL)
             """
-            args = [str(query_embedding)]
+            import numpy as np
+
+            args: list = [np.array(query_embedding, dtype=np.float32)]
 
             if workspace_id:
                 sql += " AND d.workspace_id = $2::uuid"
                 args.append(workspace_id)
 
-            sql += " ORDER BY dc.embedding <=> $1::vector LIMIT $" + str(len(args) + 1)
+            # Server-side filtering by document IDs
+            if document_ids:
+                placeholders = ", ".join(
+                    [
+                        f"${i}"
+                        for i in range(len(args) + 1, len(args) + len(document_ids) + 1)
+                    ]
+                )
+                sql += f" AND dc.document_id IN ({placeholders})"
+                args.extend(document_ids)
+
+            # Metadata containment filter (flat scalar JSONB)
+            if metadata_filter:
+                param_idx = len(args) + 1
+                sql += f" AND dc.metadata @> ${param_idx}::jsonb"
+                args.append(json.dumps(metadata_filter))
+
+            sql += " ORDER BY dc.embedding <=> $1 LIMIT $" + str(len(args) + 1)
             args.append(limit)
 
             rows = await conn.fetch(sql, *args)
@@ -66,6 +97,11 @@ class Retriever:
                 content=row["content"],
                 score=float(row["score"]),
                 filename=row["filename"],
+                metadata=json.loads(row["metadata"])
+                if isinstance(row["metadata"], str)
+                else row["metadata"]
+                if row["metadata"]
+                else None,
             )
             for row in rows
         ]

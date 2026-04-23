@@ -1,3 +1,4 @@
+from pydantic import field_validator
 from pydantic_settings import BaseSettings
 
 
@@ -12,6 +13,47 @@ class SidecarConfig(BaseSettings):
     openai_api_key: str = ""
     anthropic_api_key: str = ""
     google_api_key: str = ""
+
+    # Database connection
+    database_url: str = ""
+
+    # RAG embedding provider configuration
+    rag_embedding_provider: str = "local"  # local or remote
+    rag_local_backend: str = "onnx"  # onnx or torch
+    rag_onnx_provider: str = "auto"  # auto|cpu|cuda|coreml|directml|rocm
+    rag_embedding_model: str = "all-MiniLM-L6-v2"  # HuggingFace model name for local
+    rag_embedding_base_url: str = ""  # Optional base URL for remote provider
+    rag_embedding_remote_model: str = "text-embedding-3-small"  # Model name for remote
+    rag_embedding_remote_dimension: int = 0  # 0 = derive from model name
+
+    # Database pool configuration
+    rag_db_pool_min: int = 2
+    rag_db_pool_max: int = 10
+
+    # Docling pipeline configuration
+    rag_docling_ocr_enabled: bool = False
+    rag_docling_table_mode: str = "fast"  # fast or accurate
+
+    # Chunking configuration
+    rag_chunking_strategy: str = "hybrid"  # hybrid, hierarchical, or word
+    rag_chunk_max_tokens: int = 512
+    rag_chunk_overlap: int = 50
+
+    # Ingestion limits
+    rag_max_file_size_mb: int = 100
+
+    # Chunker tokenizer (defaults to embedding model for local, must be set for remote)
+    rag_chunker_tokenizer: str = ""  # Empty = use rag_embedding_model
+
+    @field_validator("rag_chunking_strategy")
+    @classmethod
+    def validate_chunking_strategy(cls, v: str) -> str:
+        allowed = {"hybrid", "hierarchical", "word"}
+        if v not in allowed:
+            raise ValueError(
+                f"rag_chunking_strategy must be one of {allowed}, got '{v}'"
+            )
+        return v
 
     model_config = {"env_prefix": "CHATPLATFORM_"}
 
