@@ -64,6 +64,10 @@ func (m *mockMCPStore) Delete(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
+func (m *mockMCPStore) GetToolsForConversation(ctx context.Context, modelID string, workspaceID *uuid.UUID) ([]Tool, map[string]ToolRouting, error) {
+	return []Tool{}, map[string]ToolRouting{}, nil
+}
+
 type mockChecker struct {
 	checkResult bool
 	checkErr    error

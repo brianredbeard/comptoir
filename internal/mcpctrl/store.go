@@ -152,7 +152,7 @@ func (s *Store) GetToolsForConversation(ctx context.Context, modelID string, wor
 				Parameters:  inputSchema,
 			},
 		})
-		routing[toolName] = ToolRouting{ServerID: serverID}
+		routing[toolName] = ToolRouting{ServerID: serverID, ServerName: serverName}
 	}
 
 	return tools, routing, rows.Err()

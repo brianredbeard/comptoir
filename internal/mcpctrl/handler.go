@@ -28,6 +28,7 @@ type StoreInterface interface {
 	List(ctx context.Context) ([]*models.MCPServerDefinition, error)
 	Update(ctx context.Context, def *models.MCPServerDefinition) error
 	Delete(ctx context.Context, id uuid.UUID) error
+	GetToolsForConversation(ctx context.Context, modelID string, workspaceID *uuid.UUID) ([]Tool, map[string]ToolRouting, error)
 }
 
 const configKeyMCPAllowedHosts = "mcp.allowed_hosts"
@@ -333,6 +334,55 @@ func (h *Handler) HandleSetAllowedHosts(w http.ResponseWriter, r *http.Request) 
 	api.WriteJSON(w, http.StatusOK, map[string]interface{}{"hosts": req.Hosts})
 }
 
+// HandleListAvailableTools returns tools available for the given workspace
+func (h *Handler) HandleListAvailableTools(w http.ResponseWriter, r *http.Request) {
+	workspaceIDStr := r.URL.Query().Get("workspace_id")
+	if workspaceIDStr == "" {
+		api.WriteError(w, http.StatusBadRequest, "WORKSPACE_ID_REQUIRED", "workspace_id query parameter is required")
+		return
+	}
+
+	workspaceID, err := uuid.Parse(workspaceIDStr)
+	if err != nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_WORKSPACE_ID", "invalid workspace_id format")
+		return
+	}
+
+	// Model ID is optional — not currently used for tool filtering but included for future per-model governance
+	modelID := r.URL.Query().Get("model_id")
+
+	tools, routing, err := h.store.GetToolsForConversation(r.Context(), modelID, &workspaceID)
+	if err != nil {
+		slog.Error("get tools for conversation failed", "error", err, "workspace_id", workspaceID)
+		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to get tools")
+		return
+	}
+
+	// Map internal Tool + ToolRouting → frontend AvailableTool DTO
+	type AvailableTool struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+		ServerName  string `json:"server_name"`
+	}
+
+	availableTools := make([]AvailableTool, 0, len(tools))
+	for _, t := range tools {
+		if t.Type == "function" {
+			serverName := ""
+			if r, ok := routing[t.Function.Name]; ok {
+				serverName = r.ServerName
+			}
+			availableTools = append(availableTools, AvailableTool{
+				Name:        t.Function.Name,
+				Description: t.Function.Description,
+				ServerName:  serverName,
+			})
+		}
+	}
+
+	api.WriteJSON(w, http.StatusOK, map[string]interface{}{"tools": availableTools})
+}
+
 // RegisterRoutes mounts MCP routes
 func (h *Handler) RegisterRoutes(r chi.Router) {
 	r.Post("/mcp/servers", h.HandleCreate)
@@ -341,6 +391,7 @@ func (h *Handler) RegisterRoutes(r chi.Router) {
 	r.Delete("/mcp/servers/{id}", h.HandleDelete)
 	r.Post("/mcp/servers/{id}/invoke", h.HandleInvoke)
 	r.Post("/mcp/servers/{id}/test", h.HandleTestConnection)
+	r.Get("/mcp/tools", h.HandleListAvailableTools)
 	r.Get("/mcp/config/allowed-hosts", h.HandleGetAllowedHosts)
 	r.Put("/mcp/config/allowed-hosts", h.HandleSetAllowedHosts)
 }
