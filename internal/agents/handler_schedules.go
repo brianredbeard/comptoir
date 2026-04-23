@@ -235,6 +235,10 @@ func (h *Handler) HandleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 
 	if err := h.store.UpdateSchedule(r.Context(), wsID, schedID, req.Name, req.CronExpr, req.Timezone, req.InputParams); err != nil {
 		slog.Error("update schedule failed", "error", err, "schedule_id", schedID)
+		if errors.Is(err, ErrNotFound) {
+			api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "schedule not found")
+			return
+		}
 		// Return helpful message for cron validation errors
 		if containsAny(err.Error(), []string{"cron", "parse"}) {
 			api.WriteError(w, http.StatusBadRequest, "INVALID_CRON", err.Error())
