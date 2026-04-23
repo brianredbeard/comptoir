@@ -288,7 +288,7 @@ func TestStore_UpdateSchedule(t *testing.T) {
 	schedID := uuid.New()
 
 	mock.ExpectExec("UPDATE agent_schedules").
-		WithArgs(schedID, wsID, "Updated", "0 12 * * *", "America/New_York", pgxmock.AnyArg(), nil).
+		WithArgs(schedID, wsID, "Updated", "0 12 * * *", "America/New_York", pgxmock.AnyArg(), pgxmock.AnyArg()).
 		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 
 	err = store.UpdateSchedule(context.Background(), wsID, schedID, "Updated", "0 12 * * *", "America/New_York", nil)

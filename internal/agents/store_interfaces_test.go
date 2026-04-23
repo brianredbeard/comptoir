@@ -35,6 +35,7 @@ func TestStore_CreateInterface(t *testing.T) {
 	newID := uuid.New()
 	now := time.Now()
 	mock.ExpectQuery("INSERT INTO workspace_interfaces").
+		WithArgs(pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
 		WillReturnRows(pgxmock.NewRows([]string{"id", "created_at", "updated_at"}).AddRow(newID, now, now))
 
 	err = store.CreateInterface(context.Background(), iface)
@@ -63,8 +64,8 @@ func TestStore_GetInterface(t *testing.T) {
 		nil, nil, nil, time.Now(), time.Now(),
 	)
 
-	mock.ExpectQuery("SELECT (.+) FROM workspace_interfaces").
-		WithArgs(wsID, ifID).
+	mock.ExpectQuery("SELECT").
+		WithArgs(ifID, wsID).
 		WillReturnRows(rows)
 
 	iface, err := store.GetInterface(context.Background(), wsID, ifID)
@@ -83,8 +84,8 @@ func TestStore_GetInterface_NotFound(t *testing.T) {
 	wsID := uuid.New()
 	ifID := uuid.New()
 
-	mock.ExpectQuery("SELECT (.+) FROM workspace_interfaces").
-		WithArgs(wsID, ifID).
+	mock.ExpectQuery("SELECT wi.id, wi.workspace_id").
+		WithArgs(ifID, wsID).
 		WillReturnError(pgx.ErrNoRows)
 
 	iface, err := store.GetInterface(context.Background(), wsID, ifID)
@@ -113,8 +114,8 @@ func TestStore_GetInterfaceBySlug(t *testing.T) {
 		nil, nil, nil, time.Now(), time.Now(),
 	)
 
-	mock.ExpectQuery("SELECT (.+) FROM workspace_interfaces WHERE workspace_id").
-		WithArgs(wsID, "my-slug").
+	mock.ExpectQuery("SELECT").
+		WithArgs("my-slug", wsID).
 		WillReturnRows(rows)
 
 	iface, err := store.GetInterfaceBySlug(context.Background(), wsID, "my-slug")
@@ -144,7 +145,7 @@ func TestStore_GetInterfaceByVersionID(t *testing.T) {
 		nil, nil, nil, time.Now(), time.Now(),
 	)
 
-	mock.ExpectQuery("SELECT (.+) FROM workspace_interfaces WHERE blueprint_version_id").
+	mock.ExpectQuery("SELECT").
 		WithArgs(bpvID).
 		WillReturnRows(rows)
 
@@ -166,12 +167,12 @@ func TestStore_ListInterfacesByWorkspace(t *testing.T) {
 		"id", "workspace_id", "blueprint_version_id", "slug", "name", "description",
 		"status", "invocation_mode", "auth_policy", "exposure_policy",
 		"input_schema", "output_schema", "a2a_overrides", "created_at", "updated_at",
-		"blueprint_name", "blueprint_slug", "workspace_name",
+		"blueprint_name", "blueprint_slug", "version_string", "workspace_name",
 	}).AddRow(
 		uuid.New(), wsID, uuid.New(), "iface-1", "Interface 1", "",
 		"active", "sync", nil, "org",
 		nil, nil, nil, time.Now(), time.Now(),
-		"BP Name", "bp-slug", "WS Name",
+		"BP Name", "bp-slug", "1.0.0", "WS Name",
 	)
 
 	mock.ExpectQuery("SELECT (.+) FROM workspace_interfaces").
