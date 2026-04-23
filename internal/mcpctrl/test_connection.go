@@ -30,10 +30,12 @@ type DiscoveredMCPTool struct {
 // jsonRPCRequest is a minimal JSON-RPC 2.0 request
 type jsonRPCRequest struct {
 	JSONRPC string      `json:"jsonrpc"`
-	ID      int         `json:"id"`
+	ID      *int        `json:"id,omitempty"` // nil = notification (no id field in JSON)
 	Method  string      `json:"method"`
 	Params  interface{} `json:"params,omitempty"`
 }
+
+func intPtr(i int) *int { return &i }
 
 // jsonRPCResponse is a minimal JSON-RPC 2.0 response
 type jsonRPCResponse struct {
@@ -108,7 +110,7 @@ func testSSEConnection(ctx context.Context, endpointURL string) (*TestConnection
 	// Step 2: POST initialize request (response comes via SSE stream)
 	fireJSONRPC(ctx, sessionURL, jsonRPCRequest{
 		JSONRPC: "2.0",
-		ID:      1,
+		ID:      intPtr(1),
 		Method:  "initialize",
 		Params: map[string]interface{}{
 			"protocolVersion": "2024-11-05",
@@ -137,7 +139,7 @@ func testSSEConnection(ctx context.Context, endpointURL string) (*TestConnection
 	// Step 4: POST tools/list
 	fireJSONRPC(ctx, sessionURL, jsonRPCRequest{
 		JSONRPC: "2.0",
-		ID:      2,
+		ID:      intPtr(2),
 		Method:  "tools/list",
 	})
 
@@ -166,7 +168,7 @@ func testStreamableHTTPConnection(ctx context.Context, endpointURL string) (*Tes
 	// Streamable HTTP uses POST directly to the endpoint URL
 	initResp, err := sendJSONRPC(ctx, endpointURL, jsonRPCRequest{
 		JSONRPC: "2.0",
-		ID:      1,
+		ID:      intPtr(1),
 		Method:  "initialize",
 		Params: map[string]interface{}{
 			"protocolVersion": "2024-11-05",
@@ -189,7 +191,7 @@ func testStreamableHTTPConnection(ctx context.Context, endpointURL string) (*Tes
 	// List tools
 	toolsResp, err := sendJSONRPC(ctx, endpointURL, jsonRPCRequest{
 		JSONRPC: "2.0",
-		ID:      2,
+		ID:      intPtr(2),
 		Method:  "tools/list",
 	})
 	if err != nil {
