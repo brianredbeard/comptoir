@@ -132,7 +132,7 @@ func (m *mockWorkspaceStore) Delete(ctx context.Context, id uuid.UUID) error {
 	return m.deleteErr
 }
 
-func (m *mockWorkspaceStore) Update(ctx context.Context, id uuid.UUID, name, description string) error {
+func (m *mockWorkspaceStore) Update(ctx context.Context, id uuid.UUID, name, description string, costCenter *string) error {
 	return m.updateErr
 }
 
