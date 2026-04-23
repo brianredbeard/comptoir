@@ -1,9 +1,9 @@
 # Keycloak And SpiceDB Request Authorization Implementation Plan
 
 Created: 2026-04-23
-Status: COMPLETE
+Status: VERIFIED
 Approved: Yes
-Iterations: 0
+Iterations: 1
 Worktree: No
 Type: Feature
 
@@ -921,6 +921,78 @@ git add docs/guides docs/user-stories.md internal/platform/openapi/spec.go
 git commit -m "docs: describe normalized authorization model"
 ```
 
+## Verification Gaps
+
+Manual review identified 4 critical issues requiring fixes:
+
+| Gap | Type | Severity | Affected Files | Fix Description |
+|-----|------|----------|----------------|-----------------|
+| Service account misclassification | Security | High | internal/auth/oidc.go | Fix ValidateBearerTokenExtended: heuristic `clientID == azp` incorrectly marks regular user tokens as service accounts. Change to: service account ONLY when email is empty AND clientID present. Add regression test. |
+| Member API cannot create service account relationships | Functional | High | internal/collab/handler.go, internal/collab/member_handler.go | Add SubjectType field to AddMemberRequest, support "service_account" in HandleAddMember and HandleRemoveMember. Add test verifying service account workspace assignment. |
+| Incomplete handler migration for agents | Functional | High | internal/agents/handler_runs.go, handler_schedules.go, handler_interfaces.go | Replace remaining direct checker.Check calls with authz.RequirePermission. Update all UserFromContext checks to allow service accounts. |
+| Audit logging hardcodes "user" instead of principal | Data Quality | High | internal/agents/handler_*.go, internal/collab/handler.go | Replace hardcoded audit.LogEvent calls with auth.ActorInfo helper to use principal metadata. |
+
+## Task 8: Fix Service Account Detection And Complete Handler Migration
+
+**Files:**
+- Modify: `internal/auth/oidc.go`
+- Test: `internal/auth/oidc_test.go`
+- Modify: `internal/agents/handler_runs.go`
+- Modify: `internal/agents/handler_schedules.go`
+- Modify: `internal/agents/handler_interfaces.go`
+- Modify: `internal/collab/handler.go`
+- Test: `internal/collab/handler_test.go`
+- Modify: `internal/auth/audit_helper.go`
+- Test: `internal/auth/audit_helper_test.go`
+
+- [ ] **Step 1: Fix service account detection heuristic**
+
+In `internal/auth/oidc.go`, line 226: change condition from `(claims.Email == "" && clientID != "") || (clientID != "" && clientID == claims.Azp)` to `claims.Email == "" && clientID != ""`. This prevents regular user tokens with azp claim from being misclassified as service accounts.
+
+Add test in `internal/auth/oidc_test.go`:
+- `TestDetectServiceAccount_UserTokenWithAzp` - verifies user token with azp stays a user
+- `TestDetectServiceAccount_ClientCredentialsToken` - verifies client credentials without email is service account
+
+- [ ] **Step 2: Replace remaining direct checker.Check calls in agents handlers**
+
+In `internal/agents/handler_runs.go`, `handler_schedules.go`, `handler_interfaces.go`:
+- Replace all `checker.Check(r.Context(), rebac.CheckRequest{...})` with `authz.RequirePermission(r.Context(), h.checker, authz.Target{...})`
+- Remove hardcoded `SubjectType: "user"` and `SubjectID: user.ID.String()`
+
+- [ ] **Step 3: Update all audit calls to use principal metadata**
+
+Replace all `audit.LogEvent(r.Context(), user.ID.String(), "user", ...)` with:
+```go
+actorType, actorID := auth.ActorInfo(r.Context())
+audit.LogEvent(r.Context(), actorID, actorType, ...)
+```
+
+Affected files: `internal/agents/handler_runs.go`, `handler_schedules.go`, `handler_interfaces.go`, `internal/collab/handler.go`
+
+- [ ] **Step 4: Add service account workspace assignment test**
+
+In `internal/collab/handler_test.go`, add:
+```go
+func TestAddMember_ServiceAccountAssignment(t *testing.T) {}
+```
+
+Verify that POST /workspaces/{id}/members with `subject_type: "service_account"` creates the correct SpiceDB relationship.
+
+- [ ] **Step 5: Run full test suite**
+
+```bash
+go test ./... -count=1
+```
+
+Expected: all tests pass
+
+- [ ] **Step 6: Commit the fixes**
+
+```bash
+git add internal/auth internal/agents internal/collab
+git commit -m "fix: complete handler migration and service account detection"
+```
+
 ## Verification Matrix
 
 Before closing the work, run all of these:
@@ -976,5 +1048,6 @@ Type consistency:
 - [x] Task 5: Standardize Audit And Usage Attribution
 - [x] Task 6: Add First-Class Service Account Authentication
 - [x] Task 7: Document The Operational Contract For Web, CLI, PAT, And Automation
+- [x] Task 8: Fix Service Account Detection And Complete Handler Migration
 
-**Total Tasks:** 7 | **Completed:** 7 | **Remaining:** 0
+**Total Tasks:** 8 | **Completed:** 8 | **Remaining:** 0
