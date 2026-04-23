@@ -1,0 +1,3 @@
+-- NOTE: PostgreSQL cannot remove enum values with ALTER TYPE.
+-- The 'queued', 'failed', and 'unavailable' values will remain in the enum.
+-- The down migration in 000030 will revert documents back to 'pending'/'error'.
