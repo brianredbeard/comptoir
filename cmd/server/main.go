@@ -427,6 +427,11 @@ func run(logger *slog.Logger) error {
 				agentStore := agents.NewStore(rt.DB.Pool.Pool)
 				agentHandler := agents.NewHandler(agentStore, rt.AuthzChecker)
 				agentHandler.RegisterRoutes(r)
+
+				// Start background scheduler
+				agentScheduler := agents.NewScheduler(agentStore, 60*time.Second)
+				agentScheduler.Start(ctx)
+				defer agentScheduler.Stop()
 			}
 
 			// Prompts (available in all modes)
@@ -495,6 +500,12 @@ func run(logger *slog.Logger) error {
 
 	// Serve uploaded files BEFORE the SPA wildcard catch-all
 	r.Handle("/public/uploads/*", http.StripPrefix("/public/uploads", uploads.Handler(cfg.Upload.Dir)))
+
+	// A2A Agent Card discovery (public, no auth required) - BEFORE SPA catch-all
+	if rt.DB.Pool != nil {
+		agentStoreForDiscovery := agents.NewStore(rt.DB.Pool.Pool)
+		r.Get("/.well-known/agent-card.json", agents.HandleAgentCardDiscovery(agentStoreForDiscovery))
+	}
 
 	// Serve embedded React frontend for non-API paths
 	r.Handle("/*", assets.Handler())

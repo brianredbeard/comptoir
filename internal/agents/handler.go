@@ -41,6 +41,41 @@ type StoreInterface interface {
 	UpdateInstall(ctx context.Context, workspaceID, id uuid.UUID, displayName, status, updateChannel string, overrides []byte) error
 	UpdateInstallVersion(ctx context.Context, workspaceID, id, newVersionID uuid.UUID) error
 	DeleteInstall(ctx context.Context, workspaceID, id uuid.UUID) error
+
+	// Interface methods
+	CreateInterface(ctx context.Context, iface *models.WorkspaceInterface) error
+	GetInterface(ctx context.Context, workspaceID, id uuid.UUID) (*models.WorkspaceInterface, error)
+	GetInterfaceBySlug(ctx context.Context, workspaceID uuid.UUID, slug string) (*models.WorkspaceInterface, error)
+	GetInterfaceByVersionID(ctx context.Context, versionID uuid.UUID) (*models.WorkspaceInterface, error)
+	ListInterfacesByWorkspace(ctx context.Context, workspaceID uuid.UUID) ([]*models.WorkspaceInterface, error)
+	UpdateInterface(ctx context.Context, workspaceID, id uuid.UUID, name, description, status, invocationMode, exposurePolicy string, authPolicy, inputSchema, outputSchema, a2aOverrides []byte) error
+	DeleteInterface(ctx context.Context, workspaceID, id uuid.UUID) error
+	ListCatalogInterfaces(ctx context.Context, userWorkspaceIDs []uuid.UUID) ([]*models.WorkspaceInterface, error)
+	ListPublicInterfaces(ctx context.Context) ([]*models.WorkspaceInterface, error)
+
+	// Run methods
+	CreateRun(ctx context.Context, run *models.AgentRun) error
+	GetRun(ctx context.Context, workspaceID, id uuid.UUID) (*models.AgentRun, error)
+	ListRunsByWorkspace(ctx context.Context, workspaceID uuid.UUID, installID *uuid.UUID, status string) ([]*models.AgentRun, error)
+	StartRun(ctx context.Context, workspaceID, id uuid.UUID) error
+	CompleteRun(ctx context.Context, workspaceID, id uuid.UUID, artifacts json.RawMessage) error
+	FailRun(ctx context.Context, workspaceID, id uuid.UUID, errorMessage string) error
+	CancelRun(ctx context.Context, workspaceID, id uuid.UUID) error
+
+	// Schedule methods
+	CreateSchedule(ctx context.Context, schedule *models.AgentSchedule) error
+	GetSchedule(ctx context.Context, workspaceID, id uuid.UUID) (*models.AgentSchedule, error)
+	ListSchedulesByWorkspace(ctx context.Context, workspaceID uuid.UUID, installID *uuid.UUID) ([]*models.AgentSchedule, error)
+	UpdateSchedule(ctx context.Context, workspaceID, id uuid.UUID, name, cronExpr, timezone string, inputParams []byte) error
+	DeleteSchedule(ctx context.Context, workspaceID, id uuid.UUID) error
+	EnableSchedule(ctx context.Context, workspaceID, id uuid.UUID) error
+	DisableSchedule(ctx context.Context, workspaceID, id uuid.UUID) error
+	GetDueSchedules(ctx context.Context) ([]*models.AgentSchedule, error)
+	ClaimAndCreateRun(ctx context.Context, schedule *models.AgentSchedule) (*models.AgentRun, error)
+
+	// Directory methods
+	ListDirectoryEntries(ctx context.Context, query string, visibility string, workspaceID *uuid.UUID) ([]*models.DirectoryEntry, error)
+	GetDirectoryEntry(ctx context.Context, blueprintID uuid.UUID) (*models.DirectoryEntry, error)
 }
 
 type Handler struct {
@@ -790,4 +825,34 @@ func (h *Handler) RegisterRoutes(r chi.Router) {
 		r.Delete("/{id}", h.HandleDeleteInstall)
 		r.Put("/{id}/version", h.HandleUpdateInstallVersion)
 	})
+	r.Route("/workspaces/{wsId}/interfaces", func(r chi.Router) {
+		r.Post("/", h.HandleCreateInterface)
+		r.Get("/", h.HandleListInterfaces)
+		r.Get("/{id}", h.HandleGetInterface)
+		r.Put("/{id}", h.HandleUpdateInterface)
+		r.Delete("/{id}", h.HandleDeleteInterface)
+	})
+	r.Route("/workspaces/{wsId}/runs", func(r chi.Router) {
+		r.Post("/", h.HandleCreateRun)
+		r.Get("/", h.HandleListRuns)
+		r.Get("/{id}", h.HandleGetRun)
+		r.Post("/{id}/start", h.HandleStartRun)
+		r.Post("/{id}/complete", h.HandleCompleteRun)
+		r.Post("/{id}/fail", h.HandleFailRun)
+		r.Post("/{id}/cancel", h.HandleCancelRun)
+	})
+	r.Route("/workspaces/{wsId}/schedules", func(r chi.Router) {
+		r.Post("/", h.HandleCreateSchedule)
+		r.Get("/", h.HandleListSchedules)
+		r.Get("/{id}", h.HandleGetSchedule)
+		r.Put("/{id}", h.HandleUpdateSchedule)
+		r.Delete("/{id}", h.HandleDeleteSchedule)
+		r.Post("/{id}/enable", h.HandleEnableSchedule)
+		r.Post("/{id}/disable", h.HandleDisableSchedule)
+	})
+	r.Route("/directory/blueprints", func(r chi.Router) {
+		r.Get("/", h.HandleListDirectory)
+		r.Get("/{id}", h.HandleGetDirectoryEntry)
+	})
+	r.Get("/catalog/agents", h.HandleCatalog)
 }

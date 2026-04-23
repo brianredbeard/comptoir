@@ -79,6 +79,90 @@ func (m *mockStore) UpdateInstallVersion(ctx context.Context, workspaceID, id, n
 func (m *mockStore) DeleteInstall(ctx context.Context, workspaceID, id uuid.UUID) error {
 	return nil
 }
+func (m *mockStore) CreateInterface(ctx context.Context, iface *models.WorkspaceInterface) error {
+	iface.ID = uuid.New()
+	return nil
+}
+func (m *mockStore) GetInterface(ctx context.Context, workspaceID, id uuid.UUID) (*models.WorkspaceInterface, error) {
+	return nil, nil
+}
+func (m *mockStore) GetInterfaceBySlug(ctx context.Context, workspaceID uuid.UUID, slug string) (*models.WorkspaceInterface, error) {
+	return nil, nil
+}
+func (m *mockStore) GetInterfaceByVersionID(ctx context.Context, versionID uuid.UUID) (*models.WorkspaceInterface, error) {
+	return nil, nil
+}
+func (m *mockStore) ListInterfacesByWorkspace(ctx context.Context, workspaceID uuid.UUID) ([]*models.WorkspaceInterface, error) {
+	return []*models.WorkspaceInterface{}, nil
+}
+func (m *mockStore) UpdateInterface(ctx context.Context, workspaceID, id uuid.UUID, name, description, status, invocationMode, exposurePolicy string, authPolicy, inputSchema, outputSchema, a2aOverrides []byte) error {
+	return nil
+}
+func (m *mockStore) DeleteInterface(ctx context.Context, workspaceID, id uuid.UUID) error {
+	return nil
+}
+func (m *mockStore) ListCatalogInterfaces(ctx context.Context, userWorkspaceIDs []uuid.UUID) ([]*models.WorkspaceInterface, error) {
+	return []*models.WorkspaceInterface{}, nil
+}
+func (m *mockStore) ListPublicInterfaces(ctx context.Context) ([]*models.WorkspaceInterface, error) {
+	return []*models.WorkspaceInterface{}, nil
+}
+func (m *mockStore) CreateRun(ctx context.Context, run *models.AgentRun) error {
+	run.ID = uuid.New()
+	return nil
+}
+func (m *mockStore) GetRun(ctx context.Context, workspaceID, id uuid.UUID) (*models.AgentRun, error) {
+	return nil, nil
+}
+func (m *mockStore) ListRunsByWorkspace(ctx context.Context, workspaceID uuid.UUID, installID *uuid.UUID, status string) ([]*models.AgentRun, error) {
+	return []*models.AgentRun{}, nil
+}
+func (m *mockStore) StartRun(ctx context.Context, workspaceID, id uuid.UUID) error {
+	return nil
+}
+func (m *mockStore) CompleteRun(ctx context.Context, workspaceID, id uuid.UUID, artifacts json.RawMessage) error {
+	return nil
+}
+func (m *mockStore) FailRun(ctx context.Context, workspaceID, id uuid.UUID, errorMessage string) error {
+	return nil
+}
+func (m *mockStore) CancelRun(ctx context.Context, workspaceID, id uuid.UUID) error {
+	return nil
+}
+func (m *mockStore) CreateSchedule(ctx context.Context, schedule *models.AgentSchedule) error {
+	schedule.ID = uuid.New()
+	return nil
+}
+func (m *mockStore) GetSchedule(ctx context.Context, workspaceID, id uuid.UUID) (*models.AgentSchedule, error) {
+	return nil, nil
+}
+func (m *mockStore) ListSchedulesByWorkspace(ctx context.Context, workspaceID uuid.UUID, installID *uuid.UUID) ([]*models.AgentSchedule, error) {
+	return []*models.AgentSchedule{}, nil
+}
+func (m *mockStore) UpdateSchedule(ctx context.Context, workspaceID, id uuid.UUID, name, cronExpr, timezone string, inputParams []byte) error {
+	return nil
+}
+func (m *mockStore) DeleteSchedule(ctx context.Context, workspaceID, id uuid.UUID) error {
+	return nil
+}
+func (m *mockStore) EnableSchedule(ctx context.Context, workspaceID, id uuid.UUID) error {
+	return nil
+}
+func (m *mockStore) DisableSchedule(ctx context.Context, workspaceID, id uuid.UUID) error {
+	return nil
+}
+func (m *mockStore) GetDueSchedules(ctx context.Context) ([]*models.AgentSchedule, error) {
+	return []*models.AgentSchedule{}, nil
+}
+func (m *mockStore) ClaimAndCreateRun(ctx context.Context, schedule *models.AgentSchedule) (*models.AgentRun, error) {
+	return nil, nil
+}
+func (m *mockStore) ListDirectoryEntries(ctx context.Context, query string, visibility string, workspaceID *uuid.UUID) ([]*models.DirectoryEntry, error) {
+	return []*models.DirectoryEntry{}, nil
+}
+func (m *mockStore) GetDirectoryEntry(ctx context.Context, blueprintID uuid.UUID) (*models.DirectoryEntry, error) {
+	return nil, nil
+}
 
 type mockCheckerForbidden struct{}
 
