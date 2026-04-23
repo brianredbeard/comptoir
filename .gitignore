@@ -46,3 +46,4 @@ chatplatform.log
 # Uploads
 data/uploads/
 web/coverage/
+.worktrees/
