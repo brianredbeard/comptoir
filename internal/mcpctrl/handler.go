@@ -8,11 +8,18 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/redhat/chatplatform/internal/admin"
 	"github.com/redhat/chatplatform/internal/auth"
 	"github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/pkg/api"
 	"github.com/redhat/chatplatform/pkg/models"
 )
+
+// ConfigStoreInterface abstracts the admin config store for dynamic allowed hosts
+type ConfigStoreInterface interface {
+	Get(ctx context.Context, key string) (*admin.SystemConfig, error)
+	Set(ctx context.Context, key string, value json.RawMessage, updatedBy uuid.UUID) error
+}
 
 // StoreInterface defines MCP store methods
 type StoreInterface interface {
@@ -23,16 +30,49 @@ type StoreInterface interface {
 	Delete(ctx context.Context, id uuid.UUID) error
 }
 
+const configKeyMCPAllowedHosts = "mcp.allowed_hosts"
+
 // Handler handles MCP server endpoints
 type Handler struct {
-	store   StoreInterface
-	checker rebac.Checker
-	proxy   ProxyConfig
+	store       StoreInterface
+	checker     rebac.Checker
+	proxy       ProxyConfig
+	configStore ConfigStoreInterface
 }
 
 // NewHandler creates a new MCP handler
 func NewHandler(store StoreInterface, checker rebac.Checker) *Handler {
 	return &Handler{store: store, checker: checker, proxy: DefaultProxyConfig()}
+}
+
+// WithAllowedHosts sets static allowed hosts (from env var)
+func (h *Handler) WithAllowedHosts(hosts []string) *Handler {
+	h.proxy.AllowedHosts = hosts
+	return h
+}
+
+// WithConfigStore sets the config store for dynamic allowed hosts
+func (h *Handler) WithConfigStore(cs ConfigStoreInterface) *Handler {
+	h.configStore = cs
+	return h
+}
+
+// mergedAllowedHosts returns the union of static (env) and dynamic (DB) allowed hosts
+func (h *Handler) mergedAllowedHosts(ctx context.Context) []string {
+	hosts := make([]string, len(h.proxy.AllowedHosts))
+	copy(hosts, h.proxy.AllowedHosts)
+
+	if h.configStore != nil {
+		cfg, err := h.configStore.Get(ctx, configKeyMCPAllowedHosts)
+		if err == nil && cfg != nil {
+			var dynamic []string
+			if err := json.Unmarshal(cfg.Value, &dynamic); err == nil {
+				hosts = append(hosts, dynamic...)
+			}
+		}
+	}
+
+	return hosts
 }
 
 // HandleCreate creates a new MCP server definition
@@ -191,10 +231,106 @@ func (h *Handler) HandleInvoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := ProxyRequest(w, r, def.EndpointURL, user.ID.String(), h.proxy); err != nil {
+	// Use merged allowed hosts for SSRF check
+	proxyCfg := h.proxy
+	proxyCfg.AllowedHosts = h.mergedAllowedHosts(r.Context())
+
+	if err := ProxyRequest(w, r, def.EndpointURL, user.ID.String(), proxyCfg); err != nil {
 		slog.Error("mcp proxy failed", "server", def.Name, "error", err)
 		api.WriteError(w, http.StatusBadGateway, "PROXY_ERROR", err.Error())
 	}
+}
+
+// HandleTestConnection tests connectivity to an MCP server via SSE handshake
+func (h *Handler) HandleTestConnection(w http.ResponseWriter, r *http.Request) {
+	user := auth.UserFromContext(r.Context())
+	if user == nil {
+		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
+		return
+	}
+
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_ID", "invalid server ID")
+		return
+	}
+
+	def, err := h.store.GetByID(r.Context(), id)
+	if err != nil || def == nil {
+		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "MCP server not found")
+		return
+	}
+
+	if def.EndpointURL == "" {
+		api.WriteError(w, http.StatusBadRequest, "NO_ENDPOINT", "MCP server has no endpoint configured")
+		return
+	}
+
+	allowedHosts := h.mergedAllowedHosts(r.Context())
+	result, err := TestMCPConnection(r.Context(), def.EndpointURL, def.Transport, allowedHosts)
+	if err != nil {
+		slog.Error("mcp test connection failed", "server", def.Name, "error", err)
+		api.WriteError(w, http.StatusBadGateway, "CONNECTION_FAILED", err.Error())
+		return
+	}
+
+	api.WriteJSON(w, http.StatusOK, result)
+}
+
+// HandleGetAllowedHosts returns the current MCP allowed hosts config
+func (h *Handler) HandleGetAllowedHosts(w http.ResponseWriter, r *http.Request) {
+	// Static hosts from env
+	envHosts := h.proxy.AllowedHosts
+
+	// Dynamic hosts from config store
+	var dynamicHosts []string
+	if h.configStore != nil {
+		cfg, err := h.configStore.Get(r.Context(), configKeyMCPAllowedHosts)
+		if err == nil && cfg != nil {
+			json.Unmarshal(cfg.Value, &dynamicHosts)
+		}
+	}
+
+	api.WriteJSON(w, http.StatusOK, map[string]interface{}{
+		"env_hosts":     envHosts,
+		"dynamic_hosts": dynamicHosts,
+	})
+}
+
+// HandleSetAllowedHosts updates the dynamic MCP allowed hosts
+func (h *Handler) HandleSetAllowedHosts(w http.ResponseWriter, r *http.Request) {
+	user := auth.UserFromContext(r.Context())
+	if user == nil {
+		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
+		return
+	}
+
+	if h.configStore == nil {
+		api.WriteError(w, http.StatusServiceUnavailable, "NO_CONFIG_STORE", "config store not available")
+		return
+	}
+
+	var req struct {
+		Hosts []string `json:"hosts"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_BODY", "invalid request body")
+		return
+	}
+
+	value, err := json.Marshal(req.Hosts)
+	if err != nil {
+		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to serialize hosts")
+		return
+	}
+
+	if err := h.configStore.Set(r.Context(), configKeyMCPAllowedHosts, value, user.ID); err != nil {
+		slog.Error("set mcp allowed hosts failed", "error", err)
+		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to save allowed hosts")
+		return
+	}
+
+	api.WriteJSON(w, http.StatusOK, map[string]interface{}{"hosts": req.Hosts})
 }
 
 // RegisterRoutes mounts MCP routes
@@ -204,4 +340,7 @@ func (h *Handler) RegisterRoutes(r chi.Router) {
 	r.Get("/mcp/servers/{id}", h.HandleGet)
 	r.Delete("/mcp/servers/{id}", h.HandleDelete)
 	r.Post("/mcp/servers/{id}/invoke", h.HandleInvoke)
+	r.Post("/mcp/servers/{id}/test", h.HandleTestConnection)
+	r.Get("/mcp/config/allowed-hosts", h.HandleGetAllowedHosts)
+	r.Put("/mcp/config/allowed-hosts", h.HandleSetAllowedHosts)
 }

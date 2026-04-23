@@ -61,4 +61,13 @@ export const mcpApi = {
   listTools: (id: string): Promise<MCPTool[]> =>
     requestJson<{ tools: MCPTool[] | null }>(`/mcp/servers/${id}/tools`)
       .then(r => r.tools ?? []),
+
+  getAllowedHosts: (): Promise<{ env_hosts: string[]; dynamic_hosts: string[] }> =>
+    requestJson<{ env_hosts: string[]; dynamic_hosts: string[] }>('/mcp/config/allowed-hosts'),
+
+  setAllowedHosts: (hosts: string[]): Promise<void> =>
+    requestVoid('/mcp/config/allowed-hosts', {
+      method: 'PUT',
+      body: JSON.stringify({ hosts }),
+    }),
 };

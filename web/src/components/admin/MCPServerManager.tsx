@@ -33,6 +33,10 @@ export function MCPServerManager() {
   const [newServer, setNewServer] = useState({ name: '', endpoint_url: '', transport: 'streamable_http' });
   const [transportOpen, setTransportOpen] = useState(false);
 
+  const [envHosts, setEnvHosts] = useState<string[]>([]);
+  const [dynamicHosts, setDynamicHosts] = useState<string[]>([]);
+  const [newHost, setNewHost] = useState('');
+
   const loadServers = async () => {
     try {
       const data = await mcpApi.listServers();
@@ -44,8 +48,19 @@ export function MCPServerManager() {
     }
   };
 
+  const loadAllowedHosts = async () => {
+    try {
+      const data = await mcpApi.getAllowedHosts();
+      setEnvHosts(data.env_hosts ?? []);
+      setDynamicHosts(data.dynamic_hosts ?? []);
+    } catch {
+      // Config endpoint may not be available
+    }
+  };
+
   useEffect(() => {
     loadServers();
+    loadAllowedHosts();
   }, []);
 
   const handleToggle = async (serverId: string) => {
@@ -189,6 +204,62 @@ export function MCPServerManager() {
       </DataList>
 
       {servers.length === 0 && <div style={{ textAlign: 'center', padding: '2rem', color: '#999' }}>No MCP servers configured</div>}
+
+      <div style={{ marginTop: '2rem', padding: '1rem', border: '1px solid #ddd', borderRadius: '4px' }}>
+        <h4 style={{ marginBottom: '0.5rem' }}>Allowed Internal Hosts</h4>
+        <p style={{ fontSize: '0.85em', color: '#6a6e73', marginBottom: '0.75rem' }}>
+          MCP servers on private networks (RFC 1918) are blocked by default. Add hostnames here to allow connections.
+        </p>
+
+        {envHosts.length > 0 && (
+          <div style={{ marginBottom: '0.5rem' }}>
+            <span style={{ fontSize: '0.85em', color: '#6a6e73' }}>From environment: </span>
+            {envHosts.map(h => <Label key={h} style={{ marginRight: '0.25rem' }}>{h}</Label>)}
+          </div>
+        )}
+
+        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', marginBottom: '0.5rem' }}>
+          {dynamicHosts.map(host => (
+            <Label
+              key={host}
+              onClose={() => {
+                const updated = dynamicHosts.filter(h => h !== host);
+                setDynamicHosts(updated);
+                mcpApi.setAllowedHosts(updated).then(() => addAlert('success', `Removed ${host}`)).catch(() => addAlert('danger', 'Failed to update'));
+              }}
+            >
+              {host}
+            </Label>
+          ))}
+        </div>
+
+        <div style={{ display: 'flex', gap: '0.5rem' }}>
+          <TextInput
+            value={newHost}
+            onChange={(_, val) => setNewHost(val)}
+            placeholder="hostname or IP (e.g. berstuk.lan)"
+            style={{ maxWidth: '300px' }}
+          />
+          <Button
+            variant="secondary"
+            size="sm"
+            isDisabled={!newHost.trim()}
+            onClick={async () => {
+              const updated = [...dynamicHosts, newHost.trim()];
+              try {
+                await mcpApi.setAllowedHosts(updated);
+                setDynamicHosts(updated);
+                setNewHost('');
+                addAlert('success', `Added ${newHost.trim()} to allowed hosts`);
+              } catch {
+                addAlert('danger', 'Failed to add host');
+              }
+            }}
+          >
+            Add Host
+          </Button>
+        </div>
+      </div>
     </div>
   );
 }

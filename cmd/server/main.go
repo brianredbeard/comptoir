@@ -398,7 +398,10 @@ func run(logger *slog.Logger) error {
 			// MCP server management (STANDARD/SCALED only)
 			if capabilities.MCPGovernance && rt.DB.Pool != nil {
 				mcpStore := mcpctrl.NewStore(rt.DB.Pool.Pool)
-				mcpHandler := mcpctrl.NewHandler(mcpStore, rt.AuthzChecker)
+				mcpConfigStore := admin.NewConfigStore(rt.DB.Pool.Pool)
+				mcpHandler := mcpctrl.NewHandler(mcpStore, rt.AuthzChecker).
+					WithAllowedHosts(cfg.MCPAllowedHosts).
+					WithConfigStore(mcpConfigStore)
 				mcpHandler.RegisterRoutes(r)
 			}
 

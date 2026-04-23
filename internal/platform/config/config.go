@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 )
 
 // Config holds all application configuration
@@ -18,8 +19,9 @@ type Config struct {
 	Vault       VaultConfig
 	OTLP        OTLPConfig
 	RAG         RAGConfig
-	Upload      UploadConfig
-	ListenAddr  string
+	Upload          UploadConfig
+	ListenAddr      string
+	MCPAllowedHosts []string // hostnames allowed to bypass SSRF check for MCP proxying
 }
 
 // ProvidersConfig defines runtime provider selections
@@ -142,7 +144,8 @@ func Load() (*Config, error) {
 		Upload: UploadConfig{
 			Dir: getEnvOrDefault("CHATPLATFORM_UPLOAD_DIR", "data/uploads/"),
 		},
-		ListenAddr: getEnvOrDefault("CHATPLATFORM_LISTEN_ADDR", ":8080"),
+		ListenAddr:      getEnvOrDefault("CHATPLATFORM_LISTEN_ADDR", ":8080"),
+		MCPAllowedHosts: parseCommaSeparated(os.Getenv("CHATPLATFORM_MCP_ALLOWED_HOSTS")),
 	}
 
 	return cfg, nil
@@ -192,4 +195,18 @@ func getEnvOrDefault(key, defaultValue string) string {
 		return v
 	}
 	return defaultValue
+}
+
+func parseCommaSeparated(s string) []string {
+	if s == "" {
+		return nil
+	}
+	var result []string
+	for _, part := range strings.Split(s, ",") {
+		trimmed := strings.TrimSpace(part)
+		if trimmed != "" {
+			result = append(result, trimmed)
+		}
+	}
+	return result
 }
