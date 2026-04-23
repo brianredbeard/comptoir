@@ -105,24 +105,22 @@ func (h *Handler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 
 	audit.LogEvent(r.Context(), user.ID.String(), "user", "conversation.create", "conversation", conv.ID.String())
 
-	// Write owner relationship to SpiceDB
-	if h.checker != nil {
-		if err := h.checker.WriteRelationships(r.Context(), []rebac.RelationshipUpdate{
-			{
-				Operation:    rebac.RelationshipCreate,
-				ResourceType: "conversation",
-				ResourceID:   conv.ID.String(),
-				Relation:     "owner",
-				SubjectType:  "user",
-				SubjectID:    user.ID.String(),
-			},
-		}); err != nil {
-			// SpiceDB write failed — delete the DB record to prevent orphan
-			slog.Error("SpiceDB write failed, rolling back DB insert", "error", err)
-			h.store.DeleteByID(r.Context(), conv.ID)
-			api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to set permissions")
-			return
-		}
+	// Write owner relationship to authz provider
+	if err := h.checker.WriteRelationships(r.Context(), []rebac.RelationshipUpdate{
+		{
+			Operation:    rebac.RelationshipCreate,
+			ResourceType: "conversation",
+			ResourceID:   conv.ID.String(),
+			Relation:     "owner",
+			SubjectType:  "user",
+			SubjectID:    user.ID.String(),
+		},
+	}); err != nil {
+		// Authz write failed — delete the DB record to prevent orphan
+		slog.Error("authz write failed, rolling back DB insert", "error", err)
+		h.store.DeleteByID(r.Context(), conv.ID)
+		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to set permissions")
+		return
 	}
 
 	api.WriteJSON(w, http.StatusCreated, conv)
@@ -142,24 +140,22 @@ func (h *Handler) HandleGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// ReBAC check before DB access
-	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "conversation",
-			ResourceID:   id.String(),
-			Permission:   "view",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil {
-			slog.Error("ReBAC check failed", "error", err)
-			api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "permission check failed")
-			return
-		}
-		if !allowed {
-			api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "conversation not found")
-			return
-		}
+	// Authorization check before DB access
+	allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
+		ResourceType: "conversation",
+		ResourceID:   id.String(),
+		Permission:   "view",
+		SubjectType:  "user",
+		SubjectID:    user.ID.String(),
+	})
+	if err != nil {
+		slog.Error("authz check failed", "error", err)
+		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "permission check failed")
+		return
+	}
+	if !allowed {
+		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "conversation not found")
+		return
 	}
 
 	conv, err := h.store.GetByID(r.Context(), id)
@@ -186,49 +182,43 @@ func (h *Handler) HandleList(w http.ResponseWriter, r *http.Request) {
 
 	limit := int32(50)
 
-	if h.checker != nil {
-		// Use SpiceDB LookupResources with server-side pagination
-		result, err := h.checker.LookupResources(r.Context(), rebac.LookupRequest{
-			ResourceType: "conversation",
-			Permission:   "view",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-			Limit:        limit,
-		})
+	// Use authz LookupResources with server-side pagination
+	result, err := h.checker.LookupResources(r.Context(), rebac.LookupRequest{
+		ResourceType: "conversation",
+		Permission:   "view",
+		SubjectType:  "user",
+		SubjectID:    user.ID.String(),
+		Limit:        limit,
+	})
+	if err != nil {
+		slog.Error("authz lookup failed", "error", err)
+		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to list conversations")
+		return
+	}
+
+	// Empty result signals "no authz filtering" (LOCAL mode) — use DB owner_id query
+	if len(result.ResourceIDs) == 0 {
+		convs, err := h.store.List(r.Context(), user.ID, nil, int(limit))
 		if err != nil {
-			slog.Error("ReBAC lookup failed", "error", err)
+			slog.Error("list conversations failed", "error", err)
 			api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to list conversations")
 			return
 		}
-
-		if len(result.ResourceIDs) == 0 {
-			api.WriteJSON(w, http.StatusOK, map[string]interface{}{"conversations": []interface{}{}})
-			return
-		}
-
-		// Convert string IDs to UUIDs
-		ids := make([]uuid.UUID, 0, len(result.ResourceIDs))
-		for _, idStr := range result.ResourceIDs {
-			if id, err := uuid.Parse(idStr); err == nil {
-				ids = append(ids, id)
-			}
-		}
-
-		convs, err := h.store.GetByIDs(r.Context(), ids)
-		if err != nil {
-			slog.Error("get conversations by IDs failed", "error", err)
-			api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to list conversations")
-			return
-		}
-
 		api.WriteJSON(w, http.StatusOK, map[string]interface{}{"conversations": convs})
 		return
 	}
 
-	// Fallback: no ReBAC — use owner_id filter (Phase 1 behavior)
-	convs, err := h.store.List(r.Context(), user.ID, nil, int(limit))
+	// SpiceDB returned specific resource IDs — fetch those
+	ids := make([]uuid.UUID, 0, len(result.ResourceIDs))
+	for _, idStr := range result.ResourceIDs {
+		if id, err := uuid.Parse(idStr); err == nil {
+			ids = append(ids, id)
+		}
+	}
+
+	convs, err := h.store.GetByIDs(r.Context(), ids)
 	if err != nil {
-		slog.Error("list conversations failed", "error", err)
+		slog.Error("get conversations by IDs failed", "error", err)
 		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to list conversations")
 		return
 	}
@@ -250,24 +240,22 @@ func (h *Handler) HandleDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// ReBAC check — need manage permission to delete
-	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "conversation",
-			ResourceID:   id.String(),
-			Permission:   "manage",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil {
-			slog.Error("ReBAC check failed", "error", err)
-			api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "permission check failed")
-			return
-		}
-		if !allowed {
-			api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "conversation not found")
-			return
-		}
+	// Authorization check — need manage permission to delete
+	allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
+		ResourceType: "conversation",
+		ResourceID:   id.String(),
+		Permission:   "manage",
+		SubjectType:  "user",
+		SubjectID:    user.ID.String(),
+	})
+	if err != nil {
+		slog.Error("authz check failed", "error", err)
+		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "permission check failed")
+		return
+	}
+	if !allowed {
+		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "conversation not found")
+		return
 	}
 
 	if err := h.store.DeleteByID(r.Context(), id); err != nil {
@@ -276,19 +264,17 @@ func (h *Handler) HandleDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Remove SpiceDB relationships
-	if h.checker != nil {
-		h.checker.WriteRelationships(r.Context(), []rebac.RelationshipUpdate{
-			{
-				Operation:    rebac.RelationshipDelete,
-				ResourceType: "conversation",
-				ResourceID:   id.String(),
-				Relation:     "owner",
-				SubjectType:  "user",
-				SubjectID:    user.ID.String(),
-			},
-		})
-	}
+	// Remove authz relationships
+	h.checker.WriteRelationships(r.Context(), []rebac.RelationshipUpdate{
+		{
+			Operation:    rebac.RelationshipDelete,
+			ResourceType: "conversation",
+			ResourceID:   id.String(),
+			Relation:     "owner",
+			SubjectType:  "user",
+			SubjectID:    user.ID.String(),
+		},
+	})
 
 	audit.LogEvent(r.Context(), user.ID.String(), "user", "conversation.delete", "conversation", id.String())
 	w.WriteHeader(http.StatusNoContent)
@@ -316,19 +302,17 @@ func (h *Handler) HandleRenameConversation(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// ReBAC check — need edit permission
-	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "conversation",
-			ResourceID:   id.String(),
-			Permission:   "edit",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "conversation not found")
-			return
-		}
+	// Authorization check — need edit permission
+	allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
+		ResourceType: "conversation",
+		ResourceID:   id.String(),
+		Permission:   "edit",
+		SubjectType:  "user",
+		SubjectID:    user.ID.String(),
+	})
+	if err != nil || !allowed {
+		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "conversation not found")
+		return
 	}
 
 	if err := h.store.UpdateTitle(r.Context(), id, body.Title); err != nil {
@@ -358,19 +342,17 @@ func (h *Handler) HandleForkConversation(w http.ResponseWriter, r *http.Request)
 	}
 	json.NewDecoder(r.Body).Decode(&body)
 
-	// ReBAC check — need view permission on source
-	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "conversation",
-			ResourceID:   id.String(),
-			Permission:   "view",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "conversation not found")
-			return
-		}
+	// Authorization check — need view permission on source
+	allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
+		ResourceType: "conversation",
+		ResourceID:   id.String(),
+		Permission:   "view",
+		SubjectType:  "user",
+		SubjectID:    user.ID.String(),
+	})
+	if err != nil || !allowed {
+		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "conversation not found")
+		return
 	}
 
 	var fromMsgID *uuid.UUID
@@ -390,23 +372,21 @@ func (h *Handler) HandleForkConversation(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	// Write owner relationship to SpiceDB for the new conversation
-	if h.checker != nil {
-		if err := h.checker.WriteRelationships(r.Context(), []rebac.RelationshipUpdate{
-			{
-				Operation:    rebac.RelationshipCreate,
-				ResourceType: "conversation",
-				ResourceID:   forkedConv.ID.String(),
-				Relation:     "owner",
-				SubjectType:  "user",
-				SubjectID:    user.ID.String(),
-			},
-		}); err != nil {
-			slog.Error("SpiceDB write failed for forked conversation", "error", err)
-			h.store.DeleteByID(r.Context(), forkedConv.ID)
-			api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to set permissions")
-			return
-		}
+	// Write owner relationship for the new conversation
+	if err := h.checker.WriteRelationships(r.Context(), []rebac.RelationshipUpdate{
+		{
+			Operation:    rebac.RelationshipCreate,
+			ResourceType: "conversation",
+			ResourceID:   forkedConv.ID.String(),
+			Relation:     "owner",
+			SubjectType:  "user",
+			SubjectID:    user.ID.String(),
+		},
+	}); err != nil {
+		slog.Error("authz write failed for forked conversation", "error", err)
+		h.store.DeleteByID(r.Context(), forkedConv.ID)
+		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to set permissions")
+		return
 	}
 
 	audit.LogEvent(r.Context(), user.ID.String(), "user", "conversation.fork", "conversation", forkedConv.ID.String())

@@ -25,7 +25,7 @@ func TestHandleRenameConversation_NoAuth(t *testing.T) {
 }
 
 func TestHandleRenameConversation_InvalidID(t *testing.T) {
-	handler := NewHandler(nil, nil, nil, nil)
+	handler := NewHandler(nil, nil, newMockChecker(), nil)
 
 	req := httptest.NewRequest("PATCH", "/conversations/not-a-uuid/title", bytes.NewReader([]byte("{}")))
 	rctx := chi.NewRouteContext()
@@ -41,7 +41,7 @@ func TestHandleRenameConversation_InvalidID(t *testing.T) {
 }
 
 func TestHandleForkConversation_NoAuth(t *testing.T) {
-	handler := NewHandler(nil, nil, nil, nil)
+	handler := NewHandler(nil, nil, newMockChecker(), nil)
 
 	req := httptest.NewRequest("POST", "/conversations/"+uuid.New().String()+"/fork", bytes.NewReader([]byte("{}")))
 	w := httptest.NewRecorder()
@@ -51,7 +51,7 @@ func TestHandleForkConversation_NoAuth(t *testing.T) {
 }
 
 func TestHandleForkConversation_InvalidID(t *testing.T) {
-	handler := NewHandler(nil, nil, nil, nil)
+	handler := NewHandler(nil, nil, newMockChecker(), nil)
 
 	req := httptest.NewRequest("POST", "/conversations/bad/fork", bytes.NewReader([]byte("{}")))
 	rctx := chi.NewRouteContext()

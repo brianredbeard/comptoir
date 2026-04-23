@@ -23,7 +23,9 @@ import (
 func TestAttachmentHandler_Upload(t *testing.T) {
 	tmpDir := t.TempDir()
 	store := &mockAttachmentStore{atts: make(map[uuid.UUID]*models.Attachment)}
-	handler := NewAttachmentHandler(store, nil, tmpDir)
+	// Use a mock checker that always allows (simulates LOCAL mode owner-all)
+	checker := newMockChecker()
+	handler := NewAttachmentHandler(store, checker, tmpDir)
 
 	user := &models.User{
 		ID:          uuid.New(),
@@ -100,7 +102,8 @@ func TestAttachmentHandler_Upload(t *testing.T) {
 
 func TestAttachmentHandler_List(t *testing.T) {
 	store := &mockAttachmentStore{atts: make(map[uuid.UUID]*models.Attachment)}
-	handler := NewAttachmentHandler(store, nil, "")
+	checker := newMockChecker()
+	handler := NewAttachmentHandler(store, checker, "")
 
 	convID := uuid.New()
 	att1 := &models.Attachment{ID: uuid.New(), ConversationID: convID, Filename: "file1.txt"}
@@ -148,7 +151,8 @@ func TestAttachmentHandler_Delete(t *testing.T) {
 			},
 		},
 	}
-	handler := NewAttachmentHandler(store, nil, tmpDir)
+	checker := newMockChecker()
+	handler := NewAttachmentHandler(store, checker, tmpDir)
 
 	user := &models.User{ID: uuid.New()}
 

@@ -99,7 +99,7 @@ func chatUserCtx() context.Context {
 
 func TestHandleCreate_Full(t *testing.T) {
 	t.Run("unauthorized", func(t *testing.T) {
-		h := NewHandler(&mockConvStore{}, nil, nil, nil)
+		h := NewHandler(&mockConvStore{}, nil, newMockChecker(), nil)
 		req := httptest.NewRequest("POST", "/conversations", nil)
 		w := httptest.NewRecorder()
 		h.HandleCreate(w, req)
@@ -107,7 +107,7 @@ func TestHandleCreate_Full(t *testing.T) {
 	})
 
 	t.Run("invalid body", func(t *testing.T) {
-		h := NewHandler(&mockConvStore{}, nil, nil, nil)
+		h := NewHandler(&mockConvStore{}, nil, newMockChecker(), nil)
 		req := httptest.NewRequest("POST", "/conversations", bytes.NewReader([]byte("bad")))
 		req = req.WithContext(chatUserCtx())
 		w := httptest.NewRecorder()
@@ -117,7 +117,7 @@ func TestHandleCreate_Full(t *testing.T) {
 
 	t.Run("creates conversation", func(t *testing.T) {
 		store := &mockConvStore{}
-		h := NewHandler(store, nil, nil, nil)
+		h := NewHandler(store, nil, newMockChecker(), nil)
 		body, _ := json.Marshal(CreateConversationRequest{Title: "Test", ModelID: "openai/gpt-4"})
 		req := httptest.NewRequest("POST", "/conversations", bytes.NewReader(body))
 		req = req.WithContext(chatUserCtx())
@@ -128,7 +128,7 @@ func TestHandleCreate_Full(t *testing.T) {
 
 	t.Run("store error", func(t *testing.T) {
 		store := &mockConvStore{createErr: assert.AnError}
-		h := NewHandler(store, nil, nil, nil)
+		h := NewHandler(store, nil, newMockChecker(), nil)
 		body, _ := json.Marshal(CreateConversationRequest{Title: "Test", ModelID: "gpt-4"})
 		req := httptest.NewRequest("POST", "/conversations", bytes.NewReader(body))
 		req = req.WithContext(chatUserCtx())
@@ -140,7 +140,7 @@ func TestHandleCreate_Full(t *testing.T) {
 
 func TestHandleGet_Full(t *testing.T) {
 	t.Run("invalid ID", func(t *testing.T) {
-		h := NewHandler(&mockConvStore{}, nil, nil, nil)
+		h := NewHandler(&mockConvStore{}, nil, newMockChecker(), nil)
 		req := httptest.NewRequest("GET", "/conversations/bad", nil)
 		rctx := chi.NewRouteContext()
 		rctx.URLParams.Add("id", "bad")
@@ -181,7 +181,7 @@ func TestHandleGet_Full(t *testing.T) {
 
 func TestHandleList_Full(t *testing.T) {
 	t.Run("unauthorized", func(t *testing.T) {
-		h := NewHandler(&mockConvStore{}, nil, nil, nil)
+		h := NewHandler(&mockConvStore{}, nil, newMockChecker(), nil)
 		req := httptest.NewRequest("GET", "/conversations", nil)
 		w := httptest.NewRecorder()
 		h.HandleList(w, req)
@@ -191,7 +191,7 @@ func TestHandleList_Full(t *testing.T) {
 	t.Run("lists conversations", func(t *testing.T) {
 		convs := []*models.Conversation{{ID: uuid.New(), Title: "Test"}}
 		store := &mockConvStore{listed: convs}
-		h := NewHandler(store, nil, nil, nil)
+		h := NewHandler(store, nil, newMockChecker(), nil)
 		req := httptest.NewRequest("GET", "/conversations", nil)
 		req = req.WithContext(chatUserCtx())
 		w := httptest.NewRecorder()
@@ -202,7 +202,7 @@ func TestHandleList_Full(t *testing.T) {
 
 func TestHandleDelete_Full(t *testing.T) {
 	t.Run("unauthorized", func(t *testing.T) {
-		h := NewHandler(&mockConvStore{}, nil, nil, nil)
+		h := NewHandler(&mockConvStore{}, nil, newMockChecker(), nil)
 		req := httptest.NewRequest("DELETE", "/conversations/"+uuid.New().String(), nil)
 		w := httptest.NewRecorder()
 		h.HandleDelete(w, req)
@@ -242,7 +242,7 @@ func TestHandleDelete_Full(t *testing.T) {
 
 func TestHandleUpdateModel(t *testing.T) {
 	t.Run("unauthorized", func(t *testing.T) {
-		h := NewHandler(&mockConvStore{}, nil, nil, nil)
+		h := NewHandler(&mockConvStore{}, nil, newMockChecker(), nil)
 		req := httptest.NewRequest("PUT", "/conversations/"+uuid.New().String()+"/model", nil)
 		w := httptest.NewRecorder()
 		h.HandleUpdateModel(w, req)

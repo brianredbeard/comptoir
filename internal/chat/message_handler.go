@@ -163,19 +163,17 @@ func (h *MessageHandler) HandleSendMessage(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// ReBAC check — need edit permission to send messages
-	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "conversation",
-			ResourceID:   convID.String(),
-			Permission:   "edit",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "conversation not found")
-			return
-		}
+	// Authorization check — need edit permission to send messages
+	allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
+		ResourceType: "conversation",
+		ResourceID:   convID.String(),
+		Permission:   "edit",
+		SubjectType:  "user",
+		SubjectID:    user.ID.String(),
+	})
+	if err != nil || !allowed {
+		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "conversation not found")
+		return
 	}
 
 	conv, err := h.convStore.GetByID(r.Context(), convID)
@@ -617,19 +615,17 @@ func (h *MessageHandler) HandleListMessages(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	// ReBAC check — need view permission to list messages
-	if h.checker != nil {
-		allowed, checkErr := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "conversation",
-			ResourceID:   convID.String(),
-			Permission:   "view",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if checkErr != nil || !allowed {
-			api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "conversation not found")
-			return
-		}
+	// Authorization check — need view permission to list messages
+	allowed, checkErr := h.checker.Check(r.Context(), rebac.CheckRequest{
+		ResourceType: "conversation",
+		ResourceID:   convID.String(),
+		Permission:   "view",
+		SubjectType:  "user",
+		SubjectID:    user.ID.String(),
+	})
+	if checkErr != nil || !allowed {
+		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "conversation not found")
+		return
 	}
 
 	conv, getErr := h.convStore.GetByID(r.Context(), convID)
@@ -689,19 +685,17 @@ func (h *MessageHandler) HandleInsertMessage(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	// ReBAC check — need edit permission
-	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "conversation",
-			ResourceID:   convID.String(),
-			Permission:   "edit",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "edit permission required")
-			return
-		}
+	// Authorization check — need edit permission
+	allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
+		ResourceType: "conversation",
+		ResourceID:   convID.String(),
+		Permission:   "edit",
+		SubjectType:  "user",
+		SubjectID:    user.ID.String(),
+	})
+	if err != nil || !allowed {
+		api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "edit permission required")
+		return
 	}
 
 	// Save message
@@ -747,19 +741,17 @@ func (h *MessageHandler) HandleDeleteMessage(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	// ReBAC check — need edit permission
-	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "conversation",
-			ResourceID:   convID.String(),
-			Permission:   "edit",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "edit permission required")
-			return
-		}
+	// Authorization check — need edit permission
+	allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
+		ResourceType: "conversation",
+		ResourceID:   convID.String(),
+		Permission:   "edit",
+		SubjectType:  "user",
+		SubjectID:    user.ID.String(),
+	})
+	if err != nil || !allowed {
+		api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "edit permission required")
+		return
 	}
 
 	if err := h.msgStore.SoftDelete(r.Context(), msgID); err != nil {
@@ -786,19 +778,17 @@ func (h *MessageHandler) HandleGetUsage(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	// ReBAC check — need view permission
-	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "conversation",
-			ResourceID:   convID.String(),
-			Permission:   "view",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "view permission required")
-			return
-		}
+	// Authorization check — need view permission
+	allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
+		ResourceType: "conversation",
+		ResourceID:   convID.String(),
+		Permission:   "view",
+		SubjectType:  "user",
+		SubjectID:    user.ID.String(),
+	})
+	if err != nil || !allowed {
+		api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "view permission required")
+		return
 	}
 
 	// Get conversation to determine model
@@ -902,19 +892,17 @@ func (h *MessageHandler) HandleRegenerateMessage(w http.ResponseWriter, r *http.
 		return
 	}
 
-	// ReBAC check — need edit permission
-	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "conversation",
-			ResourceID:   convID.String(),
-			Permission:   "edit",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "conversation not found")
-			return
-		}
+	// Authorization check — need edit permission
+	allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
+		ResourceType: "conversation",
+		ResourceID:   convID.String(),
+		Permission:   "edit",
+		SubjectType:  "user",
+		SubjectID:    user.ID.String(),
+	})
+	if err != nil || !allowed {
+		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "conversation not found")
+		return
 	}
 
 	conv, err := h.convStore.GetByID(r.Context(), convID)

@@ -32,18 +32,16 @@ func (h *Handler) HandleMoveToWorkspace(w http.ResponseWriter, r *http.Request) 
 	}
 
 	// Check manage permission on the conversation
-	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "conversation",
-			ResourceID:   convID.String(),
-			Permission:   "manage",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "conversation not found")
-			return
-		}
+	allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
+		ResourceType: "conversation",
+		ResourceID:   convID.String(),
+		Permission:   "manage",
+		SubjectType:  "user",
+		SubjectID:    user.ID.String(),
+	})
+	if err != nil || !allowed {
+		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "conversation not found")
+		return
 	}
 
 	var req MoveToWorkspaceRequest
@@ -65,19 +63,17 @@ func (h *Handler) HandleMoveToWorkspace(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	// Write SpiceDB relationship: conversation belongs to workspace
-	if h.checker != nil {
-		h.checker.WriteRelationships(r.Context(), []rebac.RelationshipUpdate{
-			{
-				Operation:    rebac.RelationshipCreate,
-				ResourceType: "conversation",
-				ResourceID:   convID.String(),
-				Relation:     "workspace",
-				SubjectType:  "workspace",
-				SubjectID:    wsID.String(),
-			},
-		})
-	}
+	// Write authz relationship: conversation belongs to workspace
+	h.checker.WriteRelationships(r.Context(), []rebac.RelationshipUpdate{
+		{
+			Operation:    rebac.RelationshipCreate,
+			ResourceType: "conversation",
+			ResourceID:   convID.String(),
+			Relation:     "workspace",
+			SubjectType:  "workspace",
+			SubjectID:    wsID.String(),
+		},
+	})
 
 	api.WriteJSON(w, http.StatusOK, map[string]string{"status": "moved"})
 }
