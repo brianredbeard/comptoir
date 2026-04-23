@@ -224,7 +224,16 @@ func (h *Handler) HandleMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Try to get full user from DB
+	// Try to get full user from DB (nil in LOCAL mode — use session data)
+	if h.users == nil {
+		api.WriteJSON(w, http.StatusOK, map[string]interface{}{
+			"email":        session.Email,
+			"display_name": session.DisplayName,
+			"groups":       session.Groups,
+		})
+		return
+	}
+
 	user, err := h.users.GetBySub(r.Context(), session.UserSub)
 	if err != nil {
 		api.WriteJSON(w, http.StatusOK, map[string]interface{}{
