@@ -176,7 +176,7 @@ func TestStore_Update(t *testing.T) {
 		WithArgs(wsID, "Updated Name", "Updated desc").
 		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 
-	err = store.Update(ctx, wsID, "Updated Name", "Updated desc")
+	err = store.Update(ctx, wsID, "Updated Name", "Updated desc", nil)
 	require.NoError(t, err)
 
 	err = mock.ExpectationsWereMet()

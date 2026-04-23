@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -33,11 +34,12 @@ type ProviderStoreInterface interface {
 // ModelStoreInterface defines model store methods
 type ModelStoreInterface interface {
 	ListModels(ctx context.Context, providerID uuid.UUID) ([]*ProviderModel, error)
+	GetModel(ctx context.Context, providerID uuid.UUID, modelID string) (*ProviderModel, error)
 	CreateModels(ctx context.Context, providerID uuid.UUID, models []ModelConfig) error
 	RefreshModels(ctx context.Context, providerID uuid.UUID, discovered []ModelConfig, providerType ...string) (int, error)
 	ListEnabledModels(ctx context.Context) ([]*EnabledModel, error)
 	GetModelLimit(ctx context.Context, providerName, modelID string) (int, error)
-	UpdateModel(ctx context.Context, providerID uuid.UUID, modelID string, displayName string, maxContextTokens *int, isEnabled bool) error
+	UpdateModel(ctx context.Context, providerID uuid.UUID, modelID string, displayName string, maxContextTokens *int, isEnabled bool, costPerInputToken *float64, costPerOutputToken *float64) error
 }
 
 // UserStoreInterface defines user store methods
@@ -352,9 +354,34 @@ func (h *Handler) HandleCreateProviderFull(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// Insert model allowlist rows
+	// Insert model allowlist rows, parsing string cost fields to float64
 	if len(req.Models) > 0 {
-		if err := h.models.CreateModels(r.Context(), p.ID, req.Models); err != nil {
+		configs := make([]ModelConfig, len(req.Models))
+		for i, m := range req.Models {
+			configs[i] = ModelConfig{
+				ModelID:          m.ModelID,
+				DisplayName:      m.DisplayName,
+				IsEnabled:        m.IsEnabled,
+				MaxContextTokens: m.MaxContextTokens,
+			}
+			if m.CostPerInputToken != nil {
+				v, err := strconv.ParseFloat(*m.CostPerInputToken, 64)
+				if err != nil || v < 0 {
+					api.WriteError(w, http.StatusBadRequest, "INVALID_COST", fmt.Sprintf("invalid cost_per_input_token for model %s", m.ModelID))
+					return
+				}
+				configs[i].CostPerInputToken = &v
+			}
+			if m.CostPerOutputToken != nil {
+				v, err := strconv.ParseFloat(*m.CostPerOutputToken, 64)
+				if err != nil || v < 0 {
+					api.WriteError(w, http.StatusBadRequest, "INVALID_COST", fmt.Sprintf("invalid cost_per_output_token for model %s", m.ModelID))
+					return
+				}
+				configs[i].CostPerOutputToken = &v
+			}
+		}
+		if err := h.models.CreateModels(r.Context(), p.ID, configs); err != nil {
 			slog.Error("create models failed", "error", err, "provider_id", p.ID)
 			api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to save model config")
 			return
@@ -434,6 +461,101 @@ func (h *Handler) HandleSetProviderEnabled(w http.ResponseWriter, r *http.Reques
 	api.WriteJSON(w, http.StatusOK, map[string]bool{"enabled": body.Enabled})
 }
 
+// HandleUpdateModel updates a single model's configuration including cost fields
+func (h *Handler) HandleUpdateModel(w http.ResponseWriter, r *http.Request) {
+	providerID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_ID", "invalid provider ID")
+		return
+	}
+	modelID := chi.URLParam(r, "modelId")
+	if modelID == "" {
+		api.WriteError(w, http.StatusBadRequest, "MISSING_MODEL_ID", "model ID is required")
+		return
+	}
+
+	var req struct {
+		DisplayName        string  `json:"display_name"`
+		MaxContextTokens   *int    `json:"max_context_tokens"`
+		IsEnabled          bool    `json:"is_enabled"`
+		CostPerInputToken  *string `json:"cost_per_input_token"`
+		CostPerOutputToken *string `json:"cost_per_output_token"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_BODY", "invalid request body")
+		return
+	}
+
+	// Parse and validate cost fields
+	var costIn, costOut *float64
+	if req.CostPerInputToken != nil {
+		v, err := strconv.ParseFloat(*req.CostPerInputToken, 64)
+		if err != nil || v < 0 {
+			api.WriteError(w, http.StatusBadRequest, "INVALID_COST", "cost_per_input_token must be a non-negative number")
+			return
+		}
+		costIn = &v
+	}
+	if req.CostPerOutputToken != nil {
+		v, err := strconv.ParseFloat(*req.CostPerOutputToken, 64)
+		if err != nil || v < 0 {
+			api.WriteError(w, http.StatusBadRequest, "INVALID_COST", "cost_per_output_token must be a non-negative number")
+			return
+		}
+		costOut = &v
+	}
+
+	// Read current state for audit diff
+	oldModel, err := h.models.GetModel(r.Context(), providerID, modelID)
+	if err != nil {
+		slog.Error("get model failed", "error", err)
+		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to read model")
+		return
+	}
+	if oldModel == nil {
+		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "model not found")
+		return
+	}
+
+	if err := h.models.UpdateModel(r.Context(), providerID, modelID, req.DisplayName, req.MaxContextTokens, req.IsEnabled, costIn, costOut); err != nil {
+		slog.Error("update model failed", "error", err)
+		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to update model")
+		return
+	}
+
+	// Audit with old and new values
+	user := auth.UserFromContext(r.Context())
+	if user != nil {
+		detail := map[string]any{
+			"model_id":     modelID,
+			"display_name": req.DisplayName,
+			"is_enabled":   req.IsEnabled,
+		}
+		if oldModel.CostPerInputToken != nil {
+			detail["old_cost_per_input_token"] = fmt.Sprintf("%.8f", *oldModel.CostPerInputToken)
+		}
+		if costIn != nil {
+			detail["new_cost_per_input_token"] = fmt.Sprintf("%.8f", *costIn)
+		}
+		if oldModel.CostPerOutputToken != nil {
+			detail["old_cost_per_output_token"] = fmt.Sprintf("%.8f", *oldModel.CostPerOutputToken)
+		}
+		if costOut != nil {
+			detail["new_cost_per_output_token"] = fmt.Sprintf("%.8f", *costOut)
+		}
+		appAudit.LogEventWithDetail(r.Context(), user.ID.String(), "user", "admin.model.update", "model", modelID, detail)
+	}
+
+	// Return the updated model
+	updated, err := h.models.GetModel(r.Context(), providerID, modelID)
+	if err != nil || updated == nil {
+		// Update succeeded but re-read failed — return minimal confirmation
+		api.WriteJSON(w, http.StatusOK, map[string]string{"status": "updated"})
+		return
+	}
+	api.WriteJSON(w, http.StatusOK, updated)
+}
+
 // HandleListProviderModels lists models for a specific provider
 func (h *Handler) HandleListProviderModels(w http.ResponseWriter, r *http.Request) {
 	id, err := uuid.Parse(chi.URLParam(r, "id"))
@@ -459,6 +581,7 @@ func (h *Handler) RegisterRoutes(r chi.Router) {
 	r.With(AdminOnly).Post("/admin/providers/{id}/refresh", h.HandleRefreshModels)
 	r.With(AdminOnly).Put("/admin/providers/{id}/enabled", h.HandleSetProviderEnabled)
 	r.With(AdminOnly).Get("/admin/providers/{id}/models", h.HandleListProviderModels)
+	r.With(AdminOnly).Put("/admin/providers/{id}/models/{modelId}", h.HandleUpdateModel)
 
 	r.With(AdminOnly).Get("/admin/users", h.HandleListUsers)
 	r.With(AdminOnly).Post("/admin/users/{id}/suspend", h.HandleSuspendUser)

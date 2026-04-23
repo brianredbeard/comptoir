@@ -65,10 +65,19 @@ type mockModelStoreI struct {
 	enabled    []*EnabledModel
 	createErr  error
 	refreshErr error
+	updateErr  error
 }
 
 func (m *mockModelStoreI) ListModels(ctx context.Context, pid uuid.UUID) ([]*ProviderModel, error) {
 	return m.models, nil
+}
+func (m *mockModelStoreI) GetModel(ctx context.Context, pid uuid.UUID, mid string) (*ProviderModel, error) {
+	for _, model := range m.models {
+		if model.ProviderID == pid && model.ModelID == mid {
+			return model, nil
+		}
+	}
+	return nil, nil
 }
 func (m *mockModelStoreI) CreateModels(ctx context.Context, pid uuid.UUID, mods []ModelConfig) error {
 	return m.createErr
@@ -82,8 +91,8 @@ func (m *mockModelStoreI) ListEnabledModels(ctx context.Context) ([]*EnabledMode
 func (m *mockModelStoreI) GetModelLimit(ctx context.Context, pn, mid string) (int, error) {
 	return 0, nil
 }
-func (m *mockModelStoreI) UpdateModel(ctx context.Context, pid uuid.UUID, mid string, dn string, mct *int, en bool) error {
-	return nil
+func (m *mockModelStoreI) UpdateModel(ctx context.Context, pid uuid.UUID, mid string, dn string, mct *int, en bool, costIn *float64, costOut *float64) error {
+	return m.updateErr
 }
 
 type mockUserStoreI struct {
@@ -450,6 +459,126 @@ func TestHandleRefreshModels(t *testing.T) {
 	t.Run("provider not found", func(t *testing.T) {
 		// HandleRefreshModels needs vaultClient, skip when nil
 		// Just test the invalid ID path which doesn't need vault
+	})
+}
+
+func TestHandleUpdateModel(t *testing.T) {
+	providerID := uuid.New()
+	existingModel := &ProviderModel{
+		ID:         uuid.New(),
+		ProviderID: providerID,
+		ModelID:    "gpt-4o",
+		DisplayName: "GPT-4o",
+		IsEnabled:  true,
+	}
+
+	t.Run("updates model with costs", func(t *testing.T) {
+		h := NewHandler(&mockProviderStoreI{}, &mockModelStoreI{models: []*ProviderModel{existingModel}}, &mockUserStoreI{}, &mockAuditStoreI{}, &mockConfigStoreI{}, nil, nil)
+		costIn := "0.00000300"
+		costOut := "0.00001500"
+		body, _ := json.Marshal(map[string]any{
+			"display_name":         "GPT-4o Updated",
+			"is_enabled":           true,
+			"cost_per_input_token":  costIn,
+			"cost_per_output_token": costOut,
+		})
+		req := httptest.NewRequest("PUT", "/admin/providers/"+providerID.String()+"/models/gpt-4o", bytes.NewReader(body))
+		req = req.WithContext(adminCtx())
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", providerID.String())
+		rctx.URLParams.Add("modelId", "gpt-4o")
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+		h.HandleUpdateModel(w, req)
+		assert.Equal(t, 200, w.Code)
+	})
+
+	t.Run("updates model without costs (backwards compat)", func(t *testing.T) {
+		h := NewHandler(&mockProviderStoreI{}, &mockModelStoreI{models: []*ProviderModel{existingModel}}, &mockUserStoreI{}, &mockAuditStoreI{}, &mockConfigStoreI{}, nil, nil)
+		body, _ := json.Marshal(map[string]any{
+			"display_name": "GPT-4o",
+			"is_enabled":   false,
+		})
+		req := httptest.NewRequest("PUT", "/admin/providers/"+providerID.String()+"/models/gpt-4o", bytes.NewReader(body))
+		req = req.WithContext(adminCtx())
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", providerID.String())
+		rctx.URLParams.Add("modelId", "gpt-4o")
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+		h.HandleUpdateModel(w, req)
+		assert.Equal(t, 200, w.Code)
+	})
+
+	t.Run("rejects negative cost", func(t *testing.T) {
+		h := NewHandler(&mockProviderStoreI{}, &mockModelStoreI{models: []*ProviderModel{existingModel}}, &mockUserStoreI{}, &mockAuditStoreI{}, &mockConfigStoreI{}, nil, nil)
+		body, _ := json.Marshal(map[string]any{
+			"display_name":        "GPT-4o",
+			"is_enabled":          true,
+			"cost_per_input_token": "-0.001",
+		})
+		req := httptest.NewRequest("PUT", "/admin/providers/"+providerID.String()+"/models/gpt-4o", bytes.NewReader(body))
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", providerID.String())
+		rctx.URLParams.Add("modelId", "gpt-4o")
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+		h.HandleUpdateModel(w, req)
+		assert.Equal(t, 400, w.Code)
+	})
+
+	t.Run("rejects non-numeric cost", func(t *testing.T) {
+		h := NewHandler(&mockProviderStoreI{}, &mockModelStoreI{models: []*ProviderModel{existingModel}}, &mockUserStoreI{}, &mockAuditStoreI{}, &mockConfigStoreI{}, nil, nil)
+		body, _ := json.Marshal(map[string]any{
+			"display_name":         "GPT-4o",
+			"is_enabled":           true,
+			"cost_per_output_token": "not-a-number",
+		})
+		req := httptest.NewRequest("PUT", "/admin/providers/"+providerID.String()+"/models/gpt-4o", bytes.NewReader(body))
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", providerID.String())
+		rctx.URLParams.Add("modelId", "gpt-4o")
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+		h.HandleUpdateModel(w, req)
+		assert.Equal(t, 400, w.Code)
+	})
+
+	t.Run("invalid provider ID", func(t *testing.T) {
+		h := newTestHandler()
+		req := httptest.NewRequest("PUT", "/admin/providers/bad/models/gpt-4o", bytes.NewReader([]byte("{}")))
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", "bad")
+		rctx.URLParams.Add("modelId", "gpt-4o")
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+		h.HandleUpdateModel(w, req)
+		assert.Equal(t, 400, w.Code)
+	})
+
+	t.Run("model not found", func(t *testing.T) {
+		h := NewHandler(&mockProviderStoreI{}, &mockModelStoreI{models: []*ProviderModel{}}, &mockUserStoreI{}, &mockAuditStoreI{}, &mockConfigStoreI{}, nil, nil)
+		body, _ := json.Marshal(map[string]any{"display_name": "X", "is_enabled": true})
+		req := httptest.NewRequest("PUT", "/admin/providers/"+providerID.String()+"/models/nonexistent", bytes.NewReader(body))
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", providerID.String())
+		rctx.URLParams.Add("modelId", "nonexistent")
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+		h.HandleUpdateModel(w, req)
+		assert.Equal(t, 404, w.Code)
+	})
+
+	t.Run("invalid body", func(t *testing.T) {
+		h := newTestHandler()
+		req := httptest.NewRequest("PUT", "/admin/providers/"+providerID.String()+"/models/gpt-4o", bytes.NewReader([]byte("bad")))
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", providerID.String())
+		rctx.URLParams.Add("modelId", "gpt-4o")
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+		h.HandleUpdateModel(w, req)
+		assert.Equal(t, 400, w.Code)
 	})
 }
 

@@ -68,7 +68,9 @@ export function useChat({ conversationId, onMessagesChange }: UseChatOptions) {
           onMessagesChange?.();
         },
         onError: (event) => {
-          const message = event.message || 'Stream error';
+          const message = event.code === 'MODEL_PRICING_UNCONFIGURED'
+            ? 'This model is not yet available. Contact your administrator to configure pricing.'
+            : (event.message || 'Stream error');
           addAlert('danger', message);
           setStreamingContent('');
           setIsStreaming(false);
@@ -115,7 +117,9 @@ export function useChat({ conversationId, onMessagesChange }: UseChatOptions) {
           onMessagesChange?.();
         },
         onError: (event) => {
-          const message = event.message || 'Regenerate error';
+          const message = event.code === 'MODEL_PRICING_UNCONFIGURED'
+            ? 'This model is not yet available. Contact your administrator to configure pricing.'
+            : (event.message || 'Regenerate error');
           addAlert('danger', message);
           setStreamingContent('');
           setIsStreaming(false);

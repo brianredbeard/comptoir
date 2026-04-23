@@ -14,6 +14,8 @@ export interface ModelRow {
   enabled: boolean;
   displayName: string;
   maxContextTokens: number | undefined;
+  costPerInputToken: string | undefined;
+  costPerOutputToken: string | undefined;
 }
 
 interface ConfigureModelsStepProps {
@@ -80,6 +82,8 @@ export function ConfigureModelsStep({
             <th style={{ padding: '0.5rem' }}>Model ID</th>
             <th style={{ padding: '0.5rem' }}>Display Name</th>
             <th style={{ padding: '0.5rem', width: '160px' }}>Max Context</th>
+            <th style={{ padding: '0.5rem', width: '150px' }}>Input Cost</th>
+            <th style={{ padding: '0.5rem', width: '150px' }}>Output Cost</th>
           </tr>
         </thead>
         <tbody>
@@ -110,11 +114,27 @@ export function ConfigureModelsStep({
                   placeholder="default"
                 />
               </td>
+              <td style={{ padding: '0.5rem' }}>
+                <TextInput
+                  id={`cost-in-${m.id}`}
+                  value={m.costPerInputToken ?? ''}
+                  onChange={(_e, v) => updateModel(i, { costPerInputToken: v || undefined })}
+                  placeholder="per token"
+                />
+              </td>
+              <td style={{ padding: '0.5rem' }}>
+                <TextInput
+                  id={`cost-out-${m.id}`}
+                  value={m.costPerOutputToken ?? ''}
+                  onChange={(_e, v) => updateModel(i, { costPerOutputToken: v || undefined })}
+                  placeholder="per token"
+                />
+              </td>
             </tr>
           ))}
           {models.length === 0 && (
             <tr>
-              <td colSpan={4} style={{ padding: '2rem', textAlign: 'center', color: '#6a6e73' }}>
+              <td colSpan={6} style={{ padding: '2rem', textAlign: 'center', color: '#6a6e73' }}>
                 No models discovered — go back and test the connection first
               </td>
             </tr>

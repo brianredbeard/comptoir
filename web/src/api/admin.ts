@@ -53,6 +53,8 @@ export interface UpdateModelRequest {
   display_name: string;
   max_context_tokens?: number;
   is_enabled: boolean;
+  cost_per_input_token?: string;
+  cost_per_output_token?: string;
 }
 
 async function adminRequest<T>(path: string, options?: RequestInit): Promise<T> {
@@ -75,7 +77,7 @@ export interface CreateProviderFullRequest {
   auth_method?: string;
   credentials: Record<string, string>;
   default_max_context_tokens: number;
-  models: { model_id: string; display_name: string; is_enabled: boolean; max_context_tokens?: number }[];
+  models: { model_id: string; display_name: string; is_enabled: boolean; max_context_tokens?: number; cost_per_input_token?: string; cost_per_output_token?: string }[];
 }
 
 export interface TestProviderResponse {

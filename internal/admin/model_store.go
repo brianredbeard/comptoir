@@ -28,10 +28,23 @@ type ProviderModel struct {
 
 // ModelConfig represents model configuration from wizard Step 4
 type ModelConfig struct {
-	ModelID          string  `json:"model_id"`
-	DisplayName      string  `json:"display_name"`
-	IsEnabled        bool    `json:"is_enabled"`
-	MaxContextTokens *int    `json:"max_context_tokens,omitempty"`
+	ModelID            string   `json:"model_id"`
+	DisplayName        string   `json:"display_name"`
+	IsEnabled          bool     `json:"is_enabled"`
+	MaxContextTokens   *int     `json:"max_context_tokens,omitempty"`
+	CostPerInputToken  *float64 `json:"cost_per_input_token,omitempty"`
+	CostPerOutputToken *float64 `json:"cost_per_output_token,omitempty"`
+}
+
+// ModelConfigWire is the API-boundary representation of model config.
+// Cost fields are strings to preserve decimal precision (see plan D2).
+type ModelConfigWire struct {
+	ModelID            string  `json:"model_id"`
+	DisplayName        string  `json:"display_name"`
+	IsEnabled          bool    `json:"is_enabled"`
+	MaxContextTokens   *int    `json:"max_context_tokens,omitempty"`
+	CostPerInputToken  *string `json:"cost_per_input_token,omitempty"`
+	CostPerOutputToken *string `json:"cost_per_output_token,omitempty"`
 }
 
 // CreateProviderRequest is the full wizard payload for creating a provider
@@ -42,7 +55,7 @@ type CreateProviderRequest struct {
 	AuthMethod              string            `json:"auth_method,omitempty"`
 	Credentials             map[string]string `json:"credentials"`
 	DefaultMaxContextTokens int               `json:"default_max_context_tokens"`
-	Models                  []ModelConfig     `json:"models"`
+	Models                  []ModelConfigWire `json:"models"`
 }
 
 // ModelStore handles provider_models persistence
@@ -66,10 +79,10 @@ func NewModelStore(pool *pgxpool.Pool) *ModelStore {
 func (s *ModelStore) CreateModels(ctx context.Context, providerID uuid.UUID, models []ModelConfig) error {
 	for _, m := range models {
 		_, err := s.pool.Exec(ctx, `
-			INSERT INTO provider_models (provider_id, model_id, display_name, is_enabled, max_context_tokens)
-			VALUES ($1, $2, $3, $4, $5)
+			INSERT INTO provider_models (provider_id, model_id, display_name, is_enabled, max_context_tokens, cost_per_input_token, cost_per_output_token)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)
 			ON CONFLICT (provider_id, model_id) DO NOTHING
-		`, providerID, m.ModelID, m.DisplayName, m.IsEnabled, m.MaxContextTokens)
+		`, providerID, m.ModelID, m.DisplayName, m.IsEnabled, m.MaxContextTokens, m.CostPerInputToken, m.CostPerOutputToken)
 		if err != nil {
 			return fmt.Errorf("insert model %s: %w", m.ModelID, err)
 		}
@@ -190,12 +203,34 @@ func (s *ModelStore) RefreshModels(ctx context.Context, providerID uuid.UUID, di
 	return added, nil
 }
 
-// UpdateModel updates an existing model's display name, context limit, and enabled state
-func (s *ModelStore) UpdateModel(ctx context.Context, providerID uuid.UUID, modelID string, displayName string, maxContextTokens *int, isEnabled bool) error {
+// GetModel returns a single provider model by provider ID and model ID.
+// Returns (nil, nil) when no matching row exists.
+func (s *ModelStore) GetModel(ctx context.Context, providerID uuid.UUID, modelID string) (*ProviderModel, error) {
+	m := &ProviderModel{}
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, provider_id, model_id, display_name, is_enabled, max_context_tokens,
+		       cost_per_input_token, cost_per_output_token, created_at
+		FROM provider_models WHERE provider_id = $1 AND model_id = $2
+	`, providerID, modelID).Scan(&m.ID, &m.ProviderID, &m.ModelID, &m.DisplayName,
+		&m.IsEnabled, &m.MaxContextTokens, &m.CostPerInputToken,
+		&m.CostPerOutputToken, &m.CreatedAt)
+	if err == pgx.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get model: %w", err)
+	}
+	return m, nil
+}
+
+// UpdateModel updates an existing model's configuration including cost fields
+func (s *ModelStore) UpdateModel(ctx context.Context, providerID uuid.UUID, modelID string, displayName string, maxContextTokens *int, isEnabled bool, costPerInputToken *float64, costPerOutputToken *float64) error {
 	tag, err := s.pool.Exec(ctx, `
-		UPDATE provider_models SET display_name=$3, max_context_tokens=$4, is_enabled=$5
+		UPDATE provider_models
+		SET display_name=$3, max_context_tokens=$4, is_enabled=$5,
+		    cost_per_input_token=$6, cost_per_output_token=$7
 		WHERE provider_id=$1 AND model_id=$2
-	`, providerID, modelID, displayName, maxContextTokens, isEnabled)
+	`, providerID, modelID, displayName, maxContextTokens, isEnabled, costPerInputToken, costPerOutputToken)
 	if err != nil {
 		return fmt.Errorf("update model: %w", err)
 	}

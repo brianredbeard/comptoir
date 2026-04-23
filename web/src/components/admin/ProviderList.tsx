@@ -13,7 +13,7 @@ export function ProviderList(): React.JSX.Element {
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
   const [expandedProviders, setExpandedProviders] = useState<Map<string, ProviderModel[]>>(new Map());
   const [editingModel, setEditingModel] = useState<{ providerId: string; modelId: string } | null>(null);
-  const [editValues, setEditValues] = useState<{ displayName: string; maxContextTokens: string }>({ displayName: '', maxContextTokens: '' });
+  const [editValues, setEditValues] = useState<{ displayName: string; maxContextTokens: string; costPerInputToken: string; costPerOutputToken: string }>({ displayName: '', maxContextTokens: '', costPerInputToken: '', costPerOutputToken: '' });
 
   const reload = (): void => {
     adminApi.listProviders().then(setProviders).catch(console.error);
@@ -40,6 +40,8 @@ export function ProviderList(): React.JSX.Element {
           display_name: m.displayName,
           is_enabled: true,
           max_context_tokens: m.maxContextTokens,
+          cost_per_input_token: m.costPerInputToken,
+          cost_per_output_token: m.costPerOutputToken,
         })),
     }).then(reload).catch(console.error);
   };
@@ -94,6 +96,8 @@ export function ProviderList(): React.JSX.Element {
       display_name: model.display_name,
       max_context_tokens: model.max_context_tokens,
       is_enabled: !currentState,
+      cost_per_input_token: model.cost_per_input_token?.toString(),
+      cost_per_output_token: model.cost_per_output_token?.toString(),
     }).then(() => {
       const updated = models.map(m =>
         m.model_id === modelId ? { ...m, is_enabled: !currentState } : m
@@ -114,6 +118,8 @@ export function ProviderList(): React.JSX.Element {
     setEditValues({
       displayName: model.display_name,
       maxContextTokens: model.max_context_tokens?.toString() || '',
+      costPerInputToken: model.cost_per_input_token?.toString() || '',
+      costPerOutputToken: model.cost_per_output_token?.toString() || '',
     });
   };
 
@@ -131,10 +137,14 @@ export function ProviderList(): React.JSX.Element {
       display_name: editValues.displayName,
       max_context_tokens: maxTokens,
       is_enabled: model.is_enabled,
+      cost_per_input_token: editValues.costPerInputToken || undefined,
+      cost_per_output_token: editValues.costPerOutputToken || undefined,
     }).then(() => {
+      const costIn = editValues.costPerInputToken ? parseFloat(editValues.costPerInputToken) : undefined;
+      const costOut = editValues.costPerOutputToken ? parseFloat(editValues.costPerOutputToken) : undefined;
       const updated = models.map(m =>
         m.model_id === modelId
-          ? { ...m, display_name: editValues.displayName, max_context_tokens: maxTokens }
+          ? { ...m, display_name: editValues.displayName, max_context_tokens: maxTokens, cost_per_input_token: costIn, cost_per_output_token: costOut }
           : m
       );
       const next = new Map(expandedProviders);
@@ -241,9 +251,23 @@ export function ProviderList(): React.JSX.Element {
                                   <TextInput
                                     value={editValues.maxContextTokens}
                                     onChange={(_e, v) => setEditValues({ ...editValues, maxContextTokens: v.replace(/\D/g, '') })}
-                                    placeholder="Max tokens (e.g., 32768)"
-                                    style={{ width: '150px', fontSize: '0.85rem' }}
+                                    placeholder="Max tokens"
+                                    style={{ width: '120px', fontSize: '0.85rem' }}
                                     aria-label="Max context tokens"
+                                  />
+                                  <TextInput
+                                    value={editValues.costPerInputToken}
+                                    onChange={(_e, v) => setEditValues({ ...editValues, costPerInputToken: v })}
+                                    placeholder="Input cost"
+                                    style={{ width: '110px', fontSize: '0.85rem' }}
+                                    aria-label="Cost per input token"
+                                  />
+                                  <TextInput
+                                    value={editValues.costPerOutputToken}
+                                    onChange={(_e, v) => setEditValues({ ...editValues, costPerOutputToken: v })}
+                                    placeholder="Output cost"
+                                    style={{ width: '110px', fontSize: '0.85rem' }}
+                                    aria-label="Cost per output token"
                                   />
                                   <Button size="sm" onClick={handleSaveModel}>Save</Button>
                                   <Button size="sm" variant="link" onClick={() => setEditingModel(null)}>Cancel</Button>
@@ -253,6 +277,11 @@ export function ProviderList(): React.JSX.Element {
                                   <span style={{ flex: 1, fontSize: '0.85rem' }}>{m.display_name}</span>
                                   <span style={{ fontSize: '0.85rem', color: '#6a6e73', minWidth: '120px' }}>
                                     {m.max_context_tokens ? `${m.max_context_tokens.toLocaleString()} tokens` : 'No limit set'}
+                                  </span>
+                                  <span style={{ fontSize: '0.85rem', minWidth: '160px', color: (m.cost_per_input_token != null && m.cost_per_output_token != null) ? '#6a6e73' : '#c9190b' }}>
+                                    {m.cost_per_input_token != null && m.cost_per_output_token != null
+                                      ? `$${(m.cost_per_input_token * 1_000_000).toFixed(2)} / $${(m.cost_per_output_token * 1_000_000).toFixed(2)} per 1M`
+                                      : 'No pricing set'}
                                   </span>
                                   <Button variant="link" size="sm" onClick={() => handleEditModel(p.id, m.model_id)}>
                                     Edit
