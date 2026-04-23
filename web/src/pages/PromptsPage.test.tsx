@@ -19,7 +19,7 @@ describe('PromptsPage', () => {
     });
   });
 
-  it('renders prompts page with table', async () => {
+  it('renders prompts page heading', async () => {
     renderWithAuth(<PromptsPage />);
 
     await waitFor(() => {
@@ -35,7 +35,7 @@ describe('PromptsPage', () => {
     });
   });
 
-  it('loads prompt list', async () => {
+  it('shows prompt names in the list', async () => {
     renderWithAuth(<PromptsPage />);
 
     await waitFor(() => {
@@ -43,9 +43,50 @@ describe('PromptsPage', () => {
     });
   });
 
-  it('opens create modal when Create clicked', async () => {
-    const user = userEvent.setup();
+  it('shows empty state when no prompt is selected', async () => {
+    renderWithAuth(<PromptsPage />);
 
+    await waitFor(() => {
+      expect(screen.getByText(/Select a prompt from the list/i)).toBeInTheDocument();
+    });
+  });
+
+  it('shows prompt details when a prompt is clicked', async () => {
+    const user = userEvent.setup();
+    renderWithAuth(<PromptsPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Code Review')).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByText('Code Review'));
+
+    await waitFor(() => {
+      // Detail panel shows version and template content
+      expect(screen.getByText(/Version: v2/)).toBeInTheDocument();
+      expect(screen.getByText('Review this code')).toBeInTheDocument();
+    });
+  });
+
+  it('shows enabled/disabled labels in the list', async () => {
+    renderWithAuth(<PromptsPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Enabled')).toBeInTheDocument();
+    });
+  });
+
+  it('has workspace filter dropdown', async () => {
+    renderWithAuth(<PromptsPage />);
+
+    await waitFor(() => {
+      const dropdown = screen.getByLabelText(/workspace filter/i);
+      expect(dropdown).toBeInTheDocument();
+    });
+  });
+
+  it('opens inline editor when Create is clicked', async () => {
+    const user = userEvent.setup();
     renderWithAuth(<PromptsPage />);
 
     await waitFor(() => {
@@ -55,41 +96,79 @@ describe('PromptsPage', () => {
     await user.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Create Prompt Template' })).toBeInTheDocument();
+      // Inline editor should show in the detail panel, not a modal
+      expect(screen.getByLabelText(/^Name$/i)).toBeInTheDocument();
+      expect(screen.getByLabelText(/content/i)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Save Draft/i })).toBeInTheDocument();
     });
   });
 
-  it('renders table with commands and versions', async () => {
+  it('shows Edit button in detail panel for existing prompt', async () => {
+    const user = userEvent.setup();
     renderWithAuth(<PromptsPage />);
 
     await waitFor(() => {
-      expect(screen.getByText('/review')).toBeInTheDocument();
+      expect(screen.getByText('Code Review')).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByText('Code Review'));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Edit/i })).toBeInTheDocument();
+    });
+  });
+
+  it('shows Delete action in detail panel', async () => {
+    const user = userEvent.setup();
+    renderWithAuth(<PromptsPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Code Review')).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByText('Code Review'));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Delete/i })).toBeInTheDocument();
+    });
+  });
+
+  it('shows Enable button for enabled prompt with publish language', async () => {
+    const user = userEvent.setup();
+    renderWithAuth(<PromptsPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Code Review')).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByText('Code Review'));
+
+    await waitFor(() => {
+      // The mock prompt is already enabled, so should show Disable option
+      expect(screen.getByText(/Disable/i)).toBeInTheDocument();
+    });
+  });
+
+  it('shows version history with older versions', async () => {
+    const user = userEvent.setup();
+    renderWithAuth(<PromptsPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Code Review')).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByText('Code Review'));
+
+    await waitFor(() => {
+      // Should show link to expand version history
+      expect(screen.getByText(/1 older version/i)).toBeInTheDocument();
+    });
+
+    // Click to expand
+    await user.click(screen.getByText(/1 older version/i));
+
+    await waitFor(() => {
       expect(screen.getByText('v1')).toBeInTheDocument();
-    });
-  });
-
-  it('has enable/disable toggles', async () => {
-    renderWithAuth(<PromptsPage />);
-
-    await waitFor(() => {
-      const toggles = screen.queryAllByRole('switch');
-      expect(toggles.length).toBeGreaterThan(0);
-    });
-  });
-
-  it('shows version badges', async () => {
-    renderWithAuth(<PromptsPage />);
-
-    await waitFor(() => {
-      expect(screen.getByText('v1')).toBeInTheDocument();
-    });
-  });
-
-  it('displays command slugs', async () => {
-    renderWithAuth(<PromptsPage />);
-
-    await waitFor(() => {
-      expect(screen.getByText('/review')).toBeInTheDocument();
     });
   });
 });

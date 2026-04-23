@@ -1,52 +1,62 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Button,
+  Label,
   PageSection,
   Toolbar,
   ToolbarContent,
   ToolbarItem,
-  Switch,
-  Label,
 } from '@patternfly/react-core';
-import { Table, Thead, Tr, Th, Tbody, Td } from '@patternfly/react-table';
 import { Layout } from '../components/Layout';
-import { PromptModal } from '../components/PromptModal';
+import { PromptDetailPanel } from '../components/PromptDetailPanel';
 import { promptsApi, PromptTemplate, PromptVariable } from '../api/prompts';
+import { workspacesApi, Workspace } from '../api/workspaces';
 import { HelpTooltip } from '../components/help/HelpTooltip';
 
-export function PromptsPage() {
+export function PromptsPage(): React.JSX.Element {
   const [prompts, setPrompts] = useState<PromptTemplate[]>([]);
-  const [showModal, setShowModal] = useState(false);
-  const [editingTemplate, setEditingTemplate] = useState<PromptTemplate | undefined>(undefined);
-  const [expandedVersions, setExpandedVersions] = useState<Set<string>>(new Set());
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [selectedWorkspace, setSelectedWorkspace] = useState<string>('');
+  const [selectedPromptId, setSelectedPromptId] = useState<string | null>(null);
+  const [isEditing, setIsEditing] = useState(false);
 
-  const loadPrompts = () => {
-    promptsApi.list().then(setPrompts).catch(console.error);
+  const loadPrompts = (): void => {
+    const workspaceId = selectedWorkspace || undefined;
+    promptsApi.list(workspaceId).then(setPrompts).catch(console.error);
   };
 
   useEffect(() => {
-    loadPrompts();
+    workspacesApi.list().then(setWorkspaces).catch(console.error);
   }, []);
 
-  const handleCreate = () => {
-    setEditingTemplate(undefined);
-    setShowModal(true);
+  useEffect(() => {
+    loadPrompts();
+  }, [selectedWorkspace]);
+
+  const handleCreate = (): void => {
+    setSelectedPromptId(null);
+    setIsEditing(true);
   };
 
-  const handleEdit = (template: PromptTemplate) => {
-    setEditingTemplate(template);
-    setShowModal(true);
+  const handleEdit = (): void => {
+    setIsEditing(true);
   };
 
-  const handleSave = async (data: { name: string; command: string; content: string; tags: string[]; variables: PromptVariable[] }) => {
+  const handleCancelEdit = (): void => {
+    setIsEditing(false);
+  };
+
+  const handleSave = async (data: { name: string; command: string; content: string; tags: string[]; variables: PromptVariable[]; workspace_id?: string }): Promise<void> => {
     try {
-      if (editingTemplate) {
-        await promptsApi.update(editingTemplate.id, {
+      const selectedPrompt = prompts.find(p => p.id === selectedPromptId);
+      if (selectedPrompt) {
+        const updated = await promptsApi.update(selectedPrompt.id, {
           command: data.command,
           content: data.content,
           tags: data.tags,
           variables: data.variables,
         });
+        setSelectedPromptId(updated.id);
       } else {
         await promptsApi.create({
           name: data.name,
@@ -54,9 +64,19 @@ export function PromptsPage() {
           content: data.content,
           tags: data.tags,
           variables: data.variables,
-          is_enabled: true,
+          workspace_id: data.workspace_id,
+          is_enabled: false,
         });
+        // Switch filter to match newly created prompt's workspace (or global if no workspace)
+        // useEffect on selectedWorkspace handles the reload — don't call loadPrompts() here to avoid race
+        const targetFilter = data.workspace_id || '';
+        if (targetFilter !== selectedWorkspace) {
+          setSelectedWorkspace(targetFilter);
+          setIsEditing(false);
+          return; // useEffect will reload with new filter
+        }
       }
+      setIsEditing(false);
       loadPrompts();
     } catch (err) {
       console.error('Save failed:', err);
@@ -64,45 +84,66 @@ export function PromptsPage() {
     }
   };
 
-  const handleDelete = async (id: string, name: string) => {
-    if (!confirm(`Delete template "${name}"? This will remove all versions.`)) return;
+  const handleDelete = async (id: string, name: string): Promise<void> => {
+    const selectedPrompt = prompts.find(p => p.id === id);
+    const versionText = selectedPrompt ? `v${selectedPrompt.version}` : 'this version';
+    if (!confirm(`Delete "${name}" ${versionText}?`)) return;
     try {
       await promptsApi.delete(id);
+      if (selectedPromptId === id) {
+        setSelectedPromptId(null);
+        setIsEditing(false);
+      }
       loadPrompts();
     } catch (err) {
       console.error('Delete failed:', err);
     }
   };
 
-  const handleToggleEnabled = async (template: PromptTemplate) => {
+  // Group by name, sort versions descending — latest first
+  const latestPrompts = useMemo(() => {
+    const grouped = prompts.reduce((acc, p) => {
+      if (!acc[p.name]) {
+        acc[p.name] = [];
+      }
+      acc[p.name].push(p);
+      return acc;
+    }, {} as Record<string, PromptTemplate[]>);
+
+    for (const versions of Object.values(grouped)) {
+      versions.sort((a, b) => b.version - a.version);
+    }
+
+    return Object.values(grouped).map(versions => versions[0]);
+  }, [prompts]);
+
+  const selectedPrompt = prompts.find(p => p.id === selectedPromptId) ?? undefined;
+  const grouped = useMemo(() => {
+    return prompts.reduce((acc, p) => {
+      if (!acc[p.name]) {
+        acc[p.name] = [];
+      }
+      acc[p.name].push(p);
+      return acc;
+    }, {} as Record<string, PromptTemplate[]>);
+  }, [prompts]);
+  const selectedVersions = selectedPrompt ? (grouped[selectedPrompt.name] || []) : [];
+
+  const handleToggleEnabled = async (template: PromptTemplate): Promise<void> => {
     try {
-      await promptsApi.update(template.id, { is_enabled: !template.is_enabled });
+      const updated = await promptsApi.update(template.id, {
+        command: template.command,
+        content: template.content,
+        tags: template.tags,
+        variables: template.variables,
+        is_enabled: !template.is_enabled,
+      });
+      setSelectedPromptId(updated.id);
       loadPrompts();
     } catch (err) {
       console.error('Toggle failed:', err);
     }
   };
-
-  const toggleVersionHistory = (name: string) => {
-    setExpandedVersions(prev => {
-      const next = new Set(prev);
-      if (next.has(name)) {
-        next.delete(name);
-      } else {
-        next.add(name);
-      }
-      return next;
-    });
-  };
-
-  // Group by name, show latest version in main row
-  const grouped = prompts.reduce((acc, p) => {
-    if (!acc[p.name]) {
-      acc[p.name] = [];
-    }
-    acc[p.name].push(p);
-    return acc;
-  }, {} as Record<string, PromptTemplate[]>);
 
   return (
     <Layout>
@@ -120,115 +161,87 @@ export function PromptsPage() {
             </ToolbarItem>
             <ToolbarItem variant="separator" />
             <ToolbarItem>
+              <select
+                aria-label="Workspace filter"
+                value={selectedWorkspace}
+                onChange={(e) => setSelectedWorkspace(e.target.value)}
+                style={{ padding: '0.5rem', borderRadius: '4px', border: '1px solid #d2d2d2' }}
+              >
+                <option value="">Global prompts</option>
+                {workspaces.map(ws => (
+                  <option key={ws.id} value={ws.id}>{ws.name}</option>
+                ))}
+              </select>
+            </ToolbarItem>
+            <ToolbarItem variant="separator" />
+            <ToolbarItem>
               <Button variant="primary" onClick={handleCreate}>Create</Button>
             </ToolbarItem>
           </ToolbarContent>
         </Toolbar>
 
-        <Table variant="compact">
-          <Thead>
-            <Tr>
-              <Th>Name</Th>
-              <Th>Command</Th>
-              <Th>Version</Th>
-              <Th>Tags</Th>
-              <Th>Status</Th>
-              <Th>Actions</Th>
-            </Tr>
-          </Thead>
-          <Tbody>
-            {Object.keys(grouped).length === 0 && (
-              <Tr>
-                <Td colSpan={6} style={{ textAlign: 'center', padding: '2rem', color: '#6a6e73' }}>
-                  No prompt templates. Click "Create" to add one.
-                </Td>
-              </Tr>
+        {/* List + Detail layout */}
+        <div style={{ display: 'flex', gap: '1px', background: '#d2d2d2', borderRadius: '8px', overflow: 'hidden', marginTop: '1rem', minHeight: '400px' }}>
+          {/* Left rail — prompt list */}
+          <div style={{ width: '300px', flexShrink: 0, background: 'white', overflowY: 'auto' }}>
+            {latestPrompts.length === 0 ? (
+              <div style={{ padding: '2rem', textAlign: 'center', color: '#6a6e73', fontSize: '0.875rem' }}>
+                No prompt templates. Click &quot;Create&quot; to add one.
+              </div>
+            ) : (
+              latestPrompts.map(p => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => { setSelectedPromptId(p.id); setIsEditing(false); }}
+                  style={{
+                    display: 'block',
+                    width: '100%',
+                    padding: '0.75rem 1rem',
+                    border: 'none',
+                    borderBottom: '1px solid #f0f0f0',
+                    background: selectedPromptId === p.id ? '#e7f1fa' : 'transparent',
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
+                    <span style={{ fontWeight: 500, fontSize: '0.875rem' }}>{p.name}</span>
+                    <Label color={p.is_enabled ? 'green' : 'grey'} isCompact>
+                      {p.is_enabled ? 'Enabled' : 'Disabled'}
+                    </Label>
+                  </div>
+                  <div style={{ fontSize: '0.75rem', color: '#6a6e73' }}>
+                    <code>/{p.command || '—'}</code>
+                    {p.workspace_id && <span style={{ marginLeft: '0.5rem' }}>• workspace</span>}
+                  </div>
+                </button>
+              ))
             )}
-            {Object.entries(grouped).map(([name, versions]) => {
-              const latest = versions[0];
-              const hasOlderVersions = versions.length > 1;
-              const showHistory = expandedVersions.has(name);
+          </div>
 
-              return (
-                <>
-                  <Tr key={latest.id}>
-                    <Td>
-                      {latest.name}
-                      {hasOlderVersions && (
-                        <Button
-                          variant="link"
-                          size="sm"
-                          onClick={() => toggleVersionHistory(name)}
-                          style={{ marginLeft: '0.5rem', fontSize: '0.75rem' }}
-                        >
-                          {showHistory ? 'Hide' : 'Show'} {versions.length - 1} older version{versions.length - 1 !== 1 ? 's' : ''}
-                        </Button>
-                      )}
-                    </Td>
-                    <Td>
-                      <code style={{ fontSize: '0.875rem', color: '#0066cc' }}>
-                        /{latest.command || '—'}
-                      </code>
-                    </Td>
-                    <Td>v{latest.version}</Td>
-                    <Td>{latest.tags?.join(', ') || '—'}</Td>
-                    <Td>
-                      <Label color={latest.is_enabled ? 'green' : 'grey'}>
-                        {latest.is_enabled ? 'Enabled' : 'Disabled'}
-                      </Label>
-                    </Td>
-                    <Td>
-                      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-                        <Switch
-                          id={`toggle-${latest.id}`}
-                          aria-label="Enable/disable"
-                          isChecked={latest.is_enabled}
-                          onChange={() => handleToggleEnabled(latest)}
-                        />
-                        <Button variant="link" size="sm" onClick={() => handleEdit(latest)}>
-                          Edit
-                        </Button>
-                        <Button variant="link" isDanger size="sm" onClick={() => handleDelete(latest.id, latest.name)}>
-                          Delete
-                        </Button>
-                      </div>
-                    </Td>
-                  </Tr>
-
-                  {showHistory && versions.slice(1).map(old => (
-                    <Tr key={old.id} style={{ backgroundColor: '#f5f5f5' }}>
-                      <Td style={{ paddingLeft: '2rem', fontSize: '0.875rem', color: '#6a6e73' }}>
-                        (older version)
-                      </Td>
-                      <Td>
-                        <code style={{ fontSize: '0.875rem', color: '#6a6e73' }}>
-                          /{old.command || '—'}
-                        </code>
-                      </Td>
-                      <Td>v{old.version}</Td>
-                      <Td>{old.tags?.join(', ') || '—'}</Td>
-                      <Td>—</Td>
-                      <Td style={{ fontSize: '0.75rem', color: '#6a6e73' }}>
-                        {new Date(old.created_at).toLocaleString()}
-                      </Td>
-                    </Tr>
-                  ))}
-                </>
-              );
-            })}
-          </Tbody>
-        </Table>
-
-        {showModal && (
-          <PromptModal
-            isOpen={showModal}
-            onClose={() => setShowModal(false)}
-            onSave={handleSave}
-            template={editingTemplate}
-          />
-        )}
+          {/* Right panel — detail, editor, or empty state */}
+          <div style={{ flex: 1, background: 'white' }}>
+            {(selectedPrompt || isEditing) ? (
+              <PromptDetailPanel
+                template={selectedPrompt}
+                allVersions={selectedVersions}
+                isEditing={isEditing}
+                onEdit={handleEdit}
+                onCancelEdit={handleCancelEdit}
+                onSave={handleSave}
+                onDelete={handleDelete}
+                onToggleEnabled={handleToggleEnabled}
+                workspaces={workspaces}
+              />
+            ) : (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: '#6a6e73', fontSize: '0.875rem' }}>
+                Select a prompt from the list to view details, or click Create to start a new one.
+              </div>
+            )}
+          </div>
+        </div>
       </PageSection>
     </Layout>
   );
 }
-
