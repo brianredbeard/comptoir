@@ -3,24 +3,26 @@
 package e2e
 
 import (
+	"fmt"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestProviderWizard_CreateAndList(t *testing.T) {
-	baseURL := envOrDefault("CHATPLATFORM_API_URL", "http://localhost:8080/api/v1")
-	keycloakURL := envOrDefault("CHATPLATFORM_KEYCLOAK_URL", "http://localhost:8081")
-
-	client := newTestClient(baseURL)
+	client := newTestClient(apiURL)
 	err := client.authenticate(keycloakURL, "admin", "admin")
 	require.NoError(t, err, "admin authentication failed")
 
+	// Use unique name to avoid collision with prior test runs
+	providerName := fmt.Sprintf("E2E OpenAI %d", time.Now().UnixMilli())
+
 	// Create provider via wizard API
 	createReq := map[string]interface{}{
-		"name":                       "Test OpenAI",
+		"name":                       providerName,
 		"type":                       "openai",
 		"credentials":                map[string]string{"api_key": "sk-test-key"},
 		"default_max_context_tokens": 32768,
@@ -31,16 +33,17 @@ func TestProviderWizard_CreateAndList(t *testing.T) {
 	}
 
 	var createResp map[string]interface{}
-	resp, err := client.doJSON("POST", "/admin/providers", createReq, &createResp)
+	resp, err := client.doJSON("POST", "/api/v1/admin/providers", createReq, &createResp)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusCreated, resp.StatusCode, "provider creation should succeed")
 
 	providerID, ok := createResp["id"].(string)
 	require.True(t, ok, "response should include provider ID")
+	defer client.doJSON("DELETE", "/api/v1/admin/providers/"+providerID, nil, nil) // cleanup
 
 	// List providers
 	var listResp map[string]interface{}
-	resp, err = client.doJSON("GET", "/admin/providers", nil, &listResp)
+	resp, err = client.doJSON("GET", "/api/v1/admin/providers", nil, &listResp)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 
@@ -54,7 +57,7 @@ func TestProviderWizard_CreateAndList(t *testing.T) {
 		pMap := p.(map[string]interface{})
 		if pMap["id"] == providerID {
 			found = true
-			assert.Equal(t, "Test OpenAI", pMap["name"])
+			assert.Equal(t, providerName, pMap["name"])
 			assert.Equal(t, "openai", pMap["type"])
 			break
 		}
@@ -63,16 +66,13 @@ func TestProviderWizard_CreateAndList(t *testing.T) {
 }
 
 func TestModelPicker_OnlyEnabledModels(t *testing.T) {
-	baseURL := envOrDefault("CHATPLATFORM_API_URL", "http://localhost:8080/api/v1")
-	keycloakURL := envOrDefault("CHATPLATFORM_KEYCLOAK_URL", "http://localhost:8081")
-
-	client := newTestClient(baseURL)
+	client := newTestClient(apiURL)
 	err := client.authenticate(keycloakURL, "admin", "admin")
 	require.NoError(t, err)
 
 	// Get enabled models
 	var modelsResp map[string]interface{}
-	resp, err := client.doJSON("GET", "/models", nil, &modelsResp)
+	resp, err := client.doJSON("GET", "/api/v1/models", nil, &modelsResp)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 
@@ -90,11 +90,8 @@ func TestModelPicker_OnlyEnabledModels(t *testing.T) {
 }
 
 func TestProviderCreation_NonAdminDenied(t *testing.T) {
-	baseURL := envOrDefault("CHATPLATFORM_API_URL", "http://localhost:8080/api/v1")
-	keycloakURL := envOrDefault("CHATPLATFORM_KEYCLOAK_URL", "http://localhost:8081")
-
-	client := newTestClient(baseURL)
-	err := client.authenticate(keycloakURL, "user@example.com", "user123")
+	client := newTestClient(apiURL)
+	err := client.authenticate(keycloakURL, "bob", "bob")
 	require.NoError(t, err, "user authentication failed")
 
 	createReq := map[string]interface{}{
@@ -105,7 +102,7 @@ func TestProviderCreation_NonAdminDenied(t *testing.T) {
 		"models":                     []interface{}{},
 	}
 
-	resp, err := client.doJSON("POST", "/admin/providers", createReq, nil)
+	resp, err := client.doJSON("POST", "/api/v1/admin/providers", createReq, nil)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, resp.StatusCode, "non-admin should be denied")
 }
