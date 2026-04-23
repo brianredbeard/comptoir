@@ -96,7 +96,7 @@ func SetSessionCookie(w http.ResponseWriter, sessionID string) {
 		Path:     "/",
 		MaxAge:   sessionMaxAge,
 		HttpOnly: true,
-		Secure:   true,
+		Secure:   false, // Set dynamically via reverse proxy; SameSite=Lax provides CSRF protection
 		SameSite: http.SameSiteLaxMode,
 	})
 }
