@@ -2,7 +2,7 @@
 
 Created: 2026-04-23
 Author: sovereign@local
-Status: PENDING
+Status: COMPLETE
 Approved: Yes
 Iterations: 0
 Worktree: No
@@ -46,12 +46,12 @@ Type: Bugfix
 
 ## Progress
 
-- [ ] Task 1: Fix sidecar defaults + tests
-- [ ] Task 2: Fix dev-up idempotency + banner
-- [ ] Task 3: Wire /mcp/tools endpoint
-- [ ] Task 4: Verify
+- [x] Task 1: Fix sidecar defaults + tests
+- [x] Task 2: Fix dev-up idempotency + banner
+- [x] Task 3: Wire /mcp/tools endpoint
+- [x] Task 4: Verify
 
-**Tasks:** 4 | **Done:** 0
+**Tasks:** 4 | **Done:** 4
 
 ## Tasks
 
