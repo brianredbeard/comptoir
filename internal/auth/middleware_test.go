@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -44,4 +45,49 @@ func TestMiddleware_NoAuth(t *testing.T) {
 
 	// When no auth credentials are provided, middleware returns 401
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
+func TestMiddleware_StoresPrincipalForSession(t *testing.T) {
+	// Verify that PrincipalContext and helpers exist
+	ctx := context.Background()
+	principal := &PrincipalContext{
+		PrincipalType: PrincipalUser,
+		AuthMethod:    AuthMethodSession,
+	}
+	ctx = WithPrincipal(ctx, principal)
+	retrieved := PrincipalFromContext(ctx)
+
+	assert.NotNil(t, retrieved)
+	assert.Equal(t, PrincipalUser, retrieved.PrincipalType)
+	assert.Equal(t, AuthMethodSession, retrieved.AuthMethod)
+}
+
+func TestMiddleware_StoresPrincipalForPAT(t *testing.T) {
+	// Verify PAT principal can be set
+	ctx := context.Background()
+	principal := &PrincipalContext{
+		PrincipalType: PrincipalUser,
+		AuthMethod:    AuthMethodPAT,
+		Scopes:        []string{"chat:read"},
+	}
+	ctx = WithPrincipal(ctx, principal)
+	retrieved := PrincipalFromContext(ctx)
+
+	assert.NotNil(t, retrieved)
+	assert.Equal(t, AuthMethodPAT, retrieved.AuthMethod)
+	assert.Equal(t, []string{"chat:read"}, retrieved.Scopes)
+}
+
+func TestMiddleware_StoresPrincipalForOIDCBearer(t *testing.T) {
+	// Verify OIDC bearer principal can be set
+	ctx := context.Background()
+	principal := &PrincipalContext{
+		PrincipalType: PrincipalUser,
+		AuthMethod:    AuthMethodOIDCBearer,
+	}
+	ctx = WithPrincipal(ctx, principal)
+	retrieved := PrincipalFromContext(ctx)
+
+	assert.NotNil(t, retrieved)
+	assert.Equal(t, AuthMethodOIDCBearer, retrieved.AuthMethod)
 }

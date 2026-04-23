@@ -10,6 +10,7 @@ type contextKey string
 
 const userContextKey contextKey = "user"
 const accessTokenContextKey contextKey = "access_token"
+const principalContextKey contextKey = "principal"
 
 // WithUser stores a user in the context
 func WithUser(ctx context.Context, user *models.User) context.Context {
@@ -31,4 +32,15 @@ func WithAccessToken(ctx context.Context, token string) context.Context {
 func AccessTokenFromContext(ctx context.Context) string {
 	token, _ := ctx.Value(accessTokenContextKey).(string)
 	return token
+}
+
+// WithPrincipal stores a principal in the context
+func WithPrincipal(ctx context.Context, principal *PrincipalContext) context.Context {
+	return context.WithValue(ctx, principalContextKey, principal)
+}
+
+// PrincipalFromContext retrieves the authenticated principal from the context
+func PrincipalFromContext(ctx context.Context) *PrincipalContext {
+	principal, _ := ctx.Value(principalContextKey).(*PrincipalContext)
+	return principal
 }

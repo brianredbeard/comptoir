@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/redhat/chatplatform/pkg/api"
 	"github.com/redhat/chatplatform/pkg/models"
 )
@@ -30,7 +31,20 @@ func Middleware(sessions SessionStoreInterface, users *UserStore, oidc *OIDCProv
 							user.Groups = session.Groups
 						}
 					}
-					ctx := WithUser(r.Context(), user)
+
+					// Set principal context
+					principal := &PrincipalContext{
+						PrincipalType:   PrincipalUser,
+						PrincipalID:     user.Subject,
+						AuthMethod:      AuthMethodSession,
+						KeycloakSubject: user.Subject,
+					}
+					if user.ID != uuid.Nil {
+						principal.UserID = &user.ID
+					}
+
+					ctx := WithPrincipal(r.Context(), principal)
+					ctx = WithUser(ctx, user)
 					next.ServeHTTP(w, r.WithContext(ctx))
 					return
 				}
@@ -56,7 +70,20 @@ func Middleware(sessions SessionStoreInterface, users *UserStore, oidc *OIDCProv
 						return
 					}
 
-					ctx := WithUser(r.Context(), user)
+					// Set principal context
+					principal := &PrincipalContext{
+						PrincipalType:   PrincipalUser,
+						PrincipalID:     user.Subject,
+						AuthMethod:      AuthMethodPAT,
+						Scopes:          scopes,
+						KeycloakSubject: user.Subject,
+					}
+					if user.ID != uuid.Nil {
+						principal.UserID = &user.ID
+					}
+
+					ctx := WithPrincipal(r.Context(), principal)
+					ctx = WithUser(ctx, user)
 					ctx = WithScopes(ctx, scopes)
 					next.ServeHTTP(w, r.WithContext(ctx))
 					return
@@ -79,7 +106,19 @@ func Middleware(sessions SessionStoreInterface, users *UserStore, oidc *OIDCProv
 					}
 					user.Groups = userInfo.Groups
 
-					ctx := WithUser(r.Context(), user)
+					// Set principal context
+					principal := &PrincipalContext{
+						PrincipalType:   PrincipalUser,
+						PrincipalID:     user.Subject,
+						AuthMethod:      AuthMethodOIDCBearer,
+						KeycloakSubject: user.Subject,
+					}
+					if user.ID != uuid.Nil {
+						principal.UserID = &user.ID
+					}
+
+					ctx := WithPrincipal(r.Context(), principal)
+					ctx = WithUser(ctx, user)
 					next.ServeHTTP(w, r.WithContext(ctx))
 					return
 				}
