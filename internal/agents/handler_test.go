@@ -164,6 +164,19 @@ func (m *mockStore) GetDirectoryEntry(ctx context.Context, blueprintID uuid.UUID
 	return nil, nil
 }
 
+// mockStoreWithVersions extends mockStore to return real versions/blueprints for interface creation tests
+type mockStoreWithVersions struct {
+	mockStore
+}
+
+func (m *mockStoreWithVersions) GetVersionByID(ctx context.Context, id uuid.UUID) (*models.AgentBlueprintVersion, error) {
+	return &models.AgentBlueprintVersion{ID: id, BlueprintID: uuid.New(), Version: "1.0.0"}, nil
+}
+
+func (m *mockStoreWithVersions) GetBlueprint(ctx context.Context, workspaceID, id uuid.UUID) (*models.AgentBlueprint, error) {
+	return &models.AgentBlueprint{ID: id, WorkspaceID: workspaceID, Name: "Test BP", Slug: "test-bp"}, nil
+}
+
 type mockCheckerForbidden struct{}
 
 func (m *mockCheckerForbidden) Check(ctx context.Context, req rebac.CheckRequest) (bool, error) {
@@ -1311,7 +1324,7 @@ func TestHandler_NilChecker(t *testing.T) {
 // ========== Interface Handler Tests ==========
 
 func TestHandler_CreateInterface_Success(t *testing.T) {
-	handler := NewHandler(&mockStore{}, &mockChecker{})
+	handler := NewHandler(&mockStoreWithVersions{}, &mockChecker{})
 	wsID := uuid.New()
 	bpvID := uuid.New()
 

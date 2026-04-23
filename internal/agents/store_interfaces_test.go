@@ -58,10 +58,12 @@ func TestStore_GetInterface(t *testing.T) {
 		"id", "workspace_id", "blueprint_version_id", "slug", "name", "description",
 		"status", "invocation_mode", "auth_policy", "exposure_policy",
 		"input_schema", "output_schema", "a2a_overrides", "created_at", "updated_at",
+		"blueprint_name", "blueprint_slug", "version_string", "workspace_name",
 	}).AddRow(
 		ifID, wsID, bpvID, "test", "Test", "desc",
 		"active", "sync", nil, "org",
 		nil, nil, nil, time.Now(), time.Now(),
+		"BP", "bp-slug", "1.0.0", "WS",
 	)
 
 	mock.ExpectQuery("SELECT").
