@@ -326,6 +326,61 @@ func TestHandleDelete(t *testing.T) {
 	})
 }
 
+func TestHandleGetWorkspace_ForbiddenWithoutView(t *testing.T) {
+	id := uuid.New()
+	ws := &models.Workspace{ID: id, Name: "Test WS"}
+	store := &mockWorkspaceStore{ws: ws}
+	checker := &mockChecker{checkResult: false}
+	h := NewHandler(store, checker, nil)
+
+	req := httptest.NewRequest("GET", "/workspaces/"+id.String(), nil)
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", id.String())
+	ctx := context.WithValue(userContext(), chi.RouteCtxKey, rctx)
+	req = req.WithContext(ctx)
+	w := httptest.NewRecorder()
+
+	h.HandleGet(w, req)
+
+	assert.Equal(t, http.StatusNotFound, w.Code)
+}
+
+func TestHandleUpdateWorkspace_ForbiddenWithoutManage(t *testing.T) {
+	id := uuid.New()
+	checker := &mockChecker{checkResult: false}
+	h := NewHandler(nil, checker, nil)
+
+	body := bytes.NewReader([]byte(`{"name":"updated"}`))
+	req := httptest.NewRequest("PUT", "/workspaces/"+id.String(), body)
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", id.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+
+	h.HandleUpdate(w, req)
+
+	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
+func TestHandleDeleteWorkspace_ForbiddenWithoutManage(t *testing.T) {
+	id := uuid.New()
+	store := &mockWorkspaceStore{}
+	checker := &mockChecker{checkResult: false}
+	h := NewHandler(store, checker, nil)
+
+	req := httptest.NewRequest("DELETE", "/workspaces/"+id.String(), nil)
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", id.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+
+	h.HandleDelete(w, req)
+
+	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
 func TestHandleAddMember(t *testing.T) {
 	t.Run("unauthorized", func(t *testing.T) {
 		h := NewHandler(nil, nil, nil)
