@@ -469,7 +469,7 @@ export function ChatInput({ conversationId, workspaceId, onSend, onInsert, disab
 
   return (
     <div
-      style={{ borderTop: '1px solid #d2d2d2', position: 'relative' }}
+      style={{ borderTop: '1px solid var(--pf-t--global--border--color--default)', position: 'relative' }}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
@@ -482,13 +482,13 @@ export function ChatInput({ conversationId, workspaceId, onSend, onInsert, disab
           right: 0,
           bottom: 0,
           backgroundColor: 'rgba(0, 120, 215, 0.1)',
-          border: '2px dashed #0078d7',
+          border: '2px dashed var(--pf-t--global--text--color--brand--default)',
           zIndex: 10,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
           fontSize: '1.2rem',
-          color: '#0078d7',
+          color: 'var(--pf-t--global--text--color--brand--default)',
           pointerEvents: 'none',
         }}>
           Drop files here

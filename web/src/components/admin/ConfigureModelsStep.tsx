@@ -77,7 +77,7 @@ export function ConfigureModelsStep({
 
       <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: '1rem' }}>
         <thead>
-          <tr style={{ borderBottom: '2px solid #d2d2d2', textAlign: 'left' }}>
+          <tr style={{ borderBottom: '2px solid var(--pf-t--global--border--color--default)', textAlign: 'left' }}>
             <th style={{ padding: '0.5rem', width: '40px' }}>Enable</th>
             <th style={{ padding: '0.5rem' }}>Model ID</th>
             <th style={{ padding: '0.5rem' }}>Display Name</th>
@@ -88,7 +88,7 @@ export function ConfigureModelsStep({
         </thead>
         <tbody>
           {models.map((m, i) => (
-            <tr key={m.id} style={{ borderBottom: '1px solid #d2d2d2' }}>
+            <tr key={m.id} style={{ borderBottom: '1px solid var(--pf-t--global--border--color--default)' }}>
               <td style={{ padding: '0.5rem' }}>
                 <Checkbox
                   id={`enable-${m.id}`}
@@ -134,7 +134,7 @@ export function ConfigureModelsStep({
           ))}
           {models.length === 0 && (
             <tr>
-              <td colSpan={6} style={{ padding: '2rem', textAlign: 'center', color: '#6a6e73' }}>
+              <td colSpan={6} style={{ padding: '2rem', textAlign: 'center', color: 'var(--pf-t--global--text--color--subtle)' }}>
                 No models discovered — go back and test the connection first
               </td>
             </tr>

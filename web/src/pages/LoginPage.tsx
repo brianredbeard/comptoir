@@ -58,7 +58,7 @@ export function LoginPage({ authProvider: authProviderProp }: LoginPageProps = {
     }}>
       <div style={{ textAlign: 'center' }}>
         <h1 style={{ fontSize: '2rem', marginBottom: '0.5rem' }}>Chat Platform</h1>
-        <p style={{ color: '#6a6e73' }}>
+        <p style={{ color: 'var(--pf-t--global--text--color--subtle)' }}>
           {authProvider === 'local' ? 'Local deployment' : 'Enterprise AI chat powered by Red Hat technology'}
         </p>
       </div>
@@ -85,7 +85,7 @@ export function LoginPage({ authProvider: authProviderProp }: LoginPageProps = {
             />
           </FormGroup>
           {error && (
-            <div style={{ color: '#c9190b', fontSize: '0.875rem', marginBottom: '1rem' }}>
+            <div style={{ color: 'var(--pf-t--global--text--color--status--danger--default)', fontSize: '0.875rem', marginBottom: '1rem' }}>
               {error}
             </div>
           )}

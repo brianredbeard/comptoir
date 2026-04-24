@@ -97,7 +97,7 @@ export function PromptModal({ isOpen, onClose, onSave, template }: PromptModalPr
               onChange={(_e, val) => setCommand(val)}
               placeholder="e.g., review"
             />
-            <div style={{ fontSize: '0.875rem', color: '#6a6e73', marginTop: '0.25rem' }}>
+            <div style={{ fontSize: '0.875rem', color: 'var(--pf-t--global--text--color--subtle)', marginTop: '0.25rem' }}>
               Users will type /{command} to invoke this template
             </div>
           </FormGroup>

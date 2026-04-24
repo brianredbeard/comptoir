@@ -121,7 +121,7 @@ export function PromptTestPanel({ template, onClose }: PromptTestPanelProps): Re
   };
 
   return (
-    <div style={{ borderTop: '2px solid #0066cc', padding: '1.5rem', background: '#fafafa' }}>
+    <div style={{ borderTop: '2px solid var(--pf-t--global--text--color--brand--default)', padding: '1.5rem', background: 'var(--pf-t--global--background--color--secondary--default)' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
         <h3 style={{ margin: 0, fontSize: '1rem' }}>Test Preview</h3>
         <Button variant="plain" size="sm" onClick={onClose} aria-label="Close">✕</Button>
@@ -130,7 +130,7 @@ export function PromptTestPanel({ template, onClose }: PromptTestPanelProps): Re
       {/* Variable inputs */}
       {(template.variables ?? []).length > 0 && (
         <div style={{ marginBottom: '1rem' }}>
-          <h4 style={{ fontSize: '0.875rem', fontWeight: 600, color: '#6a6e73', marginBottom: '0.75rem' }}>Variables</h4>
+          <h4 style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--pf-t--global--text--color--subtle)', marginBottom: '0.75rem' }}>Variables</h4>
           {(template.variables ?? []).map(variable => (
             <FormGroup
               key={variable.name}
@@ -140,7 +140,7 @@ export function PromptTestPanel({ template, onClose }: PromptTestPanelProps): Re
             >
               {renderInput(variable)}
               {variable.required && !values[variable.name]?.trim() && (
-                <div style={{ fontSize: '0.75rem', color: '#c9190b', marginTop: '0.25rem' }}>
+                <div style={{ fontSize: '0.75rem', color: 'var(--pf-t--global--text--color--status--danger--default)', marginTop: '0.25rem' }}>
                   {variable.name} is required
                 </div>
               )}
@@ -151,18 +151,18 @@ export function PromptTestPanel({ template, onClose }: PromptTestPanelProps): Re
 
       {/* Missing required warnings summary */}
       {missingRequired.length > 0 && (template.variables ?? []).length > 0 && (
-        <div style={{ fontSize: '0.8rem', color: '#c9190b', marginBottom: '0.75rem' }}>
+        <div style={{ fontSize: '0.8rem', color: 'var(--pf-t--global--text--color--status--danger--default)', marginBottom: '0.75rem' }}>
           {missingRequired.length} required variable{missingRequired.length !== 1 ? 's' : ''} not filled.
         </div>
       )}
 
       {/* Rendered output */}
       <div>
-        <h4 style={{ fontSize: '0.875rem', fontWeight: 600, color: '#6a6e73', marginBottom: '0.5rem' }}>Rendered Output</h4>
+        <h4 style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--pf-t--global--text--color--subtle)', marginBottom: '0.5rem' }}>Rendered Output</h4>
         <ClipboardCopy isReadOnly isExpanded variant="expansion" style={{ marginBottom: '0.5rem' }}>
           {rendered}
         </ClipboardCopy>
-        <div style={{ fontSize: '0.75rem', color: '#6a6e73' }}>
+        <div style={{ fontSize: '0.75rem', color: 'var(--pf-t--global--text--color--subtle)' }}>
           {rendered.length} characters
         </div>
       </div>

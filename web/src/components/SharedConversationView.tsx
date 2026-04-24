@@ -57,7 +57,7 @@ export function SharedConversationView(): React.JSX.Element {
   return (
     <div style={{ padding: '2rem' }}>
       <h1>{conversation?.title}</h1>
-      <p style={{ color: '#6a6e73', marginBottom: '2rem' }}>Shared conversation (read-only)</p>
+      <p style={{ color: 'var(--pf-t--global--text--color--subtle)', marginBottom: '2rem' }}>Shared conversation (read-only)</p>
       <MessageList messages={messages} />
     </div>
   );

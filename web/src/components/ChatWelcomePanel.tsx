@@ -14,7 +14,7 @@ export function ChatWelcomePanel({ prompts, onSelectPrompt }: ChatWelcomePanelPr
     <Bullseye>
       <div style={{ textAlign: 'center', maxWidth: '800px', padding: '2rem' }}>
         <h2>Start a conversation</h2>
-        <p style={{ color: '#6a6e73', marginBottom: '2rem' }}>
+        <p style={{ color: 'var(--pf-t--global--text--color--subtle)', marginBottom: '2rem' }}>
           Your model and prompt are set in the bar above. Choose a prompt to get started, or just type a message.
         </p>
 
@@ -30,7 +30,7 @@ export function ChatWelcomePanel({ prompts, onSelectPrompt }: ChatWelcomePanelPr
                 >
                   <CardBody>
                     <div style={{ fontWeight: 600, marginBottom: '0.5rem' }}>{p.name}</div>
-                    <div style={{ fontSize: '0.85rem', color: '#6a6e73' }}>
+                    <div style={{ fontSize: '0.85rem', color: 'var(--pf-t--global--text--color--subtle)' }}>
                       {p.content.substring(0, 80)}...
                     </div>
                   </CardBody>
@@ -47,7 +47,7 @@ export function ChatWelcomePanel({ prompts, onSelectPrompt }: ChatWelcomePanelPr
             </div>
           </>
         ) : (
-          <p style={{ color: '#6a6e73' }}>Type a message below to start chatting.</p>
+          <p style={{ color: 'var(--pf-t--global--text--color--subtle)' }}>Type a message below to start chatting.</p>
         )}
       </div>
     </Bullseye>

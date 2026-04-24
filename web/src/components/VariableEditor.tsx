@@ -28,7 +28,7 @@ export function VariableEditor({ variables, onChange }: VariableEditorProps): Re
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
       {variables.map((variable, index) => (
-        <div key={index} style={{ display: 'grid', gridTemplateColumns: '2fr 1.5fr 2fr auto auto auto', gap: '0.5rem', alignItems: 'end', padding: '0.5rem', backgroundColor: '#f5f5f5', borderRadius: '4px' }}>
+        <div key={index} style={{ display: 'grid', gridTemplateColumns: '2fr 1.5fr 2fr auto auto auto', gap: '0.5rem', alignItems: 'end', padding: '0.5rem', backgroundColor: 'var(--pf-t--global--background--color--secondary--default)', borderRadius: '4px' }}>
           <FormGroup label="Name" isRequired>
             <TextInput
               value={variable.name}

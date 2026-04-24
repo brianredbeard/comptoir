@@ -50,7 +50,7 @@ export function AttachmentDisplay({ attachments }: AttachmentDisplayProps): Reac
               maxHeight: '300px',
               borderRadius: '4px',
               cursor: 'pointer',
-              border: '1px solid #d2d2d2',
+              border: '1px solid var(--pf-t--global--border--color--default)',
             }}
             onClick={() => window.open(getAttachmentUrl(img), '_blank')}
           />
@@ -68,15 +68,15 @@ export function AttachmentDisplay({ attachments }: AttachmentDisplayProps): Reac
                 alignItems: 'center',
                 gap: '0.5rem',
                 padding: '0.5rem',
-                backgroundColor: '#f5f5f5',
-                border: '1px solid #d2d2d2',
+                backgroundColor: 'var(--pf-t--global--background--color--secondary--default)',
+                border: '1px solid var(--pf-t--global--border--color--default)',
                 borderRadius: '4px',
                 fontSize: '0.85rem',
               }}
             >
               {getCategoryIcon(att.category)}
               <span style={{ flex: 1, fontWeight: 500 }}>{att.filename}</span>
-              <span style={{ color: '#6a6e73' }}>{formatSize(att.size_bytes)}</span>
+              <span style={{ color: 'var(--pf-t--global--text--color--subtle)' }}>{formatSize(att.size_bytes)}</span>
               <Button
                 variant="link"
                 size="sm"

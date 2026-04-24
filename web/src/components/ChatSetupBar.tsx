@@ -39,7 +39,7 @@ export function ChatSetupBar({
   const selectedWorkspaceObj = workspaces.find(w => w.id === selectedWorkspace);
 
   return (
-    <div style={{ borderBottom: '1px solid #d2d2d2', padding: '0.75rem 1rem', background: '#f5f5f5' }}>
+    <div style={{ borderBottom: '1px solid var(--pf-t--global--border--color--default)', padding: '0.75rem 1rem', background: 'var(--pf-t--global--background--color--secondary--default)' }}>
       <Flex gap={{ default: 'gapMd' }} alignItems={{ default: 'alignItemsCenter' }}>
         <FlexItem>
           <ModelPicker value={selectedModel} onChange={onModelChange} />

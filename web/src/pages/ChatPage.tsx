@@ -181,7 +181,7 @@ export function ChatPage() {
       <HealthBanner db={health.db} spicedb={health.spicedb} providers={health.providers} />
       {activeConvId ? (
         <>
-          <div style={{ borderBottom: '1px solid #d2d2d2' }}>
+          <div style={{ borderBottom: '1px solid var(--pf-t--global--border--color--default)' }}>
             <Flex style={{ padding: '0.5rem 1rem', gap: '0.5rem', alignItems: 'center' }}>
               <FlexItem>
                 <ModelPicker value={selectedModel} onChange={handleModelChange} />
@@ -211,7 +211,7 @@ export function ChatPage() {
         </>
       ) : (
         <Bullseye>
-          <div style={{ textAlign: 'center', color: '#6a6e73' }}>
+          <div style={{ textAlign: 'center', color: 'var(--pf-t--global--text--color--subtle)' }}>
             <h2>Select a conversation or start a new chat</h2>
             <div style={{ marginTop: '1rem', display: 'flex', gap: '1rem', justifyContent: 'center', flexWrap: 'wrap' }}>
               <ModelPicker value={selectedModel} onChange={handleModelChange} />

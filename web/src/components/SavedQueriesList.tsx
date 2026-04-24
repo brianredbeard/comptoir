@@ -69,7 +69,7 @@ export function SavedQueriesList({ onSelectQuery }: SavedQueriesListProps): Reac
                 justifyContent: 'space-between',
               }}
               onMouseEnter={(e) => {
-                e.currentTarget.style.backgroundColor = '#f0f0f0';
+                e.currentTarget.style.backgroundColor = 'var(--pf-t--global--background--color--secondary--default)';
                 const btn = e.currentTarget.querySelector('.delete-btn') as HTMLElement;
                 if (btn) btn.style.display = 'block';
               }}
@@ -95,7 +95,7 @@ export function SavedQueriesList({ onSelectQuery }: SavedQueriesListProps): Reac
                   border: 'none',
                   cursor: 'pointer',
                   padding: '4px',
-                  color: '#6a6e73',
+                  color: 'var(--pf-t--global--text--color--subtle)',
                 }}
                 aria-label="Delete saved query"
               >

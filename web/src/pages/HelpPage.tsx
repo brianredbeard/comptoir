@@ -67,7 +67,7 @@ export function HelpPage(): React.JSX.Element {
               <Label color="blue">LOCAL Mode - Single User</Label>
             )}
           </div>
-          <p style={{ color: '#6a6e73', marginTop: '0.5rem' }}>
+          <p style={{ color: 'var(--pf-t--global--text--color--subtle)', marginTop: '0.5rem' }}>
             {isLocalMode
               ? 'Single-user deployment with local authentication. For team features, see STANDARD mode deployment.'
               : 'Complete guide to using the Chat Platform.'}

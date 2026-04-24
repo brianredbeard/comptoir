@@ -172,7 +172,7 @@ export function ProviderList(): React.JSX.Element {
 
       <table style={{ width: '100%', borderCollapse: 'collapse' }}>
         <thead>
-          <tr style={{ borderBottom: '2px solid #d2d2d2', textAlign: 'left' }}>
+          <tr style={{ borderBottom: '2px solid var(--pf-t--global--border--color--default)', textAlign: 'left' }}>
             <th style={{ padding: '0.5rem', width: '30px' }}></th>
             <th style={{ padding: '0.5rem' }}>Name</th>
             <th style={{ padding: '0.5rem' }}>Type</th>
@@ -186,7 +186,7 @@ export function ProviderList(): React.JSX.Element {
             const models = expandedProviders.get(p.id) || [];
             return (
               <>
-                <tr key={p.id} style={{ borderBottom: '1px solid #d2d2d2' }}>
+                <tr key={p.id} style={{ borderBottom: '1px solid var(--pf-t--global--border--color--default)' }}>
                   <td style={{ padding: '0.5rem', cursor: 'pointer' }} onClick={() => handleExpandProvider(p.id)}>
                     {isExpanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
                   </td>
@@ -228,12 +228,12 @@ export function ProviderList(): React.JSX.Element {
                   <tr key={`${p.id}-models`}>
                     <td></td>
                     <td colSpan={4} style={{ padding: '0 0.5rem 0.5rem 2rem' }}>
-                      <div style={{ backgroundColor: '#f5f5f5', padding: '0.5rem', borderRadius: '4px' }}>
+                      <div style={{ backgroundColor: 'var(--pf-t--global--background--color--secondary--default)', padding: '0.5rem', borderRadius: '4px' }}>
                         <strong style={{ fontSize: '0.9rem' }}>Models</strong>
                         {models.map(m => {
                           const isEditing = editingModel?.providerId === p.id && editingModel?.modelId === m.model_id;
                           return (
-                            <div key={m.model_id} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.25rem 0', borderBottom: '1px solid #e0e0e0' }}>
+                            <div key={m.model_id} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.25rem 0', borderBottom: '1px solid var(--pf-t--global--border--color--default)' }}>
                               <Switch
                                 id={`model-${m.id}`}
                                 aria-label={`Toggle ${m.model_id}`}
@@ -275,10 +275,10 @@ export function ProviderList(): React.JSX.Element {
                               ) : (
                                 <>
                                   <span style={{ flex: 1, fontSize: '0.85rem' }}>{m.display_name}</span>
-                                  <span style={{ fontSize: '0.85rem', color: '#6a6e73', minWidth: '120px' }}>
+                                  <span style={{ fontSize: '0.85rem', color: 'var(--pf-t--global--text--color--subtle)', minWidth: '120px' }}>
                                     {m.max_context_tokens ? `${m.max_context_tokens.toLocaleString()} tokens` : 'No limit set'}
                                   </span>
-                                  <span style={{ fontSize: '0.85rem', minWidth: '160px', color: (m.cost_per_input_token != null && m.cost_per_output_token != null) ? '#6a6e73' : '#c9190b' }}>
+                                  <span style={{ fontSize: '0.85rem', minWidth: '160px', color: (m.cost_per_input_token != null && m.cost_per_output_token != null) ? 'var(--pf-t--global--text--color--subtle)' : 'var(--pf-t--global--text--color--status--danger--default)' }}>
                                     {m.cost_per_input_token != null && m.cost_per_output_token != null
                                       ? `$${(m.cost_per_input_token * 1_000_000).toFixed(2)} / $${(m.cost_per_output_token * 1_000_000).toFixed(2)} per 1M`
                                       : 'No pricing set'}
@@ -300,7 +300,7 @@ export function ProviderList(): React.JSX.Element {
           })}
           {providers.length === 0 && (
             <tr>
-              <td colSpan={5} style={{ padding: '2rem', textAlign: 'center', color: '#6a6e73' }}>
+              <td colSpan={5} style={{ padding: '2rem', textAlign: 'center', color: 'var(--pf-t--global--text--color--subtle)' }}>
                 No providers configured
               </td>
             </tr>

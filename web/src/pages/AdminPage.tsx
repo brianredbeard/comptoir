@@ -35,10 +35,10 @@ export function AdminPage(): React.JSX.Element {
               <Card isClickable onClick={() => setActiveSection('providers')}>
                 <CardTitle>Infrastructure</CardTitle>
                 <CardBody>
-                  <p style={{ marginBottom: '0.75rem', color: '#6a6e73', fontSize: '0.875rem' }}>
+                  <p style={{ marginBottom: '0.75rem', color: 'var(--pf-t--global--text--color--subtle)', fontSize: '0.875rem' }}>
                     Configure AI providers and automation services
                   </p>
-                  <ul style={{ margin: 0, paddingLeft: '1.25rem', fontSize: '0.875rem', color: '#6a6e73' }}>
+                  <ul style={{ margin: 0, paddingLeft: '1.25rem', fontSize: '0.875rem', color: 'var(--pf-t--global--text--color--subtle)' }}>
                     <li>Providers</li>
                     <li>MCP Servers</li>
                   </ul>
@@ -49,10 +49,10 @@ export function AdminPage(): React.JSX.Element {
               <Card isClickable onClick={() => setActiveSection('users')}>
                 <CardTitle>Governance</CardTitle>
                 <CardBody>
-                  <p style={{ marginBottom: '0.75rem', color: '#6a6e73', fontSize: '0.875rem' }}>
+                  <p style={{ marginBottom: '0.75rem', color: 'var(--pf-t--global--text--color--subtle)', fontSize: '0.875rem' }}>
                     Manage users, budgets, and usage tracking
                   </p>
-                  <ul style={{ margin: 0, paddingLeft: '1.25rem', fontSize: '0.875rem', color: '#6a6e73' }}>
+                  <ul style={{ margin: 0, paddingLeft: '1.25rem', fontSize: '0.875rem', color: 'var(--pf-t--global--text--color--subtle)' }}>
                     <li>Users</li>
                     <li>Budgets</li>
                     <li>Usage & Costs</li>
@@ -64,10 +64,10 @@ export function AdminPage(): React.JSX.Element {
               <Card isClickable onClick={() => setActiveSection('audit')}>
                 <CardTitle>Safety & Audit</CardTitle>
                 <CardBody>
-                  <p style={{ marginBottom: '0.75rem', color: '#6a6e73', fontSize: '0.875rem' }}>
+                  <p style={{ marginBottom: '0.75rem', color: 'var(--pf-t--global--text--color--subtle)', fontSize: '0.875rem' }}>
                     Review compliance, moderation, and audit logs
                   </p>
-                  <ul style={{ margin: 0, paddingLeft: '1.25rem', fontSize: '0.875rem', color: '#6a6e73' }}>
+                  <ul style={{ margin: 0, paddingLeft: '1.25rem', fontSize: '0.875rem', color: 'var(--pf-t--global--text--color--subtle)' }}>
                     <li>Audit Log</li>
                     <li>Moderation</li>
                     <li>Deleted Messages</li>
@@ -89,7 +89,7 @@ export function AdminPage(): React.JSX.Element {
 
       case 'budgets':
         return (
-          <div style={{ padding: '2rem', textAlign: 'center', color: '#6a6e73' }}>
+          <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--pf-t--global--text--color--subtle)' }}>
             <h3 style={{ marginBottom: '1rem' }}>Budget Manager — Not Yet Available</h3>
             <p>Budget management will allow you to set spending limits and track costs per user.</p>
           </div>
@@ -106,7 +106,7 @@ export function AdminPage(): React.JSX.Element {
 
       case 'deleted-messages':
         return (
-          <div style={{ padding: '2rem', textAlign: 'center', color: '#6a6e73' }}>
+          <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--pf-t--global--text--color--subtle)' }}>
             <h3 style={{ marginBottom: '1rem' }}>Deleted Messages — Not Yet Available</h3>
             <p>Deleted message review will allow admins to view soft-deleted messages for compliance purposes.</p>
           </div>
@@ -129,9 +129,9 @@ export function AdminPage(): React.JSX.Element {
         </Title>
 
         {/* Nav + Content split */}
-        <div style={{ display: 'flex', flexDirection: 'row', flexWrap: 'wrap', gap: '1px', background: '#d2d2d2', borderRadius: '8px', overflow: 'hidden', minHeight: '500px' }}>
+        <div style={{ display: 'flex', flexDirection: 'row', flexWrap: 'wrap', gap: '1px', background: 'var(--pf-t--global--border--color--default)', borderRadius: '8px', overflow: 'hidden', minHeight: '500px' }}>
           {/* Left nav */}
-          <div style={{ width: '220px', minWidth: 'min(200px, 100%)', flexShrink: 1, flexBasis: '200px', background: 'white' }}>
+          <div style={{ width: '220px', minWidth: 'min(200px, 100%)', flexShrink: 1, flexBasis: '200px', background: 'var(--pf-t--global--background--color--primary--default)' }}>
             <Nav>
               <NavList>
                 <NavItem isActive={activeSection === 'overview'} onClick={() => setActiveSection('overview')}>
@@ -175,7 +175,7 @@ export function AdminPage(): React.JSX.Element {
           </div>
 
           {/* Right content area */}
-          <div style={{ flex: 1, background: 'white', padding: '1rem' }}>
+          <div style={{ flex: 1, background: 'var(--pf-t--global--background--color--primary--default)', padding: '1rem' }}>
             {renderContent()}
           </div>
         </div>
