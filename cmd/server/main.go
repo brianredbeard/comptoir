@@ -26,6 +26,7 @@ import (
 	"github.com/redhat/chatplatform/internal/collab"
 	"github.com/redhat/chatplatform/internal/documents"
 	"github.com/redhat/chatplatform/internal/mcpctrl"
+	"github.com/redhat/chatplatform/internal/openaicompat"
 	"github.com/redhat/chatplatform/internal/prompts"
 	appRebac "github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/internal/sharing"
@@ -391,6 +392,12 @@ func run(logger *slog.Logger) error {
 			chatHandler.RegisterRoutes(r)
 			msgHandler.RegisterMessageRoutes(r)
 			attHandler.RegisterAttachmentRoutes(r)
+
+			// OpenAI-compatible completions endpoint (STANDARD/SCALED only — requires pricing/budget/usage stores)
+			if rt.DB.Pool != nil {
+				openaiHandler := openaicompat.NewHandler(providerRegistry, modelLister, usageStore)
+				openaiHandler.RegisterRoutes(r)
+			}
 			if patHandler != nil {
 				patHandler.RegisterPATRoutes(r)
 			}
