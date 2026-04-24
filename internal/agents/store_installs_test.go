@@ -30,7 +30,7 @@ func TestStore_CreateInstall_SameWorkspace(t *testing.T) {
 		DisplayName:        "My Agent",
 		Status:             "active",
 		UpdateChannel:      "pinned",
-		CreatedBy:          uuid.New(),
+		CreatedBy:          ptrUUID(uuid.New()),
 	}
 
 	// Expect validation query (version belongs to blueprint, blueprint is published, same workspace)
@@ -69,7 +69,7 @@ func TestStore_CreateInstall_CrossWorkspace_Published(t *testing.T) {
 		DisplayName:        "Installed Agent",
 		Status:             "active",
 		UpdateChannel:      "auto_minor",
-		CreatedBy:          uuid.New(),
+		CreatedBy:          ptrUUID(uuid.New()),
 	}
 
 	// Cross-workspace: validation query checks visibility != 'private'
@@ -120,7 +120,7 @@ func TestStore_ListInstallsByWorkspace_ExcludesOrphaned(t *testing.T) {
 
 	// Should filter out orphaned installs (WHERE blueprint_id IS NOT NULL)
 	rows := pgxmock.NewRows([]string{"id", "workspace_id", "blueprint_id", "blueprint_version_id", "display_name", "status", "update_channel", "overrides", "created_by", "created_at", "updated_at", "blueprint_name", "version_string"}).
-		AddRow(uuid.New(), wsID, &bpID, &versionID, "Active Install", "active", "pinned", nil, uuid.New(), time.Now(), time.Now(), "Test Blueprint", "1.0.0")
+		AddRow(uuid.New(), wsID, &bpID, &versionID, "Active Install", "active", "pinned", nil, ptrUUID(uuid.New()), time.Now(), time.Now(), "Test Blueprint", "1.0.0")
 
 	mock.ExpectQuery("SELECT (.+) FROM agent_installs ai (.+) WHERE ai.workspace_id = \\$1 AND ai.blueprint_id IS NOT NULL").
 		WithArgs(wsID).
@@ -262,7 +262,7 @@ func TestStore_GetInstall_Found(t *testing.T) {
 	mock.ExpectQuery("SELECT (.+) FROM agent_installs ai").
 		WithArgs(installID, wsID).
 		WillReturnRows(pgxmock.NewRows([]string{"id", "workspace_id", "blueprint_id", "blueprint_version_id", "display_name", "status", "update_channel", "overrides", "created_by", "created_at", "updated_at", "blueprint_name", "version_string"}).
-			AddRow(installID, wsID, &bpID, &versionID, "My Agent", "active", "pinned", nil, uuid.New(), time.Now(), time.Now(), "Test BP", "1.0.0"))
+			AddRow(installID, wsID, &bpID, &versionID, "My Agent", "active", "pinned", nil, ptrUUID(uuid.New()), time.Now(), time.Now(), "Test BP", "1.0.0"))
 
 	install, err := store.GetInstall(context.Background(), wsID, installID)
 	require.NoError(t, err)

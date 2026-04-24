@@ -497,6 +497,40 @@ func TestUploadDocument_ForbiddenWithoutWorkspaceUseDocuments(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, w.Code)
 }
 
+func serviceAccountCtx() context.Context {
+	clientID := "automation-bot"
+	principal := &auth.PrincipalContext{
+		PrincipalType:    auth.PrincipalServiceAccount,
+		PrincipalID:      clientID,
+		AuthMethod:       auth.AuthMethodClientCredential,
+		KeycloakClientID: &clientID,
+	}
+	return auth.WithPrincipal(context.Background(), principal)
+	// NOTE: no auth.WithUser — UserFromContext returns nil
+}
+
+func TestUploadDocument_ServiceAccount_SucceedsWithNilUploadedBy(t *testing.T) {
+	store := &mockDocStore{}
+	h := NewHandler(store, nil, nil) // no checker — skip authz for unit test
+
+	body := &bytes.Buffer{}
+	writer := multipart.NewWriter(body)
+	wsID := uuid.New()
+	writer.WriteField("workspace_id", wsID.String())
+	part, _ := writer.CreateFormFile("file", "bot-report.txt")
+	io.WriteString(part, "automated report content")
+	writer.Close()
+
+	req := httptest.NewRequest("POST", "/documents", body)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	req = req.WithContext(serviceAccountCtx())
+	w := httptest.NewRecorder()
+
+	h.HandleUpload(w, req)
+
+	assert.Equal(t, http.StatusCreated, w.Code, "Service account should be able to upload documents")
+}
+
 func TestRegisterRoutes(t *testing.T) {
 	h := NewHandler(&mockDocStore{}, nil, nil)
 	r := chi.NewRouter()

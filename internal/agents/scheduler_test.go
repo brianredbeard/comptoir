@@ -26,7 +26,7 @@ func TestScheduler_PollCreatesRun(t *testing.T) {
 
 	// First poll finds one due schedule
 	rows := pgxmock.NewRows([]string{"id", "workspace_id", "install_id", "name", "cron_expr", "timezone", "enabled", "next_run_at", "last_run_at", "last_run_id", "input_params", "created_by", "created_at", "updated_at"}).
-		AddRow(schedID, wsID, installID, "Daily", "0 9 * * *", "UTC", true, &dueTime, nil, nil, nil, uuid.New(), time.Now(), time.Now())
+		AddRow(schedID, wsID, installID, "Daily", "0 9 * * *", "UTC", true, &dueTime, nil, nil, nil, ptrUUID(uuid.New()), time.Now(), time.Now())
 	mock.ExpectQuery("SELECT (.+) FROM agent_schedules WHERE enabled = true AND next_run_at").
 		WillReturnRows(rows)
 

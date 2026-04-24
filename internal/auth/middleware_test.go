@@ -91,3 +91,56 @@ func TestMiddleware_StoresPrincipalForOIDCBearer(t *testing.T) {
 	assert.NotNil(t, retrieved)
 	assert.Equal(t, AuthMethodOIDCBearer, retrieved.AuthMethod)
 }
+
+func TestBearerTokenPropagation_PATPath(t *testing.T) {
+	// Verify that WithAccessToken stores the bearer token
+	// and AccessTokenFromContext retrieves it correctly
+	ctx := context.Background()
+	token := "cpat_abc123def456"
+
+	ctx = WithAccessToken(ctx, token)
+	retrieved := AccessTokenFromContext(ctx)
+
+	assert.Equal(t, token, retrieved, "PAT bearer token should be stored and retrievable from context")
+}
+
+func TestBearerTokenPropagation_OIDCPath(t *testing.T) {
+	ctx := context.Background()
+	token := "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.example"
+
+	ctx = WithAccessToken(ctx, token)
+	retrieved := AccessTokenFromContext(ctx)
+
+	assert.Equal(t, token, retrieved, "OIDC bearer token should be stored and retrievable from context")
+}
+
+func TestBearerTokenPropagation_ServiceAccountPath(t *testing.T) {
+	ctx := context.Background()
+	token := "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.client-credentials"
+	clientID := "automation-bot"
+
+	// Service account path sets principal + access token
+	principal := &PrincipalContext{
+		PrincipalType:    PrincipalServiceAccount,
+		PrincipalID:      clientID,
+		AuthMethod:       AuthMethodClientCredential,
+		KeycloakClientID: &clientID,
+	}
+	ctx = WithPrincipal(ctx, principal)
+	ctx = WithAccessToken(ctx, token)
+
+	// Verify both are retrievable
+	retrievedPrincipal := PrincipalFromContext(ctx)
+	retrievedToken := AccessTokenFromContext(ctx)
+
+	assert.NotNil(t, retrievedPrincipal)
+	assert.Equal(t, PrincipalServiceAccount, retrievedPrincipal.PrincipalType)
+	assert.Equal(t, token, retrievedToken, "Service account bearer token should be stored for downstream MCP sessions")
+	assert.Nil(t, UserFromContext(ctx), "UserFromContext should be nil for service accounts")
+}
+
+func TestBearerTokenPropagation_EmptyWithoutAuth(t *testing.T) {
+	ctx := context.Background()
+	retrieved := AccessTokenFromContext(ctx)
+	assert.Equal(t, "", retrieved, "AccessTokenFromContext should return empty string when no token set")
+}

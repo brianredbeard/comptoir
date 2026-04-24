@@ -1701,3 +1701,74 @@ func TestHandler_GetDirectoryEntry_NotFound(t *testing.T) {
 	handler.HandleGetDirectoryEntry(w, req)
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
+
+func ptrUUID(u uuid.UUID) *uuid.UUID {
+	return &u
+}
+
+// serviceAccountContext creates a context with a service account principal and NO user
+func serviceAccountContext() context.Context {
+	clientID := "automation-bot"
+	saID := uuid.New()
+	principal := &auth.PrincipalContext{
+		PrincipalType:    auth.PrincipalServiceAccount,
+		PrincipalID:      clientID,
+		AuthMethod:       auth.AuthMethodClientCredential,
+		ServiceAccountID: &saID,
+		KeycloakClientID: &clientID,
+	}
+	return auth.WithPrincipal(context.Background(), principal)
+	// NOTE: no auth.WithUser — UserFromContext returns nil
+}
+
+func TestHandler_CreateBlueprint_ServiceAccount(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	body := map[string]interface{}{
+		"name":        "Bot Agent",
+		"slug":        "bot-agent",
+		"description": "Created by service account",
+	}
+	bodyJSON, _ := json.Marshal(body)
+	req := httptest.NewRequest("POST", "/workspaces/"+wsID.String()+"/blueprints", bytes.NewReader(bodyJSON))
+	req = req.WithContext(serviceAccountContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleCreateBlueprint(w, req)
+
+	// Service account should succeed (principal auth gate passes, CreatedBy is nil)
+	assert.Equal(t, http.StatusCreated, w.Code)
+}
+
+func TestHandler_CreateRun_ServiceAccount(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	body := map[string]string{"install_id": uuid.New().String()}
+	bodyJSON, _ := json.Marshal(body)
+	req := httptest.NewRequest("POST", "/workspaces/"+wsID.String()+"/runs", bytes.NewReader(bodyJSON))
+	req = req.WithContext(serviceAccountContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleCreateRun(w, req)
+
+	// Service account should succeed (principal auth gate passes, InitiatedBy is nil)
+	assert.Equal(t, http.StatusCreated, w.Code)
+}
+
+func TestHandler_ListBlueprints_ServiceAccount(t *testing.T) {
+	handler := NewHandler(&mockStore{}, &mockChecker{})
+	wsID := uuid.New()
+	req := httptest.NewRequest("GET", "/workspaces/"+wsID.String()+"/blueprints", nil)
+	req = req.WithContext(serviceAccountContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("wsId", wsID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	handler.HandleListBlueprints(w, req)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+}

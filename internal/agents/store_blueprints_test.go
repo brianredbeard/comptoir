@@ -27,7 +27,7 @@ func TestStore_CreateBlueprint(t *testing.T) {
 		Description: "A test agent",
 		Status:      "draft",
 		Visibility:  "private",
-		CreatedBy:   uuid.New(),
+		CreatedBy:   ptrUUID(uuid.New()),
 	}
 
 	newID := uuid.New()
@@ -72,8 +72,8 @@ func TestStore_ListBlueprintsByWorkspace(t *testing.T) {
 	wsID := uuid.New()
 
 	rows := pgxmock.NewRows([]string{"id", "workspace_id", "slug", "name", "description", "status", "visibility", "current_version_id", "created_by", "created_at", "updated_at"}).
-		AddRow(uuid.New(), wsID, "agent-1", "Agent 1", "First", "published", "org", nil, uuid.New(), time.Now(), time.Now()).
-		AddRow(uuid.New(), wsID, "agent-2", "Agent 2", "Second", "draft", "private", nil, uuid.New(), time.Now(), time.Now())
+		AddRow(uuid.New(), wsID, "agent-1", "Agent 1", "First", "published", "org", nil, ptrUUID(uuid.New()), time.Now(), time.Now()).
+		AddRow(uuid.New(), wsID, "agent-2", "Agent 2", "Second", "draft", "private", nil, ptrUUID(uuid.New()), time.Now(), time.Now())
 
 	mock.ExpectQuery("SELECT (.+) FROM agent_blueprints WHERE workspace_id = \\$1").
 		WithArgs(wsID).
@@ -99,13 +99,13 @@ func TestStore_CreateVersion_TransitionsStatusToPublished(t *testing.T) {
 	mock.ExpectQuery("SELECT (.+) FROM agent_blueprints WHERE id = \\$1 AND workspace_id = \\$2").
 		WithArgs(bpID, wsID).
 		WillReturnRows(pgxmock.NewRows([]string{"id", "workspace_id", "slug", "name", "description", "status", "visibility", "current_version_id", "created_by", "created_at", "updated_at"}).
-			AddRow(bpID, wsID, "test", "Test", "Desc", "draft", "private", nil, uuid.New(), time.Now(), time.Now()))
+			AddRow(bpID, wsID, "test", "Test", "Desc", "draft", "private", nil, ptrUUID(uuid.New()), time.Now(), time.Now()))
 
 	version := &models.AgentBlueprintVersion{
 		BlueprintID: bpID,
 		Version:     "1.0.0",
 		Manifest:    []byte(`{"instructions": "test"}`),
-		CreatedBy:   uuid.New(),
+		CreatedBy:   ptrUUID(uuid.New()),
 	}
 
 	newVersionID := uuid.New()
@@ -145,7 +145,7 @@ func TestStore_GetBlueprint_Found(t *testing.T) {
 	mock.ExpectQuery("SELECT (.+) FROM agent_blueprints WHERE id = \\$1 AND workspace_id = \\$2").
 		WithArgs(bpID, wsID).
 		WillReturnRows(pgxmock.NewRows([]string{"id", "workspace_id", "slug", "name", "description", "status", "visibility", "current_version_id", "created_by", "created_at", "updated_at"}).
-			AddRow(bpID, wsID, "test", "Test", "Desc", "published", "org", nil, uuid.New(), time.Now(), time.Now()))
+			AddRow(bpID, wsID, "test", "Test", "Desc", "published", "org", nil, ptrUUID(uuid.New()), time.Now(), time.Now()))
 
 	bp, err := store.GetBlueprint(context.Background(), wsID, bpID)
 	require.NoError(t, err)
@@ -166,7 +166,7 @@ func TestStore_GetBlueprintForInstall(t *testing.T) {
 	mock.ExpectQuery("SELECT (.+) FROM agent_blueprints WHERE id = \\$1").
 		WithArgs(bpID).
 		WillReturnRows(pgxmock.NewRows([]string{"id", "workspace_id", "slug", "name", "description", "status", "visibility", "current_version_id", "created_by", "created_at", "updated_at"}).
-			AddRow(bpID, uuid.New(), "test", "Test", "Desc", "published", "org", nil, uuid.New(), time.Now(), time.Now()))
+			AddRow(bpID, uuid.New(), "test", "Test", "Desc", "published", "org", nil, ptrUUID(uuid.New()), time.Now(), time.Now()))
 
 	bp, err := store.GetBlueprintForInstall(context.Background(), bpID)
 	require.NoError(t, err)
@@ -274,7 +274,7 @@ func TestStore_GetVersionByID_Found(t *testing.T) {
 	mock.ExpectQuery("SELECT (.+) FROM agent_blueprint_versions WHERE id = \\$1").
 		WithArgs(vID).
 		WillReturnRows(pgxmock.NewRows([]string{"id", "blueprint_id", "version", "manifest", "published_at", "created_by", "created_at"}).
-			AddRow(vID, bpID, "1.0.0", []byte(`{"instructions":"test"}`), time.Now(), uuid.New(), time.Now()))
+			AddRow(vID, bpID, "1.0.0", []byte(`{"instructions":"test"}`), time.Now(), ptrUUID(uuid.New()), time.Now()))
 
 	v, err := store.GetVersionByID(context.Background(), vID)
 	require.NoError(t, err)
@@ -311,7 +311,7 @@ func TestStore_GetLatestVersion_Found(t *testing.T) {
 	mock.ExpectQuery("SELECT (.+) FROM agent_blueprint_versions WHERE blueprint_id = \\$1").
 		WithArgs(bpID).
 		WillReturnRows(pgxmock.NewRows([]string{"id", "blueprint_id", "version", "manifest", "published_at", "created_by", "created_at"}).
-			AddRow(uuid.New(), bpID, "2.0.0", []byte(`{}`), time.Now(), uuid.New(), time.Now()))
+			AddRow(uuid.New(), bpID, "2.0.0", []byte(`{}`), time.Now(), ptrUUID(uuid.New()), time.Now()))
 
 	v, err := store.GetLatestVersion(context.Background(), bpID)
 	require.NoError(t, err)
@@ -333,12 +333,12 @@ func TestStore_ListVersionsByBlueprint(t *testing.T) {
 	mock.ExpectQuery("SELECT (.+) FROM agent_blueprints WHERE id = \\$1 AND workspace_id = \\$2").
 		WithArgs(bpID, wsID).
 		WillReturnRows(pgxmock.NewRows([]string{"id", "workspace_id", "slug", "name", "description", "status", "visibility", "current_version_id", "created_by", "created_at", "updated_at"}).
-			AddRow(bpID, wsID, "test", "Test", "Desc", "published", "org", nil, uuid.New(), time.Now(), time.Now()))
+			AddRow(bpID, wsID, "test", "Test", "Desc", "published", "org", nil, ptrUUID(uuid.New()), time.Now(), time.Now()))
 
 	// Mock version list
 	rows := pgxmock.NewRows([]string{"id", "blueprint_id", "version", "manifest", "published_at", "created_by", "created_at"}).
-		AddRow(uuid.New(), bpID, "1.0.0", []byte(`{}`), time.Now(), uuid.New(), time.Now()).
-		AddRow(uuid.New(), bpID, "1.1.0", []byte(`{}`), time.Now(), uuid.New(), time.Now())
+		AddRow(uuid.New(), bpID, "1.0.0", []byte(`{}`), time.Now(), ptrUUID(uuid.New()), time.Now()).
+		AddRow(uuid.New(), bpID, "1.1.0", []byte(`{}`), time.Now(), ptrUUID(uuid.New()), time.Now())
 
 	mock.ExpectQuery("SELECT (.+) FROM agent_blueprint_versions WHERE blueprint_id = \\$1").
 		WithArgs(bpID).

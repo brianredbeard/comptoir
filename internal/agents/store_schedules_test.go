@@ -28,7 +28,7 @@ func TestStore_CreateSchedule_ValidInstall(t *testing.T) {
 		CronExpr:    "0 9 * * *",
 		Timezone:    "UTC",
 		Enabled:     true,
-		CreatedBy:   uuid.New(),
+		CreatedBy:   ptrUUID(uuid.New()),
 	}
 
 	// Expect install validation query
@@ -65,7 +65,7 @@ func TestStore_CreateSchedule_InvalidCronExpr(t *testing.T) {
 		Name:        "Bad Schedule",
 		CronExpr:    "not-a-cron-expr",
 		Timezone:    "UTC",
-		CreatedBy:   uuid.New(),
+		CreatedBy:   ptrUUID(uuid.New()),
 	}
 
 	// Expect install validation query first
@@ -95,7 +95,7 @@ func TestStore_CreateSchedule_InvalidInstall(t *testing.T) {
 		Name:        "Test Schedule",
 		CronExpr:    "0 9 * * *",
 		Timezone:    "UTC",
-		CreatedBy:   uuid.New(),
+		CreatedBy:   ptrUUID(uuid.New()),
 	}
 
 	// Install doesn't exist or belongs to different workspace
@@ -122,7 +122,7 @@ func TestStore_GetDueSchedules(t *testing.T) {
 	dueTime := time.Now().Add(-1 * time.Minute)
 
 	rows := pgxmock.NewRows([]string{"id", "workspace_id", "install_id", "name", "cron_expr", "timezone", "enabled", "next_run_at", "last_run_at", "last_run_id", "input_params", "created_by", "created_at", "updated_at"}).
-		AddRow(schedID, wsID, installID, "Daily", "0 9 * * *", "UTC", true, &dueTime, nil, nil, nil, uuid.New(), time.Now(), time.Now())
+		AddRow(schedID, wsID, installID, "Daily", "0 9 * * *", "UTC", true, &dueTime, nil, nil, nil, ptrUUID(uuid.New()), time.Now(), time.Now())
 
 	mock.ExpectQuery("SELECT (.+) FROM agent_schedules WHERE enabled = true AND next_run_at").
 		WillReturnRows(rows)
@@ -228,7 +228,7 @@ func TestStore_EnableSchedule(t *testing.T) {
 	mock.ExpectQuery("SELECT (.+) FROM agent_schedules WHERE").
 		WithArgs(wsID, schedID).
 		WillReturnRows(pgxmock.NewRows([]string{"id", "workspace_id", "install_id", "name", "cron_expr", "timezone", "enabled", "next_run_at", "last_run_at", "last_run_id", "input_params", "created_by", "created_at", "updated_at"}).
-			AddRow(schedID, wsID, uuid.New(), "Test", "0 9 * * *", "UTC", false, nil, nil, nil, nil, uuid.New(), time.Now(), time.Now()))
+			AddRow(schedID, wsID, uuid.New(), "Test", "0 9 * * *", "UTC", false, nil, nil, nil, nil, ptrUUID(uuid.New()), time.Now(), time.Now()))
 
 	mock.ExpectExec("UPDATE agent_schedules SET enabled = true, next_run_at").
 		WithArgs(schedID, wsID, pgxmock.AnyArg()). // computed next_run_at
@@ -266,7 +266,7 @@ func TestStore_ListSchedulesByWorkspace(t *testing.T) {
 	wsID := uuid.New()
 
 	rows := pgxmock.NewRows([]string{"id", "workspace_id", "install_id", "name", "cron_expr", "timezone", "enabled", "next_run_at", "last_run_at", "last_run_id", "input_params", "created_by", "created_at", "updated_at"}).
-		AddRow(uuid.New(), wsID, uuid.New(), "Daily", "0 9 * * *", "UTC", true, nil, nil, nil, nil, uuid.New(), time.Now(), time.Now())
+		AddRow(uuid.New(), wsID, uuid.New(), "Daily", "0 9 * * *", "UTC", true, nil, nil, nil, nil, ptrUUID(uuid.New()), time.Now(), time.Now())
 
 	mock.ExpectQuery("SELECT (.+) FROM agent_schedules WHERE workspace_id").
 		WithArgs(wsID).
