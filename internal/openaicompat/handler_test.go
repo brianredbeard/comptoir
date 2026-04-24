@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/mozilla-ai/any-llm-go/providers"
 	"github.com/redhat/chatplatform/internal/auth"
+	"github.com/redhat/chatplatform/internal/chat"
 	"github.com/redhat/chatplatform/pkg/models"
 )
 
@@ -53,6 +54,16 @@ type mockRegistry struct {
 
 func (m *mockRegistry) GetProviderForModel(_ context.Context, _ string) (providers.Provider, string, error) {
 	return m.provider, m.model, m.err
+}
+
+// mockModelLister implements chat.ModelLister for testing
+type mockModelLister struct {
+	models []*chat.EnabledModelResponse
+	err    error
+}
+
+func (m *mockModelLister) ListEnabledModels(_ context.Context) ([]*chat.EnabledModelResponse, error) {
+	return m.models, m.err
 }
 
 // mockUsageStore implements UsageRecorder for testing
@@ -391,5 +402,108 @@ func TestHandleChatCompletions_StreamError(t *testing.T) {
 	// Should contain error message
 	if !strings.Contains(body, "stream interrupted") || !strings.Contains(body, "error") {
 		t.Error("expected error message in stream")
+	}
+}
+
+func TestHandleListModels(t *testing.T) {
+	ml := &mockModelLister{
+		models: []*chat.EnabledModelResponse{
+			{ID: "gemini/models/gemini-2.5-flash", Name: "Gemini 2.5 Flash", Provider: "gemini"},
+			{ID: "ramalama/tinyllama:latest", Name: "TinyLlama", Provider: "ramalama"},
+		},
+	}
+	h := NewHandler(nil, ml, nil)
+
+	r := chi.NewRouter()
+	h.RegisterRoutes(r)
+
+	req := httptest.NewRequest(http.MethodGet, "/openai/v1/models", nil)
+	w := httptest.NewRecorder()
+
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var resp map[string]interface{}
+	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+
+	// Check object field
+	if resp["object"] != "list" {
+		t.Errorf("expected object=list, got %v", resp["object"])
+	}
+
+	// Check data array
+	data, ok := resp["data"].([]interface{})
+	if !ok {
+		t.Fatalf("expected data to be array, got %T", resp["data"])
+	}
+	if len(data) != 2 {
+		t.Errorf("expected 2 models, got %d", len(data))
+	}
+
+	// Check first model structure
+	model0, ok := data[0].(map[string]interface{})
+	if !ok {
+		t.Fatalf("expected model to be map, got %T", data[0])
+	}
+	if model0["id"] != "gemini/models/gemini-2.5-flash" {
+		t.Errorf("expected id=gemini/models/gemini-2.5-flash, got %v", model0["id"])
+	}
+	if model0["object"] != "model" {
+		t.Errorf("expected object=model, got %v", model0["object"])
+	}
+	if model0["owned_by"] != "gemini" {
+		t.Errorf("expected owned_by=gemini, got %v", model0["owned_by"])
+	}
+
+	// Check second model
+	model1, ok := data[1].(map[string]interface{})
+	if !ok {
+		t.Fatalf("expected model to be map, got %T", data[1])
+	}
+	if model1["id"] != "ramalama/tinyllama:latest" {
+		t.Errorf("expected id=ramalama/tinyllama:latest, got %v", model1["id"])
+	}
+	if model1["owned_by"] != "ramalama" {
+		t.Errorf("expected owned_by=ramalama, got %v", model1["owned_by"])
+	}
+}
+
+func TestHandleListModels_NilLister(t *testing.T) {
+	h := NewHandler(nil, nil, nil)
+
+	r := chi.NewRouter()
+	h.RegisterRoutes(r)
+
+	req := httptest.NewRequest(http.MethodGet, "/openai/v1/models", nil)
+	w := httptest.NewRecorder()
+
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var resp map[string]interface{}
+	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+
+	// Check object field
+	if resp["object"] != "list" {
+		t.Errorf("expected object=list, got %v", resp["object"])
+	}
+
+	// Check data array is empty
+	data, ok := resp["data"].([]interface{})
+	if !ok {
+		t.Fatalf("expected data to be array, got %T", resp["data"])
+	}
+	if len(data) != 0 {
+		t.Errorf("expected empty array, got %d models", len(data))
 	}
 }

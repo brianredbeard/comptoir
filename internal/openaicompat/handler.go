@@ -129,11 +129,44 @@ func (h *Handler) HandleChatCompletions(w http.ResponseWriter, r *http.Request) 
 	api.WriteJSON(w, http.StatusOK, resp)
 }
 
+// openaiModel represents a model in OpenAI format
+type openaiModel struct {
+	ID      string `json:"id"`
+	Object  string `json:"object"`
+	Created int64  `json:"created"`
+	OwnedBy string `json:"owned_by"`
+}
+
 // HandleListModels handles GET /openai/v1/models
 func (h *Handler) HandleListModels(w http.ResponseWriter, r *http.Request) {
+	models := []openaiModel{}
+
+	if h.modelLister != nil {
+		enabled, err := h.modelLister.ListEnabledModels(r.Context())
+		if err != nil {
+			slog.Warn("failed to list models", "error", err)
+			// Return empty list on error
+			api.WriteJSON(w, http.StatusOK, map[string]interface{}{
+				"object": "list",
+				"data":   []openaiModel{},
+			})
+			return
+		}
+
+		// Map EnabledModelResponse to OpenAI format
+		for _, m := range enabled {
+			models = append(models, openaiModel{
+				ID:      m.ID,
+				Object:  "model",
+				Created: 0,
+				OwnedBy: m.Provider,
+			})
+		}
+	}
+
 	api.WriteJSON(w, http.StatusOK, map[string]interface{}{
 		"object": "list",
-		"data":   []interface{}{},
+		"data":   models,
 	})
 }
 
