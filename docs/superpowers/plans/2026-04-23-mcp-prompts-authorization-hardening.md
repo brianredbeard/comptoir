@@ -11,30 +11,86 @@ Type: Feature
 
 **Context:** The principal normalization spec (2026-04-23-keycloak-spicedb-request-authorization.md) established `PrincipalFromContext`, `authz.RequirePermission`, and workspace capability permissions. However, two endpoint families were left without proper workspace-scoped authorization:
 
-1. MCP server creation and allowed-hosts configuration have no permission check beyond authentication.
-2. Prompt create/get/update/delete have no workspace-scoped permission checks.
+1. MCP server creation, allowed-hosts configuration (both read and write), and the server lifecycle have no permission check beyond authentication.
+2. Prompt create/get/update/delete have no workspace-scoped permission checks, and the data model allows workspace-less prompts whose authorization semantics are undefined.
 
 These are pre-existing gaps that became more visible once the principal contract was normalized.
+
+## Design Decisions (resolve before implementation)
+
+### D1. MCP server creation and workspace association
+
+**Current state:** `POST /mcp/servers` (`internal/mcpctrl/handler.go:80`) creates a standalone `mcp_server_definitions` row and grants the caller `admin` on the new resource (`handler.go:111`). Workspace association is a separate table (`internal/platform/db/migrations/000025_create_mcp_workspace_servers.up.sql:6`) managed independently.
+
+**Decision needed:** Does `POST /mcp/servers` also write the workspace association atomically, or does it remain a two-step process?
+
+| Option | Trade-off |
+|--------|-----------|
+| **A. Atomic create + associate** — `workspace_id` required in create body; handler writes both `mcp_server_definitions` row and `mcp_workspace_servers` row in a single transaction; authorization checks `workspace:manage_integrations` before insert | Clean API, no orphaned server definitions, workspace context always available for authorization |
+| **B. Keep two-step** — create remains global, a separate `POST /mcp/servers/{id}/workspaces` associates to workspaces; authorization deferred to the association step | Backward compatible, but leaves a window where server definitions exist without workspace context and no admin-level gate on creation |
+
+### D2. Allowed-hosts scope
+
+**Current state:** `GET /mcp/config/allowed-hosts` (`internal/mcpctrl/handler.go:283`) returns the full SSRF allowlist with no auth check at all. `PUT /mcp/config/allowed-hosts` (`handler.go:303`) only checks for authentication.
+
+**Decision needed:** Is this a global admin operation or workspace-scoped?
+
+| Option | Trade-off |
+|--------|-----------|
+| **A. System admin** — require a platform-admin role (e.g. `system:manage_config` or membership in an admin group) | Matches intent: SSRF allowlist is a global security control, not workspace-scoped |
+| **B. Workspace admin** — tie to a specific workspace's `manage_integrations` | Doesn't make sense conceptually: the allowlist is global, not per-workspace |
+
+### D3. Global prompts authorization model
+
+**Current state:** `PromptTemplate.WorkspaceID` is `*uuid.UUID` (`pkg/models/prompt.go:10`), and the schema allows NULL (`internal/platform/db/migrations/000012_create_prompt_templates.up.sql`). `GET /prompts` without `workspace_id` returns all prompts (`internal/prompts/handler.go:90`). `GET /prompts/commands` returns all enabled slash commands globally (`internal/prompts/handler.go:191`).
+
+**Decision needed:** Are global (workspace-less) prompts a supported concept?
+
+| Option | Trade-off |
+|--------|-----------|
+| **A. All prompts require workspace** — make `workspace_id` non-nullable; migrate existing NULL-workspace prompts to the creator's personal workspace; all CRUD checks `workspace:use_prompts` or `workspace:view` | Simple authorization model, no special-case paths |
+| **B. Global prompts are admin-managed** — prompts with `workspace_id = NULL` are system-level; only platform admins can create/edit/delete them; any authenticated principal can read them; workspace-scoped prompts use standard workspace permissions | Preserves the global prompt concept for shared templates, but adds a second authorization path |
+| **C. Global prompts are read-only public** — no one creates new global prompts through the API; they come from seed data or admin tooling; the API only manages workspace-scoped prompts | Simplest to implement, but limits flexibility |
 
 ## Acceptance Criteria
 
 ### MCP Admin Authorization
 
-- [ ] `POST /mcp/servers` requires `workspace:manage_integrations` — this requires adding a `workspace_id` field to the create request body so the handler knows which workspace to authorize against
-- [ ] `PUT /mcp/config/allowed-hosts` requires a system-admin permission or workspace admin role — design decision needed on whether this is a global admin operation or workspace-scoped
+- [ ] `GET /mcp/config/allowed-hosts` requires authentication (currently returns full allowlist with no auth check — `internal/mcpctrl/handler.go:283`)
+- [ ] `PUT /mcp/config/allowed-hosts` requires system-admin permission (or chosen D2 option)
+- [ ] `POST /mcp/servers` requires `workspace:manage_integrations` on the target workspace (requires D1 decision on whether `workspace_id` is in the create body or association is atomic)
+- [ ] If D1.A chosen: handler writes `mcp_workspace_servers` association in the same transaction as creation
+- [ ] If D1.A chosen: created server definitions without workspace association are not possible through the API
+- [ ] Negative test: unauthenticated `GET /mcp/config/allowed-hosts` returns 401
 - [ ] Negative test: non-admin principal creating MCP server returns 403
 - [ ] Negative test: non-admin principal mutating allowed hosts returns 403
 
 ### Prompt CRUD Authorization
 
-- [ ] `POST /prompts` requires `workspace:use_prompts` when `workspace_id` is set in the request body
-- [ ] `GET /prompts/{id}` requires `workspace:view` on the prompt's workspace (fetch prompt, check workspace)
+- [ ] D3 decision resolved and documented
+- [ ] `POST /prompts` requires `workspace:use_prompts` on the target workspace when `workspace_id` is set
+- [ ] `POST /prompts` with no `workspace_id`: behavior matches D3 decision (reject, require admin, or disallow)
+- [ ] `GET /prompts/{id}` requires `workspace:view` when the prompt has a workspace (fetch prompt, then check)
+- [ ] `GET /prompts/{id}` for global prompts: behavior matches D3 decision
 - [ ] `PUT /prompts/{id}` requires `workspace:edit` on the prompt's workspace
 - [ ] `DELETE /prompts/{id}` requires `workspace:edit` on the prompt's workspace
-- [ ] Negative test: unauthorized principal reading/writing prompts returns 403
+- [ ] `GET /prompts` without `workspace_id` (`internal/prompts/handler.go:90`): behavior matches D3 decision (return all? require auth? filter by accessible workspaces?)
+- [ ] `GET /prompts/commands` (`internal/prompts/handler.go:191`): behavior matches D3 decision
+- [ ] Negative test: unauthorized principal reading/writing workspace-scoped prompts returns 403
+- [ ] Negative test: non-admin principal creating/editing global prompts returns 403 (if D3.B chosen)
 
-### Design Decisions Needed
+## File Map
 
-- Should MCP server creation require a workspace_id in the request body? Currently workspace association is a separate step via `mcp_workspace_servers`.
-- Should allowed-hosts mutation be a global admin operation (new `system:admin` permission) or workspace-scoped?
-- Should prompts without a workspace_id be treated as global/personal (no authz check) or should all prompts require workspace context?
+### MCP
+
+- `internal/mcpctrl/handler.go` — HandleCreate, HandleGetAllowedHosts, HandleSetAllowedHosts
+- `internal/mcpctrl/handler_test.go` — negative permission tests
+- `pkg/models/mcp.go` — possibly add WorkspaceID to MCPServerDefinition (if D1.A)
+- `internal/mcpctrl/store.go` — atomic create + associate (if D1.A)
+
+### Prompts
+
+- `internal/prompts/handler.go` — HandleCreate, HandleGet, HandleList, HandleUpdate, HandleDelete, HandleListCommands
+- `internal/prompts/handler_test.go` — negative permission tests
+- `pkg/models/prompt.go` — possibly make WorkspaceID non-nullable (if D3.A)
+- Migration for non-nullable WorkspaceID (if D3.A)
