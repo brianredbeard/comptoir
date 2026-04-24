@@ -16,8 +16,7 @@ import (
 )
 
 func (h *Handler) HandleCreateSchedule(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	if auth.PrincipalFromContext(r.Context()) == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -58,6 +57,11 @@ func (h *Handler) HandleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 		req.Timezone = "UTC"
 	}
 
+	schedCreatorID := uuid.Nil
+	if user := auth.UserFromContext(r.Context()); user != nil {
+		schedCreatorID = user.ID
+	}
+
 	schedule := &models.AgentSchedule{
 		WorkspaceID: wsID,
 		InstallID:   req.InstallID,
@@ -66,7 +70,7 @@ func (h *Handler) HandleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 		Timezone:    req.Timezone,
 		Enabled:     true,
 		InputParams: req.InputParams,
-		CreatedBy:   user.ID,
+		CreatedBy:   schedCreatorID,
 	}
 
 	if err := h.store.CreateSchedule(r.Context(), schedule); err != nil {
@@ -91,8 +95,7 @@ func (h *Handler) HandleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) HandleListSchedules(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	if auth.PrincipalFromContext(r.Context()) == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -138,8 +141,7 @@ func (h *Handler) HandleListSchedules(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) HandleGetSchedule(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	if auth.PrincipalFromContext(r.Context()) == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -184,8 +186,7 @@ func (h *Handler) HandleGetSchedule(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) HandleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	if auth.PrincipalFromContext(r.Context()) == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -248,8 +249,7 @@ func (h *Handler) HandleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) HandleDeleteSchedule(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	if auth.PrincipalFromContext(r.Context()) == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -296,8 +296,7 @@ func (h *Handler) HandleDeleteSchedule(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) HandleEnableSchedule(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	if auth.PrincipalFromContext(r.Context()) == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -344,8 +343,7 @@ func (h *Handler) HandleEnableSchedule(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) HandleDisableSchedule(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	if auth.PrincipalFromContext(r.Context()) == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}

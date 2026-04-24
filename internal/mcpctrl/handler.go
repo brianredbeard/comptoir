@@ -79,8 +79,8 @@ func (h *Handler) mergedAllowedHosts(ctx context.Context) []string {
 
 // HandleCreate creates a new MCP server definition
 func (h *Handler) HandleCreate(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	principal := auth.PrincipalFromContext(r.Context())
+	if principal == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -91,7 +91,10 @@ func (h *Handler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	def.CreatedBy = &user.ID
+	// CreatedBy is nil for service accounts
+	if user := auth.UserFromContext(r.Context()); user != nil {
+		def.CreatedBy = &user.ID
+	}
 	if def.Status == "" {
 		def.Status = "active"
 	}
@@ -105,16 +108,22 @@ func (h *Handler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Write manage permission to SpiceDB
+	// Write manage permission to SpiceDB - derive subject from principal
 	if h.checker != nil {
+		subjectType := string(principal.PrincipalType)
+		subjectID := principal.PrincipalID
+		if principal.PrincipalType == auth.PrincipalUser && principal.UserID != nil {
+			subjectID = principal.UserID.String()
+		}
+
 		h.checker.WriteRelationships(r.Context(), []rebac.RelationshipUpdate{
 			{
 				Operation:    rebac.RelationshipCreate,
 				ResourceType: "mcp_server",
 				ResourceID:   def.ID.String(),
 				Relation:     "admin",
-				SubjectType:  "user",
-				SubjectID:    user.ID.String(),
+				SubjectType:  subjectType,
+				SubjectID:    subjectID,
 			},
 		})
 	}
@@ -153,8 +162,7 @@ func (h *Handler) HandleGet(w http.ResponseWriter, r *http.Request) {
 
 // HandleDelete removes an MCP server definition
 func (h *Handler) HandleDelete(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	if auth.PrincipalFromContext(r.Context()) == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -167,14 +175,11 @@ func (h *Handler) HandleDelete(w http.ResponseWriter, r *http.Request) {
 
 	// ReBAC check — manage permission
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
 			ResourceType: "mcp_server",
 			ResourceID:   id.String(),
 			Permission:   "manage",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
+		}); err != nil {
 			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "permission denied")
 			return
 		}
@@ -190,8 +195,8 @@ func (h *Handler) HandleDelete(w http.ResponseWriter, r *http.Request) {
 
 // HandleInvoke proxies a request to the MCP server endpoint
 func (h *Handler) HandleInvoke(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	principal := auth.PrincipalFromContext(r.Context())
+	if principal == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -204,14 +209,11 @@ func (h *Handler) HandleInvoke(w http.ResponseWriter, r *http.Request) {
 
 	// ReBAC check — invoke permission
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
 			ResourceType: "mcp_server",
 			ResourceID:   id.String(),
 			Permission:   "invoke",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
+		}); err != nil {
 			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "permission denied")
 			return
 		}
@@ -237,7 +239,7 @@ func (h *Handler) HandleInvoke(w http.ResponseWriter, r *http.Request) {
 	proxyCfg := h.proxy
 	proxyCfg.AllowedHosts = h.mergedAllowedHosts(r.Context())
 
-	if err := ProxyRequest(w, r, def.EndpointURL, user.ID.String(), proxyCfg); err != nil {
+	if err := ProxyRequest(w, r, def.EndpointURL, principal.PrincipalID, proxyCfg); err != nil {
 		slog.Error("mcp proxy failed", "server", def.Name, "error", err)
 		api.WriteError(w, http.StatusBadGateway, "PROXY_ERROR", err.Error())
 	}
@@ -245,8 +247,7 @@ func (h *Handler) HandleInvoke(w http.ResponseWriter, r *http.Request) {
 
 // HandleTestConnection tests connectivity to an MCP server via SSE handshake
 func (h *Handler) HandleTestConnection(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	if auth.PrincipalFromContext(r.Context()) == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -301,8 +302,8 @@ func (h *Handler) HandleGetAllowedHosts(w http.ResponseWriter, r *http.Request) 
 
 // HandleSetAllowedHosts updates the dynamic MCP allowed hosts
 func (h *Handler) HandleSetAllowedHosts(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	principal := auth.PrincipalFromContext(r.Context())
+	if principal == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -326,7 +327,13 @@ func (h *Handler) HandleSetAllowedHosts(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	if err := h.configStore.Set(r.Context(), configKeyMCPAllowedHosts, value, user.ID); err != nil {
+	// Use user ID for config store if available, uuid.Nil for service accounts
+	updatedBy := uuid.Nil
+	if user := auth.UserFromContext(r.Context()); user != nil {
+		updatedBy = user.ID
+	}
+
+	if err := h.configStore.Set(r.Context(), configKeyMCPAllowedHosts, value, updatedBy); err != nil {
 		slog.Error("set mcp allowed hosts failed", "error", err)
 		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to save allowed hosts")
 		return

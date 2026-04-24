@@ -16,8 +16,7 @@ import (
 )
 
 func (h *Handler) HandleCreateRun(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	if auth.PrincipalFromContext(r.Context()) == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -49,12 +48,18 @@ func (h *Handler) HandleCreateRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// InitiatedBy is nil for service accounts (no local user row)
+	var initiatedBy *uuid.UUID
+	if user := auth.UserFromContext(r.Context()); user != nil {
+		initiatedBy = &user.ID
+	}
+
 	run := &models.AgentRun{
 		WorkspaceID:        wsID,
 		InstallID:          &req.InstallID,
 		Status:             "pending",
 		TriggerType:        "manual",
-		InitiatedBy:        &user.ID,
+		InitiatedBy:        initiatedBy,
 		BillingWorkspaceID: wsID,
 	}
 
@@ -75,8 +80,7 @@ func (h *Handler) HandleCreateRun(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) HandleListRuns(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	if auth.PrincipalFromContext(r.Context()) == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -124,8 +128,7 @@ func (h *Handler) HandleListRuns(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) HandleGetRun(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	if auth.PrincipalFromContext(r.Context()) == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -170,8 +173,7 @@ func (h *Handler) HandleGetRun(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) HandleStartRun(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	if auth.PrincipalFromContext(r.Context()) == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -218,8 +220,7 @@ func (h *Handler) HandleStartRun(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) HandleCompleteRun(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	if auth.PrincipalFromContext(r.Context()) == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -274,8 +275,7 @@ func (h *Handler) HandleCompleteRun(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) HandleFailRun(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	if auth.PrincipalFromContext(r.Context()) == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -330,8 +330,7 @@ func (h *Handler) HandleFailRun(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) HandleCancelRun(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	if auth.PrincipalFromContext(r.Context()) == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}

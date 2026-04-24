@@ -40,8 +40,7 @@ func (h *Handler) WithChecker(checker rebac.Checker) *Handler {
 }
 
 func (h *Handler) HandleCreate(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	if auth.PrincipalFromContext(r.Context()) == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -51,7 +50,9 @@ func (h *Handler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusBadRequest, "INVALID_BODY", "invalid request body")
 		return
 	}
-	pt.CreatedBy = &user.ID
+	if user := auth.UserFromContext(r.Context()); user != nil {
+		pt.CreatedBy = &user.ID
+	}
 	pt.Version = 1
 
 	// Default empty variables if not provided
@@ -147,8 +148,7 @@ func (h *Handler) HandleDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) HandleUpdate(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	if auth.PrincipalFromContext(r.Context()) == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}

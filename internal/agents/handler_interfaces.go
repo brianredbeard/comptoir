@@ -17,8 +17,7 @@ import (
 )
 
 func (h *Handler) HandleCreateInterface(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	if auth.PrincipalFromContext(r.Context()) == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -157,8 +156,7 @@ func (h *Handler) HandleCreateInterface(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *Handler) HandleListInterfaces(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	if auth.PrincipalFromContext(r.Context()) == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -193,8 +191,7 @@ func (h *Handler) HandleListInterfaces(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) HandleGetInterface(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	if auth.PrincipalFromContext(r.Context()) == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -234,8 +231,7 @@ func (h *Handler) HandleGetInterface(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) HandleUpdateInterface(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	if auth.PrincipalFromContext(r.Context()) == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -358,8 +354,7 @@ func (h *Handler) HandleUpdateInterface(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *Handler) HandleDeleteInterface(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	if auth.PrincipalFromContext(r.Context()) == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}

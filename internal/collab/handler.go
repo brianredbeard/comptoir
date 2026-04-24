@@ -38,8 +38,8 @@ func NewHandler(store StoreInterface, checker rebac.Checker, userStore *admin.Us
 }
 
 func (h *Handler) HandleCreate(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	principal := auth.PrincipalFromContext(r.Context())
+	if principal == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -49,7 +49,11 @@ func (h *Handler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusBadRequest, "INVALID_BODY", "invalid request body")
 		return
 	}
-	ws.OwnerID = user.ID
+
+	// OwnerID uses user ID when available, uuid.Nil for service accounts
+	if user := auth.UserFromContext(r.Context()); user != nil {
+		ws.OwnerID = user.ID
+	}
 
 	if err := h.store.Create(r.Context(), &ws); err != nil {
 		slog.Error("create workspace failed", "error", err)
@@ -57,9 +61,16 @@ func (h *Handler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Write owner relationship - derive subject from principal
 	if h.checker != nil {
+		subjectType := string(principal.PrincipalType)
+		subjectID := principal.PrincipalID
+		if principal.PrincipalType == auth.PrincipalUser && principal.UserID != nil {
+			subjectID = principal.UserID.String()
+		}
+
 		h.checker.WriteRelationships(r.Context(), []rebac.RelationshipUpdate{
-			{Operation: rebac.RelationshipCreate, ResourceType: "workspace", ResourceID: ws.ID.String(), Relation: "owner", SubjectType: "user", SubjectID: user.ID.String()},
+			{Operation: rebac.RelationshipCreate, ResourceType: "workspace", ResourceID: ws.ID.String(), Relation: "owner", SubjectType: subjectType, SubjectID: subjectID},
 		})
 	}
 
@@ -227,7 +238,8 @@ func (h *Handler) HandleUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	appAudit.LogEventWithDetail(r.Context(), user.ID.String(), "user", "workspace.update", "workspace", id.String(), map[string]any{
+	actorType, actorID := auth.ActorInfo(r.Context())
+	appAudit.LogEventWithDetail(r.Context(), actorID, actorType, "workspace.update", "workspace", id.String(), map[string]any{
 		"name":        req.Name,
 		"description": req.Description,
 		"cost_center": req.CostCenter,
