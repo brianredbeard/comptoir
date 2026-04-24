@@ -13,7 +13,7 @@ interface SlashCommandPickerProps {
   savedQueries?: SavedQuery[] | null;
   onSelect: (template: PromptTemplate) => void;
   onSelectSaved?: (content: string) => void;
-  position: { top: number; left: number };
+  position: { top: number; left: number; maxHeight?: number };
 }
 
 export function SlashCommandPicker({ filterText, commands, savedQueries, onSelect, onSelectSaved, position }: SlashCommandPickerProps): React.JSX.Element {
@@ -37,12 +37,15 @@ export function SlashCommandPicker({ filterText, commands, savedQueries, onSelec
   return (
     <div
       style={{
-        position: 'absolute',
+        position: 'fixed',
         top: position.top + 'px',
         left: position.left + 'px',
+        transform: 'translateY(-100%)',
         zIndex: 1000,
         minWidth: '300px',
         maxWidth: '500px',
+        maxHeight: (position.maxHeight ?? 320) + 'px',
+        overflowY: 'auto',
         backgroundColor: 'white',
         border: '1px solid #d2d2d2',
         borderRadius: '4px',

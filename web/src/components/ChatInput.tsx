@@ -16,9 +16,10 @@ import { DocumentPicker } from './DocumentPicker';
 import { SlashCommandPicker } from './SlashCommandPicker';
 import { VariableForm } from './VariableForm';
 import { Document, documentsApi } from '../api/documents';
+import { AvailableTool, mcpApi } from '../api/mcp';
 import { PromptTemplate, promptsApi } from '../api/prompts';
 import { useAlerts } from '../contexts/AlertProvider';
-import { HelpTooltip } from './help/HelpTooltip';
+import { HelpPopover } from './help/HelpPopover';
 
 interface ChatInputProps {
   conversationId?: string;
@@ -40,13 +41,14 @@ export function ChatInput({ conversationId, workspaceId, onSend, onInsert, disab
   const [isDragging, setIsDragging] = useState(false);
   const [showDocPicker, setShowDocPicker] = useState(false);
   const [docPickerFilter, setDocPickerFilter] = useState('');
-  const [docPickerPosition, setDocPickerPosition] = useState({ top: 0, left: 0 });
+  const [docPickerPosition, setDocPickerPosition] = useState({ top: 0, left: 0, maxHeight: 320 });
   const [cachedDocs, setCachedDocs] = useState<Document[] | null>(null);
   const [showSlashPicker, setShowSlashPicker] = useState(false);
   const [slashFilter, setSlashFilter] = useState('');
-  const [slashPosition, setSlashPosition] = useState({ top: 0, left: 0 });
+  const [slashPosition, setSlashPosition] = useState({ top: 0, left: 0, maxHeight: 320 });
   const [cachedCommands, setCachedCommands] = useState<PromptTemplate[] | null>(null);
   const [cachedSavedQueries, setCachedSavedQueries] = useState<Array<{ id: string; name: string; content: string }> | null>(null);
+  const [cachedTools, setCachedTools] = useState<AvailableTool[] | null>(null);
   const [pendingTemplate, setPendingTemplate] = useState<PromptTemplate | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
@@ -238,6 +240,15 @@ export function ChatInput({ conversationId, workspaceId, onSend, onInsert, disab
     setAttachments(prev => [...prev, att]);
   };
 
+  const handleToolSelect = (tool: AvailableTool): void => {
+    setShowDocPicker(false);
+    setDocPickerFilter('');
+
+    // Replace #filter text with #tool_name reference
+    const beforeHash = content.substring(0, content.lastIndexOf('#'));
+    setContent(beforeHash + `#${tool.name} `);
+  };
+
   const handleSlashCommandSelect = (template: PromptTemplate): void => {
     setShowSlashPicker(false);
     setSlashFilter('');
@@ -297,12 +308,14 @@ export function ChatInput({ conversationId, workspaceId, onSend, onInsert, disab
         debounceTimerRef.current = window.setTimeout(() => {
           setShowSlashPicker(true);
 
-          // Calculate position from textarea
+          // Calculate position from textarea (fixed, always above to avoid blocking input)
           if (textAreaRef.current) {
             const rect = textAreaRef.current.getBoundingClientRect();
+            const availableAbove = rect.top - 8; // 8px margin from top edge
             setSlashPosition({
-              top: rect.bottom + window.scrollY,
-              left: rect.left + window.scrollX
+              top: rect.top,
+              left: Math.min(rect.left, window.innerWidth - 320),
+              maxHeight: Math.max(120, Math.min(320, availableAbove)),
             });
           }
         }, 200);
@@ -318,7 +331,7 @@ export function ChatInput({ conversationId, workspaceId, onSend, onInsert, disab
     }
 
     // Detect # command with debounce (only if not showing slash picker)
-    if (workspaceId && val.includes('#') && !showSlashPicker) {
+    if (val.includes('#') && !showSlashPicker) {
       const lastHashIndex = val.lastIndexOf('#');
       const afterHash = val.substring(lastHashIndex + 1);
 
@@ -326,23 +339,36 @@ export function ChatInput({ conversationId, workspaceId, onSend, onInsert, disab
       if (!afterHash.includes(' ')) {
         setDocPickerFilter(afterHash);
 
-        // Fetch documents once if not cached
+        // Fetch documents once if not cached (requires workspace)
         if (cachedDocs === null) {
-          documentsApi.list(workspaceId)
-            .then(docs => setCachedDocs(docs.filter(d => d.status === 'ready')))
-            .catch(err => console.error('Failed to load documents:', err));
+          if (workspaceId) {
+            documentsApi.list(workspaceId)
+              .then(docs => setCachedDocs(docs.filter(d => d.status === 'ready')))
+              .catch(err => console.error('Failed to load documents:', err));
+          } else {
+            setCachedDocs([]);
+          }
+        }
+
+        // Fetch MCP tools once if not cached
+        if (cachedTools === null) {
+          mcpApi.listAvailableTools(workspaceId)
+            .then(tools => setCachedTools(tools))
+            .catch(err => console.error('Failed to load MCP tools:', err));
         }
 
         // Debounce the picker display and position calculation (200ms)
         debounceTimerRef.current = window.setTimeout(() => {
           setShowDocPicker(true);
 
-          // Calculate position from textarea
+          // Calculate position from textarea (fixed, always above to avoid blocking input)
           if (textAreaRef.current) {
             const rect = textAreaRef.current.getBoundingClientRect();
+            const availableAbove = rect.top - 8;
             setDocPickerPosition({
-              top: rect.bottom + window.scrollY,
-              left: rect.left + window.scrollX
+              top: rect.top,
+              left: Math.min(rect.left, window.innerWidth - 320),
+              maxHeight: Math.max(120, Math.min(320, availableAbove)),
             });
           }
         }, 200);
@@ -352,7 +378,7 @@ export function ChatInput({ conversationId, workspaceId, onSend, onInsert, disab
     } else if (!showSlashPicker) {
       setShowDocPicker(false);
     }
-  }, [workspaceId, cachedDocs, cachedCommands, showSlashPicker]);
+  }, [workspaceId, cachedDocs, cachedTools, cachedCommands, showSlashPicker]);
 
   const handleKeyDown = (e: React.KeyboardEvent): void => {
     if (e.key === 'Escape') {
@@ -494,7 +520,7 @@ export function ChatInput({ conversationId, workspaceId, onSend, onInsert, disab
               isDisabled={disabled || !conversationId}
               aria-label="Attach file"
             />
-            <HelpTooltip
+            <HelpPopover
               sectionId="file-attachments"
               description="Upload files to provide additional context for AI responses. Supports PDF, DOCX, images, and more."
             />
@@ -504,7 +530,7 @@ export function ChatInput({ conversationId, workspaceId, onSend, onInsert, disab
               isChecked={insertMode}
               onChange={(_e, checked) => setInsertMode(checked)}
             />
-            <HelpTooltip
+            <HelpPopover
               sectionId="conversations"
               description="Insert mode lets you add messages as Assistant or System without triggering AI. Use / for commands, # for docs, ALT+Enter to stage."
             />
@@ -542,11 +568,13 @@ export function ChatInput({ conversationId, workspaceId, onSend, onInsert, disab
         />
       )}
 
-      {showDocPicker && workspaceId && (
+      {showDocPicker && (
         <DocumentPicker
           filterText={docPickerFilter}
           documents={cachedDocs}
+          tools={cachedTools ?? undefined}
           onSelect={handleDocumentSelect}
+          onSelectTool={handleToolSelect}
           position={docPickerPosition}
         />
       )}
