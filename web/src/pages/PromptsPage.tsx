@@ -11,7 +11,7 @@ import { Layout } from '../components/Layout';
 import { PromptDetailPanel } from '../components/PromptDetailPanel';
 import { promptsApi, PromptTemplate, PromptVariable } from '../api/prompts';
 import { workspacesApi, Workspace } from '../api/workspaces';
-import { HelpTooltip } from '../components/help/HelpTooltip';
+import { HelpPopover } from '../components/help/HelpPopover';
 
 export function PromptsPage(): React.JSX.Element {
   const [prompts, setPrompts] = useState<PromptTemplate[]>([]);
@@ -153,7 +153,7 @@ export function PromptsPage(): React.JSX.Element {
             <ToolbarItem>
               <h1 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                 Prompt Templates
-                <HelpTooltip
+                <HelpPopover
                   sectionId="prompt-templates"
                   description="Create reusable message patterns with variables. Use slash commands like /code-review to invoke templates in chat."
                 />

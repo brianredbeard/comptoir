@@ -5,7 +5,7 @@ import {
 } from '@patternfly/react-core';
 import { Layout } from '../components/Layout';
 import { tokensApi, PAT } from '../api/tokens';
-import { HelpTooltip } from '../components/help/HelpTooltip';
+import { HelpPopover } from '../components/help/HelpPopover';
 
 const SCOPE_DESCRIPTIONS: Record<string, string> = {
   'chat:read': 'Read messages and conversation history',
@@ -49,7 +49,7 @@ export function TokensPage(): React.JSX.Element {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
           <h1 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
             Personal Access Tokens
-            <HelpTooltip
+            <HelpPopover
               sectionId="personal-access-tokens"
               description="Create API tokens for programmatic access. Treat them like passwords and copy immediately — they're shown only once."
             />

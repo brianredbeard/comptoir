@@ -1,6 +1,6 @@
 import { Card, CardBody, Bullseye } from '@patternfly/react-core';
 import { PromptTemplate } from '../api/prompts';
-import { HelpTrigger } from './help/HelpTrigger';
+import { HelpPopoverTrigger } from './help/HelpPopoverTrigger';
 
 interface ChatWelcomePanelProps {
   prompts: PromptTemplate[];
@@ -39,7 +39,7 @@ export function ChatWelcomePanel({ prompts, onSelectPrompt }: ChatWelcomePanelPr
             </div>
 
             <div>
-              <HelpTrigger
+              <HelpPopoverTrigger
                 sectionId="chat-setup"
                 description="Choose your model, prompt template, and workspace before starting a conversation. Your selections will be used when you send your first message."
                 label="Need help getting started?"

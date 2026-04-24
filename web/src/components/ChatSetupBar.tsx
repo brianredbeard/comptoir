@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Flex, FlexItem, Label, MenuToggle, Select, SelectList, SelectOption } from '@patternfly/react-core';
 import { ModelPicker } from './ModelPicker';
-import { HelpTrigger } from './help/HelpTrigger';
+import { HelpPopoverTrigger } from './help/HelpPopoverTrigger';
 import { PromptTemplate } from '../api/prompts';
 import { Workspace } from '../api/workspaces';
 
@@ -122,7 +122,7 @@ export function ChatSetupBar({
         )}
 
         <FlexItem>
-          <HelpTrigger
+          <HelpPopoverTrigger
             sectionId="chat-setup"
             description="Model, prompt, and workspace settings for your conversation. In configure mode (no active chat), all controls set up your next conversation. In context mode (active chat), the model can be changed for future messages, while prompt and workspace show the current conversation's settings."
             label="How setup works"

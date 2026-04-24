@@ -17,7 +17,7 @@ import { AuditLog } from '../components/admin/AuditLog';
 import { UsageDashboard } from '../components/admin/UsageDashboard';
 import { ModerationQueue } from '../components/admin/ModerationQueue';
 import { MCPServerManager } from '../components/admin/MCPServerManager';
-import { HelpTooltip } from '../components/help/HelpTooltip';
+import { HelpPopover } from '../components/help/HelpPopover';
 
 type Section = 'overview' | 'providers' | 'mcp-servers' | 'users' | 'budgets' | 'usage' | 'audit' | 'moderation' | 'deleted-messages';
 
@@ -122,7 +122,7 @@ export function AdminPage(): React.JSX.Element {
       <PageSection>
         <Title headingLevel="h1" style={{ marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
           Administration
-          <HelpTooltip
+          <HelpPopover
             sectionId="administration"
             description="Manage AI providers, models, users, audit logs, usage costs, and flagged content. Admin access required."
           />

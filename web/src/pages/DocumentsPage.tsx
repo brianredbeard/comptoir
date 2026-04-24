@@ -16,7 +16,7 @@ import {
 import { Layout } from '../components/Layout';
 import { documentsApi, Document } from '../api/documents';
 import { workspacesApi, Workspace } from '../api/workspaces';
-import { HelpTooltip } from '../components/help/HelpTooltip';
+import { HelpPopover } from '../components/help/HelpPopover';
 import { useHealth } from '../hooks/useHealth';
 
 const STATUS_COLORS: Record<string, 'blue' | 'green' | 'red' | 'grey'> = {
@@ -74,7 +74,7 @@ export function DocumentsPage(): React.JSX.Element {
         <div style={{ marginBottom: '1.5rem' }}>
           <Title headingLevel="h1" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
             Documents
-            <HelpTooltip
+            <HelpPopover
               sectionId="documents-rag"
               description="Upload documents to add knowledge to this workspace. Documents are automatically used as context when chatting in this workspace."
             />

@@ -1,39 +1,32 @@
-import { useState } from 'react';
 import { Button, Popover } from '@patternfly/react-core';
 import { OutlinedQuestionCircleIcon } from '@patternfly/react-icons';
 
-interface HelpTooltipProps {
+interface HelpPopoverProps {
   sectionId: string;
   description: string;
 }
 
-export function HelpTooltip({ sectionId, description }: HelpTooltipProps): React.JSX.Element {
-  const [isOpen, setIsOpen] = useState(false);
-
+export function HelpPopover({ sectionId, description }: HelpPopoverProps): React.JSX.Element {
   return (
     <Popover
       aria-label="Help information"
       position="auto"
+      triggerAction="click"
       bodyContent={
         <div>
           <p style={{ marginBottom: '1rem' }}>{description}</p>
           <a
             href={`/help#${sectionId}`}
             style={{ color: '#06c', textDecoration: 'underline', fontWeight: 500 }}
-            onClick={() => setIsOpen(false)}
           >
             Learn more
           </a>
         </div>
       }
-      isVisible={isOpen}
-      shouldClose={() => setIsOpen(false)}
-      shouldOpen={() => setIsOpen(true)}
     >
       <Button
         variant="plain"
         aria-label="Help"
-        onClick={() => setIsOpen(!isOpen)}
         style={{
           padding: '0.25rem',
           minWidth: 'auto',
