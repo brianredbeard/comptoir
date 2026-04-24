@@ -262,6 +262,10 @@ func TestMessage_JSONSerialization(t *testing.T) {
 	})
 }
 
+func ptrUUID(u uuid.UUID) *uuid.UUID {
+	return &u
+}
+
 func TestWorkspace_JSONSerialization(t *testing.T) {
 	t.Run("marshal and unmarshal preserves all fields", func(t *testing.T) {
 		now := time.Now().UTC().Truncate(time.Millisecond)
@@ -270,7 +274,7 @@ func TestWorkspace_JSONSerialization(t *testing.T) {
 
 		ws := &Workspace{
 			ID:          uuid.New(),
-			OwnerID:     uuid.New(),
+			OwnerID:     ptrUUID(uuid.New()),
 			Name:        "Team Workspace",
 			Description: description,
 			CostCenter:  &costCenter,
@@ -296,7 +300,7 @@ func TestWorkspace_JSONSerialization(t *testing.T) {
 	t.Run("omits optional fields when nil or empty", func(t *testing.T) {
 		ws := &Workspace{
 			ID:        uuid.New(),
-			OwnerID:   uuid.New(),
+			OwnerID:   ptrUUID(uuid.New()),
 			Name:      "Personal",
 			CreatedAt: time.Now().UTC(),
 			// Description empty, CostCenter nil
@@ -385,7 +389,7 @@ func TestAgentBlueprint_JSONSerialization(t *testing.T) {
 			Status:           "published",
 			Visibility:       "org",
 			CurrentVersionID: &versionID,
-			CreatedBy:        uuid.New(),
+			CreatedBy:        ptrUUID(uuid.New()),
 			CreatedAt:        now,
 			UpdatedAt:        now,
 		}
@@ -430,7 +434,7 @@ func TestAgentBlueprintVersion_JSONSerialization(t *testing.T) {
 			Version:     "1.0.0",
 			Manifest:    manifestJSON,
 			PublishedAt: now,
-			CreatedBy:   uuid.New(),
+			CreatedBy:   ptrUUID(uuid.New()),
 			CreatedAt:   now,
 		}
 
@@ -501,7 +505,7 @@ func TestAgentInstall_JSONSerialization(t *testing.T) {
 			Status:             "active",
 			UpdateChannel:      "auto_minor",
 			Overrides:          overridesJSON,
-			CreatedBy:          uuid.New(),
+			CreatedBy:          ptrUUID(uuid.New()),
 			CreatedAt:          now,
 			UpdatedAt:          now,
 		}

@@ -67,7 +67,7 @@ func TestHandleListMembers(t *testing.T) {
 
 	t.Run("returns members when checker is nil", func(t *testing.T) {
 		ownerID := uuid.New()
-		ws := &models.Workspace{ID: uuid.New(), OwnerID: ownerID, Name: "Test"}
+		ws := &models.Workspace{ID: uuid.New(), OwnerID: &ownerID, Name: "Test"}
 		store := &mockWorkspaceStore{ws: ws}
 		h := NewHandler(store, nil, nil)
 

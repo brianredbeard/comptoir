@@ -88,9 +88,10 @@ func TestStore_Create(t *testing.T) {
 	store := &Store{pool: mock}
 	ctx := context.Background()
 
+	ownerID := uuid.New()
 	ws := &models.Workspace{
 		Name:    "New Workspace",
-		OwnerID: uuid.New(),
+		OwnerID: &ownerID,
 	}
 
 	wsID := uuid.New()
@@ -146,9 +147,11 @@ func TestStore_GetByIDs(t *testing.T) {
 	id2 := uuid.New()
 	ids := []uuid.UUID{id1, id2}
 
+	owner1 := uuid.New()
+	owner2 := uuid.New()
 	rows := pgxmock.NewRows([]string{"id", "name", "description", "owner_id", "cost_center", "created_at"}).
-		AddRow(id1, "WS 1", "", uuid.New(), nil, nil).
-		AddRow(id2, "WS 2", "", uuid.New(), nil, nil)
+		AddRow(id1, "WS 1", "", &owner1, nil, nil).
+		AddRow(id2, "WS 2", "", &owner2, nil, nil)
 
 	mock.ExpectQuery(`SELECT (.+) FROM workspaces WHERE id = ANY`).
 		WithArgs(ids).

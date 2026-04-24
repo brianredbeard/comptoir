@@ -43,7 +43,7 @@ func TestLocalStore_BasicConversationFlow(t *testing.T) {
 
 	t.Run("create personal workspace", func(t *testing.T) {
 		ws := &models.Workspace{
-			OwnerID:     userID,
+			OwnerID:     &userID,
 			Name:        "Personal",
 			Description: "Personal workspace",
 		}

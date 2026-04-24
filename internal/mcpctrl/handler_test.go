@@ -10,18 +10,23 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/redhat/chatplatform/internal/admin"
 	"github.com/redhat/chatplatform/internal/auth"
+	"github.com/redhat/chatplatform/internal/authz"
 	"github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/pkg/models"
 	"github.com/stretchr/testify/assert"
 )
 
 type mockMCPStore struct {
-	defs      map[uuid.UUID]*models.MCPServerDefinition
-	createErr error
-	listDefs  []*models.MCPServerDefinition
-	listErr   error
-	deleteErr error
+	defs                    map[uuid.UUID]*models.MCPServerDefinition
+	createErr               error
+	createWithWorkspaceErr  error
+	deleteWithWorkspaceErr  error
+	listDefs                []*models.MCPServerDefinition
+	listErr                 error
+	deleteErr               error
+	workspaceAssociations   map[uuid.UUID]uuid.UUID // serverID -> workspaceID
 }
 
 func (m *mockMCPStore) Create(ctx context.Context, def *models.MCPServerDefinition) error {
@@ -68,9 +73,44 @@ func (m *mockMCPStore) GetToolsForConversation(ctx context.Context, modelID stri
 	return []Tool{}, map[string]ToolRouting{}, nil
 }
 
+func (m *mockMCPStore) Begin(ctx context.Context) (interface{}, error) {
+	return nil, nil // Mock tx
+}
+
+func (m *mockMCPStore) CreateWithWorkspace(ctx context.Context, def *models.MCPServerDefinition, workspaceID uuid.UUID, addedBy *uuid.UUID) error {
+	if m.createWithWorkspaceErr != nil {
+		return m.createWithWorkspaceErr
+	}
+	def.ID = uuid.New()
+	if m.defs == nil {
+		m.defs = make(map[uuid.UUID]*models.MCPServerDefinition)
+	}
+	if m.workspaceAssociations == nil {
+		m.workspaceAssociations = make(map[uuid.UUID]uuid.UUID)
+	}
+	m.defs[def.ID] = def
+	m.workspaceAssociations[def.ID] = workspaceID
+	return nil
+}
+
+func (m *mockMCPStore) DeleteWithWorkspace(ctx context.Context, serverID uuid.UUID, workspaceID uuid.UUID) error {
+	if m.deleteWithWorkspaceErr != nil {
+		return m.deleteWithWorkspaceErr
+	}
+	if m.defs != nil {
+		delete(m.defs, serverID)
+	}
+	if m.workspaceAssociations != nil {
+		delete(m.workspaceAssociations, serverID)
+	}
+	return nil
+}
+
 type mockChecker struct {
-	checkResult bool
-	checkErr    error
+	checkResult          bool
+	checkErr             error
+	writeRelationshipsErr error
+	writtenRelationships []rebac.RelationshipUpdate
 }
 
 func (m *mockChecker) Check(ctx context.Context, req rebac.CheckRequest) (bool, error) {
@@ -86,11 +126,37 @@ func (m *mockChecker) LookupSubjects(ctx context.Context, req rebac.LookupReques
 }
 
 func (m *mockChecker) WriteRelationships(ctx context.Context, updates []rebac.RelationshipUpdate) error {
+	if m.writeRelationshipsErr != nil {
+		return m.writeRelationshipsErr
+	}
+	m.writtenRelationships = append(m.writtenRelationships, updates...)
 	return nil
 }
 
 func (m *mockChecker) ReadRelationships(ctx context.Context, req rebac.ReadRelationshipsRequest) ([]rebac.Relationship, error) {
 	return nil, nil
+}
+
+type mockConfigStore struct {
+	configs map[string]json.RawMessage
+}
+
+func (m *mockConfigStore) Get(ctx context.Context, key string) (*admin.SystemConfig, error) {
+	if m.configs == nil {
+		return nil, nil
+	}
+	if val, ok := m.configs[key]; ok {
+		return &admin.SystemConfig{Key: key, Value: val}, nil
+	}
+	return nil, nil
+}
+
+func (m *mockConfigStore) Set(ctx context.Context, key string, value json.RawMessage, updatedBy uuid.UUID) error {
+	if m.configs == nil {
+		m.configs = make(map[string]json.RawMessage)
+	}
+	m.configs[key] = value
+	return nil
 }
 
 func userCtx() context.Context {
@@ -109,6 +175,39 @@ func userCtx() context.Context {
 	}
 	ctx := auth.WithPrincipal(context.Background(), principal)
 	return auth.WithUser(ctx, user)
+}
+
+func adminCtx() context.Context {
+	userID := uuid.New()
+	user := &models.User{
+		ID:      userID,
+		Subject: "auth0|admin123",
+		Email:   "admin@example.com",
+		Groups:  []string{"platform-admins"},
+	}
+	principal := &auth.PrincipalContext{
+		PrincipalType:   auth.PrincipalUser,
+		PrincipalID:     user.Subject,
+		AuthMethod:      auth.AuthMethodSession,
+		UserID:          &userID,
+		KeycloakSubject: user.Subject,
+	}
+	ctx := auth.WithPrincipal(context.Background(), principal)
+	return auth.WithUser(ctx, user)
+}
+
+func serviceAccountCtx() context.Context {
+	saID := uuid.New()
+	clientID := "service-account-client-id"
+	principal := &auth.PrincipalContext{
+		PrincipalType:     auth.PrincipalServiceAccount,
+		PrincipalID:       "sa|principal-id",
+		AuthMethod:        auth.AuthMethodClientCredential,
+		ServiceAccountID:  &saID,
+		KeycloakSubject:   "sa|keycloak-subject",
+		KeycloakClientID:  &clientID,
+	}
+	return auth.WithPrincipal(context.Background(), principal)
 }
 
 func TestHandleCreate(t *testing.T) {
@@ -137,12 +236,14 @@ func TestHandleCreate(t *testing.T) {
 		store := &mockMCPStore{}
 		h := NewHandler(store, nil)
 
-		def := models.MCPServerDefinition{
-			Name:        "Test MCP",
-			Description: "Test server",
-			Image:       "ghcr.io/test/mcp:latest",
+		wsID := uuid.New()
+		reqBody := map[string]interface{}{
+			"name":         "Test MCP",
+			"description":  "Test server",
+			"image":        "ghcr.io/test/mcp:latest",
+			"workspace_id": wsID.String(),
 		}
-		body, _ := json.Marshal(def)
+		body, _ := json.Marshal(reqBody)
 
 		req := httptest.NewRequest("POST", "/mcp/servers", bytes.NewReader(body))
 		req = req.WithContext(userCtx())
@@ -157,8 +258,12 @@ func TestHandleCreate(t *testing.T) {
 		store := &mockMCPStore{}
 		h := NewHandler(store, nil)
 
-		def := models.MCPServerDefinition{Name: "Test"}
-		body, _ := json.Marshal(def)
+		wsID := uuid.New()
+		reqBody := map[string]interface{}{
+			"name":         "Test",
+			"workspace_id": wsID.String(),
+		}
+		body, _ := json.Marshal(reqBody)
 
 		req := httptest.NewRequest("POST", "/mcp/servers", bytes.NewReader(body))
 		req = req.WithContext(userCtx())
@@ -171,8 +276,29 @@ func TestHandleCreate(t *testing.T) {
 	})
 
 	t.Run("store error returns 500", func(t *testing.T) {
-		store := &mockMCPStore{createErr: assert.AnError}
+		store := &mockMCPStore{createWithWorkspaceErr: assert.AnError}
 		h := NewHandler(store, nil)
+
+		wsID := uuid.New()
+		reqBody := map[string]interface{}{
+			"name":         "Test",
+			"workspace_id": wsID.String(),
+		}
+		body, _ := json.Marshal(reqBody)
+
+		req := httptest.NewRequest("POST", "/mcp/servers", bytes.NewReader(body))
+		req = req.WithContext(userCtx())
+		w := httptest.NewRecorder()
+
+		h.HandleCreate(w, req)
+
+		assert.Equal(t, http.StatusInternalServerError, w.Code)
+	})
+
+	t.Run("missing workspace_id returns 400", func(t *testing.T) {
+		store := &mockMCPStore{}
+		checker := &mockChecker{checkResult: true}
+		h := NewHandler(store, checker)
 
 		def := models.MCPServerDefinition{Name: "Test"}
 		body, _ := json.Marshal(def)
@@ -183,7 +309,134 @@ func TestHandleCreate(t *testing.T) {
 
 		h.HandleCreate(w, req)
 
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+	})
+
+	t.Run("invalid workspace_id returns 400", func(t *testing.T) {
+		store := &mockMCPStore{}
+		checker := &mockChecker{checkResult: true}
+		h := NewHandler(store, checker)
+
+		reqBody := map[string]interface{}{
+			"name":         "Test",
+			"workspace_id": "not-a-uuid",
+		}
+		body, _ := json.Marshal(reqBody)
+
+		req := httptest.NewRequest("POST", "/mcp/servers", bytes.NewReader(body))
+		req = req.WithContext(userCtx())
+		w := httptest.NewRecorder()
+
+		h.HandleCreate(w, req)
+
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+	})
+
+	t.Run("forbidden workspace returns 403", func(t *testing.T) {
+		store := &mockMCPStore{}
+		checker := &mockChecker{checkResult: false}
+		h := NewHandler(store, checker)
+
+		wsID := uuid.New()
+		reqBody := map[string]interface{}{
+			"name":         "Test",
+			"workspace_id": wsID.String(),
+		}
+		body, _ := json.Marshal(reqBody)
+
+		req := httptest.NewRequest("POST", "/mcp/servers", bytes.NewReader(body))
+		req = req.WithContext(userCtx())
+		w := httptest.NewRecorder()
+
+		h.HandleCreate(w, req)
+
+		assert.Equal(t, http.StatusForbidden, w.Code)
+	})
+
+	t.Run("success writes both db rows and dual spicedb relations", func(t *testing.T) {
+		store := &mockMCPStore{}
+		checker := &mockChecker{checkResult: true}
+		h := NewHandler(store, checker)
+
+		wsID := uuid.New()
+		reqBody := map[string]interface{}{
+			"name":         "Test MCP",
+			"workspace_id": wsID.String(),
+		}
+		body, _ := json.Marshal(reqBody)
+
+		req := httptest.NewRequest("POST", "/mcp/servers", bytes.NewReader(body))
+		req = req.WithContext(userCtx())
+		w := httptest.NewRecorder()
+
+		h.HandleCreate(w, req)
+
+		assert.Equal(t, http.StatusCreated, w.Code)
+		// Verify workspace association written
+		assert.Equal(t, 1, len(store.workspaceAssociations))
+		// Verify dual SpiceDB relations written (admin + workspace)
+		assert.Equal(t, 2, len(checker.writtenRelationships))
+	})
+
+	t.Run("spicedb failure triggers compensating delete", func(t *testing.T) {
+		store := &mockMCPStore{}
+		checker := &mockChecker{checkResult: true, writeRelationshipsErr: assert.AnError}
+		h := NewHandler(store, checker)
+
+		wsID := uuid.New()
+		reqBody := map[string]interface{}{
+			"name":         "Test MCP",
+			"workspace_id": wsID.String(),
+		}
+		body, _ := json.Marshal(reqBody)
+
+		req := httptest.NewRequest("POST", "/mcp/servers", bytes.NewReader(body))
+		req = req.WithContext(userCtx())
+		w := httptest.NewRecorder()
+
+		h.HandleCreate(w, req)
+
 		assert.Equal(t, http.StatusInternalServerError, w.Code)
+		// Verify compensating delete was called (no residual server)
+		assert.Equal(t, 0, len(store.defs))
+		assert.Equal(t, 0, len(store.workspaceAssociations))
+	})
+
+	t.Run("service account creates server with correct subject mapping", func(t *testing.T) {
+		store := &mockMCPStore{}
+		checker := &mockChecker{checkResult: true}
+		h := NewHandler(store, checker)
+
+		wsID := uuid.New()
+		reqBody := map[string]interface{}{
+			"name":         "Test MCP",
+			"workspace_id": wsID.String(),
+		}
+		body, _ := json.Marshal(reqBody)
+
+		// Use service-account context with ServiceAccountID set
+		ctx := serviceAccountCtx()
+		principal := auth.PrincipalFromContext(ctx)
+
+		req := httptest.NewRequest("POST", "/mcp/servers", bytes.NewReader(body))
+		req = req.WithContext(ctx)
+		w := httptest.NewRecorder()
+
+		h.HandleCreate(w, req)
+
+		assert.Equal(t, http.StatusCreated, w.Code)
+		// Verify dual SpiceDB relations written
+		assert.Equal(t, 2, len(checker.writtenRelationships))
+
+		// Verify admin relation uses same subject mapping as RequirePermission
+		adminRel := checker.writtenRelationships[0]
+		assert.Equal(t, "admin", adminRel.Relation)
+		assert.Equal(t, "service_account", adminRel.SubjectType)
+		// MapPrincipalToSubject returns ServiceAccountID.String() for service accounts
+		// NOT PrincipalID — this ensures later RequirePermission checks work correctly
+		expectedSubjectType, expectedSubjectID := authz.MapPrincipalToSubject(principal)
+		assert.Equal(t, expectedSubjectType, adminRel.SubjectType)
+		assert.Equal(t, expectedSubjectID, adminRel.SubjectID)
 	})
 }
 
@@ -562,4 +815,78 @@ func TestHandleListAvailableTools_ForbiddenWhenCheckerDenies(t *testing.T) {
 
 	// Should return 403 Forbidden when checker denies
 	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
+func TestHandleGetAllowedHosts(t *testing.T) {
+	t.Run("unauthorized when user is nil", func(t *testing.T) {
+		h := NewHandler(&mockMCPStore{}, nil)
+		req := httptest.NewRequest("GET", "/mcp/config/allowed-hosts", nil)
+		w := httptest.NewRecorder()
+
+		h.HandleGetAllowedHosts(w, req)
+
+		assert.Equal(t, http.StatusUnauthorized, w.Code)
+	})
+
+	t.Run("forbidden for non-admin user", func(t *testing.T) {
+		h := NewHandler(&mockMCPStore{}, nil)
+		req := httptest.NewRequest("GET", "/mcp/config/allowed-hosts", nil)
+		req = req.WithContext(userCtx())
+		w := httptest.NewRecorder()
+
+		h.HandleGetAllowedHosts(w, req)
+
+		assert.Equal(t, http.StatusForbidden, w.Code)
+	})
+
+	t.Run("succeeds for admin user", func(t *testing.T) {
+		h := NewHandler(&mockMCPStore{}, nil).WithAllowedHosts([]string{"allowed.com"})
+		req := httptest.NewRequest("GET", "/mcp/config/allowed-hosts", nil)
+		req = req.WithContext(adminCtx())
+		w := httptest.NewRecorder()
+
+		h.HandleGetAllowedHosts(w, req)
+
+		assert.Equal(t, http.StatusOK, w.Code)
+	})
+}
+
+func TestHandleSetAllowedHosts(t *testing.T) {
+	t.Run("unauthorized when user is nil", func(t *testing.T) {
+		store := &mockMCPStore{}
+		configStore := &mockConfigStore{}
+		h := NewHandler(store, nil).WithConfigStore(configStore)
+		req := httptest.NewRequest("PUT", "/mcp/config/allowed-hosts", bytes.NewReader([]byte(`{"hosts":["example.com"]}`)))
+		w := httptest.NewRecorder()
+
+		h.HandleSetAllowedHosts(w, req)
+
+		assert.Equal(t, http.StatusUnauthorized, w.Code)
+	})
+
+	t.Run("forbidden for non-admin user", func(t *testing.T) {
+		store := &mockMCPStore{}
+		configStore := &mockConfigStore{}
+		h := NewHandler(store, nil).WithConfigStore(configStore)
+		req := httptest.NewRequest("PUT", "/mcp/config/allowed-hosts", bytes.NewReader([]byte(`{"hosts":["example.com"]}`)))
+		req = req.WithContext(userCtx())
+		w := httptest.NewRecorder()
+
+		h.HandleSetAllowedHosts(w, req)
+
+		assert.Equal(t, http.StatusForbidden, w.Code)
+	})
+
+	t.Run("succeeds for admin user", func(t *testing.T) {
+		store := &mockMCPStore{}
+		configStore := &mockConfigStore{}
+		h := NewHandler(store, nil).WithConfigStore(configStore)
+		req := httptest.NewRequest("PUT", "/mcp/config/allowed-hosts", bytes.NewReader([]byte(`{"hosts":["example.com"]}`)))
+		req = req.WithContext(adminCtx())
+		w := httptest.NewRecorder()
+
+		h.HandleSetAllowedHosts(w, req)
+
+		assert.Equal(t, http.StatusOK, w.Code)
+	})
 }

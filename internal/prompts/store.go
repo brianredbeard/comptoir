@@ -130,13 +130,26 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, pt *models.PromptTempl
 	return nil
 }
 
-func (s *Store) ListCommands(ctx context.Context) ([]*models.PromptTemplate, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT DISTINCT ON (command) id, workspace_id, name, command, content, version, variables, is_enabled, tags, created_by, created_at
-		FROM prompt_templates
-		WHERE command IS NOT NULL AND is_enabled = true
-		ORDER BY command, version DESC
-	`)
+func (s *Store) ListCommands(ctx context.Context, workspaceID *uuid.UUID) ([]*models.PromptTemplate, error) {
+	var rows pgx.Rows
+	var err error
+
+	if workspaceID != nil {
+		rows, err = s.pool.Query(ctx, `
+			SELECT DISTINCT ON (command) id, workspace_id, name, command, content, version, variables, is_enabled, tags, created_by, created_at
+			FROM prompt_templates
+			WHERE command IS NOT NULL AND is_enabled = true AND workspace_id = $1
+			ORDER BY command, version DESC
+		`, *workspaceID)
+	} else {
+		rows, err = s.pool.Query(ctx, `
+			SELECT DISTINCT ON (command) id, workspace_id, name, command, content, version, variables, is_enabled, tags, created_by, created_at
+			FROM prompt_templates
+			WHERE command IS NOT NULL AND is_enabled = true
+			ORDER BY command, version DESC
+		`)
+	}
+
 	if err != nil {
 		return nil, err
 	}

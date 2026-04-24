@@ -440,7 +440,7 @@ func run(logger *slog.Logger) error {
 			// Prompts (available in all modes)
 			if rt.DB.Pool != nil {
 				promptStore := prompts.NewStore(rt.DB.Pool.Pool)
-				promptHandler := prompts.NewHandler(promptStore)
+				promptHandler := prompts.NewHandler(promptStore).WithChecker(rt.AuthzChecker)
 				promptHandler.RegisterRoutes(r)
 			} else if rt.DB.SQLite != nil {
 				promptStore := localstore.NewPromptStore(rt.DB.SQLite.DB)

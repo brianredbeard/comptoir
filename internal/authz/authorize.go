@@ -38,7 +38,7 @@ func RequirePermission(ctx context.Context, checker rebac.Checker, target Target
 	}
 
 	// Map principal to SpiceDB subject
-	subjectType, subjectID := mapPrincipalToSubject(principal)
+	subjectType, subjectID := MapPrincipalToSubject(principal)
 
 	// SpiceDB permission check
 	req := rebac.CheckRequest{
@@ -62,8 +62,8 @@ func RequirePermission(ctx context.Context, checker rebac.Checker, target Target
 	return nil
 }
 
-// mapPrincipalToSubject converts a PrincipalContext to SpiceDB subject type and ID
-func mapPrincipalToSubject(principal *auth.PrincipalContext) (string, string) {
+// MapPrincipalToSubject converts a PrincipalContext to SpiceDB subject type and ID
+func MapPrincipalToSubject(principal *auth.PrincipalContext) (string, string) {
 	switch principal.PrincipalType {
 	case auth.PrincipalUser:
 		if principal.UserID != nil {

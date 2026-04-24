@@ -124,7 +124,8 @@ func (s *PromptStore) Update(ctx context.Context, id uuid.UUID, pt *models.Promp
 }
 
 // ListCommands returns prompt templates that have a command set
-func (s *PromptStore) ListCommands(ctx context.Context) ([]*models.PromptTemplate, error) {
+func (s *PromptStore) ListCommands(ctx context.Context, workspaceID *uuid.UUID) ([]*models.PromptTemplate, error) {
+	// SQLite mode has no workspace concept - ignore workspaceID parameter
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, workspace_id, name, content, variables, tags, is_enabled, version, created_by, created_at
 		FROM prompt_templates

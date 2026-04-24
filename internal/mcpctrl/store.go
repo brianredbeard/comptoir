@@ -16,6 +16,7 @@ type PoolInterface interface {
 	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	Begin(ctx context.Context) (pgx.Tx, error)
 }
 
 // Store handles MCP server definition persistence
@@ -98,6 +99,69 @@ func (s *Store) Update(ctx context.Context, def *models.MCPServerDefinition) err
 func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
 	_, err := s.pool.Exec(ctx, `DELETE FROM mcp_server_definitions WHERE id = $1`, id)
 	return err
+}
+
+// CreateWithWorkspace atomically creates an MCP server definition and workspace association
+func (s *Store) CreateWithWorkspace(ctx context.Context, def *models.MCPServerDefinition, workspaceID uuid.UUID, addedBy *uuid.UUID) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	// Insert server definition
+	err = tx.QueryRow(ctx, `
+		INSERT INTO mcp_server_definitions (name, description, image, transport, endpoint_url, config, vault_path, status, created_by)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		RETURNING id, created_at
+	`, def.Name, def.Description, def.Image, def.Transport, def.EndpointURL,
+		def.Config, def.VaultPath, def.Status, def.CreatedBy,
+	).Scan(&def.ID, &def.CreatedAt)
+	if err != nil {
+		return fmt.Errorf("insert server definition: %w", err)
+	}
+
+	// Insert workspace association
+	_, err = tx.Exec(ctx, `
+		INSERT INTO mcp_workspace_servers (workspace_id, server_id, added_by)
+		VALUES ($1, $2, $3)
+	`, workspaceID, def.ID, addedBy)
+	if err != nil {
+		return fmt.Errorf("insert workspace association: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit transaction: %w", err)
+	}
+
+	return nil
+}
+
+// DeleteWithWorkspace removes both the server definition and workspace association (compensating delete)
+func (s *Store) DeleteWithWorkspace(ctx context.Context, serverID uuid.UUID, workspaceID uuid.UUID) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	// Delete workspace association
+	_, err = tx.Exec(ctx, `DELETE FROM mcp_workspace_servers WHERE server_id = $1 AND workspace_id = $2`, serverID, workspaceID)
+	if err != nil {
+		return fmt.Errorf("delete workspace association: %w", err)
+	}
+
+	// Delete server definition
+	_, err = tx.Exec(ctx, `DELETE FROM mcp_server_definitions WHERE id = $1`, serverID)
+	if err != nil {
+		return fmt.Errorf("delete server definition: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit transaction: %w", err)
+	}
+
+	return nil
 }
 
 // GetToolsForConversation returns tools available for a conversation based on its model and workspace.

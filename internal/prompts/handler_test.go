@@ -55,10 +55,16 @@ func (m *mockPromptStore) Update(ctx context.Context, id uuid.UUID, pt *models.P
 	return nil
 }
 
-func (m *mockPromptStore) ListCommands(ctx context.Context) ([]*models.PromptTemplate, error) {
+func (m *mockPromptStore) ListCommands(ctx context.Context, workspaceID *uuid.UUID) ([]*models.PromptTemplate, error) {
 	enabled := make([]*models.PromptTemplate, 0)
 	for _, p := range m.prompts {
 		if p.IsEnabled && p.Command != nil {
+			// Filter by workspace if specified
+			if workspaceID != nil {
+				if p.WorkspaceID == nil || *p.WorkspaceID != *workspaceID {
+					continue
+				}
+			}
 			enabled = append(enabled, p)
 		}
 	}
@@ -105,6 +111,20 @@ func userCtx() context.Context {
 	}
 	ctx := auth.WithPrincipal(context.Background(), principal)
 	return auth.WithUser(ctx, user)
+}
+
+func serviceAccountCtx() context.Context {
+	saID := uuid.New()
+	clientID := "service-account-client-id"
+	principal := &auth.PrincipalContext{
+		PrincipalType:     auth.PrincipalServiceAccount,
+		PrincipalID:       "sa|" + saID.String(),
+		AuthMethod:        auth.AuthMethodClientCredential,
+		ServiceAccountID:  &saID,
+		KeycloakSubject:   "sa|" + saID.String(),
+		KeycloakClientID:  &clientID,
+	}
+	return auth.WithPrincipal(context.Background(), principal)
 }
 
 func TestHandleCreate(t *testing.T) {
@@ -224,6 +244,67 @@ func TestHandleCreate(t *testing.T) {
 
 		assert.Equal(t, http.StatusInternalServerError, w.Code)
 	})
+
+	t.Run("missing workspace_id returns 400 when checker present", func(t *testing.T) {
+		store := &mockPromptStore{}
+		checker := &mockChecker{checkResult: true}
+		h := &Handler{store: store, checker: checker}
+
+		pt := models.PromptTemplate{Name: "Test", Content: "test"}
+		body, _ := json.Marshal(pt)
+
+		req := httptest.NewRequest("POST", "/prompts", bytes.NewReader(body))
+		req = req.WithContext(userCtx())
+		w := httptest.NewRecorder()
+
+		h.HandleCreate(w, req)
+
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+	})
+
+	t.Run("forbidden without workspace use_prompts permission", func(t *testing.T) {
+		store := &mockPromptStore{}
+		checker := &mockChecker{checkResult: false}
+		h := &Handler{store: store, checker: checker}
+
+		wsID := uuid.New()
+		pt := models.PromptTemplate{
+			WorkspaceID: &wsID,
+			Name:        "Test",
+			Content:     "test",
+		}
+		body, _ := json.Marshal(pt)
+
+		req := httptest.NewRequest("POST", "/prompts", bytes.NewReader(body))
+		req = req.WithContext(userCtx())
+		w := httptest.NewRecorder()
+
+		h.HandleCreate(w, req)
+
+		assert.Equal(t, http.StatusForbidden, w.Code)
+	})
+
+	t.Run("service account can create prompt with permission", func(t *testing.T) {
+		store := &mockPromptStore{}
+		checker := &mockChecker{checkResult: true}
+		h := &Handler{store: store, checker: checker}
+
+		wsID := uuid.New()
+		pt := models.PromptTemplate{
+			WorkspaceID: &wsID,
+			Name:        "Test",
+			Content:     "test",
+		}
+		body, _ := json.Marshal(pt)
+
+		req := httptest.NewRequest("POST", "/prompts", bytes.NewReader(body))
+		req = req.WithContext(serviceAccountCtx())
+		w := httptest.NewRecorder()
+
+		h.HandleCreate(w, req)
+
+		assert.Equal(t, http.StatusCreated, w.Code)
+	})
 }
 
 func TestHandleList(t *testing.T) {
@@ -263,6 +344,33 @@ func TestHandleList(t *testing.T) {
 		h.HandleList(w, req)
 
 		assert.Equal(t, http.StatusInternalServerError, w.Code)
+	})
+
+	t.Run("unauthorized when checker present and no principal", func(t *testing.T) {
+		store := &mockPromptStore{}
+		checker := &mockChecker{checkResult: true}
+		h := &Handler{store: store, checker: checker}
+
+		req := httptest.NewRequest("GET", "/prompts", nil)
+		w := httptest.NewRecorder()
+
+		h.HandleList(w, req)
+
+		assert.Equal(t, http.StatusUnauthorized, w.Code)
+	})
+
+	t.Run("missing workspace_id returns 400 when checker present", func(t *testing.T) {
+		store := &mockPromptStore{}
+		checker := &mockChecker{checkResult: true}
+		h := &Handler{store: store, checker: checker}
+
+		req := httptest.NewRequest("GET", "/prompts", nil)
+		req = req.WithContext(userCtx())
+		w := httptest.NewRecorder()
+
+		h.HandleList(w, req)
+
+		assert.Equal(t, http.StatusBadRequest, w.Code)
 	})
 }
 
@@ -312,12 +420,71 @@ func TestHandleGet(t *testing.T) {
 
 		assert.Equal(t, http.StatusOK, w.Code)
 	})
+
+	t.Run("unauthorized when checker present and no principal", func(t *testing.T) {
+		id := uuid.New()
+		wsID := uuid.New()
+		prompt := &models.PromptTemplate{ID: id, Name: "Test", WorkspaceID: &wsID}
+		store := &mockPromptStore{prompts: []*models.PromptTemplate{prompt}}
+		checker := &mockChecker{checkResult: true}
+		h := &Handler{store: store, checker: checker}
+
+		req := httptest.NewRequest("GET", "/prompts/"+id.String(), nil)
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", id.String())
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+
+		h.HandleGet(w, req)
+
+		assert.Equal(t, http.StatusUnauthorized, w.Code)
+	})
+
+	t.Run("forbidden without workspace view permission", func(t *testing.T) {
+		id := uuid.New()
+		wsID := uuid.New()
+		prompt := &models.PromptTemplate{ID: id, Name: "Test", WorkspaceID: &wsID}
+		store := &mockPromptStore{prompts: []*models.PromptTemplate{prompt}}
+		checker := &mockChecker{checkResult: false}
+		h := &Handler{store: store, checker: checker}
+
+		req := httptest.NewRequest("GET", "/prompts/"+id.String(), nil)
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", id.String())
+		req = req.WithContext(context.WithValue(userCtx(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+
+		h.HandleGet(w, req)
+
+		assert.Equal(t, http.StatusForbidden, w.Code)
+	})
+
+	t.Run("null workspace_id prompt bypasses authorization (pre-migration compatibility)", func(t *testing.T) {
+		id := uuid.New()
+		prompt := &models.PromptTemplate{ID: id, Name: "Global Prompt", WorkspaceID: nil}
+		store := &mockPromptStore{prompts: []*models.PromptTemplate{prompt}}
+		checker := &mockChecker{checkResult: false}
+		h := &Handler{store: store, checker: checker}
+
+		req := httptest.NewRequest("GET", "/prompts/"+id.String(), nil)
+		req = req.WithContext(userCtx())
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", id.String())
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+
+		h.HandleGet(w, req)
+
+		// Pre-migration behavior: NULL workspace_id skips permission check
+		assert.Equal(t, http.StatusOK, w.Code)
+	})
 }
 
 func TestHandleDelete(t *testing.T) {
 	t.Run("invalid ID", func(t *testing.T) {
 		h := &Handler{store: &mockPromptStore{}}
 		req := httptest.NewRequest("DELETE", "/prompts/bad", nil)
+		req = req.WithContext(userCtx())
 		rctx := chi.NewRouteContext()
 		rctx.URLParams.Add("id", "bad")
 		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
@@ -329,11 +496,13 @@ func TestHandleDelete(t *testing.T) {
 	})
 
 	t.Run("deletes prompt", func(t *testing.T) {
-		store := &mockPromptStore{}
+		id := uuid.New()
+		prompt := &models.PromptTemplate{ID: id, Name: "Test"}
+		store := &mockPromptStore{prompts: []*models.PromptTemplate{prompt}}
 		h := &Handler{store: store}
 
-		id := uuid.New()
 		req := httptest.NewRequest("DELETE", "/prompts/"+id.String(), nil)
+		req = req.WithContext(userCtx())
 		rctx := chi.NewRouteContext()
 		rctx.URLParams.Add("id", id.String())
 		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
@@ -345,11 +514,13 @@ func TestHandleDelete(t *testing.T) {
 	})
 
 	t.Run("store error returns 500", func(t *testing.T) {
-		store := &mockPromptStore{deleteErr: assert.AnError}
+		id := uuid.New()
+		prompt := &models.PromptTemplate{ID: id, Name: "Test"}
+		store := &mockPromptStore{prompts: []*models.PromptTemplate{prompt}, deleteErr: assert.AnError}
 		h := &Handler{store: store}
 
-		id := uuid.New()
 		req := httptest.NewRequest("DELETE", "/prompts/"+id.String(), nil)
+		req = req.WithContext(userCtx())
 		rctx := chi.NewRouteContext()
 		rctx.URLParams.Add("id", id.String())
 		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
@@ -358,6 +529,61 @@ func TestHandleDelete(t *testing.T) {
 		h.HandleDelete(w, req)
 
 		assert.Equal(t, http.StatusInternalServerError, w.Code)
+	})
+
+	t.Run("unauthorized when checker present and no principal", func(t *testing.T) {
+		id := uuid.New()
+		wsID := uuid.New()
+		prompt := &models.PromptTemplate{ID: id, Name: "Test", WorkspaceID: &wsID}
+		store := &mockPromptStore{prompts: []*models.PromptTemplate{prompt}}
+		checker := &mockChecker{checkResult: true}
+		h := &Handler{store: store, checker: checker}
+
+		req := httptest.NewRequest("DELETE", "/prompts/"+id.String(), nil)
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", id.String())
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+
+		h.HandleDelete(w, req)
+
+		assert.Equal(t, http.StatusUnauthorized, w.Code)
+	})
+
+	t.Run("forbidden without workspace edit permission", func(t *testing.T) {
+		id := uuid.New()
+		wsID := uuid.New()
+		prompt := &models.PromptTemplate{ID: id, Name: "Test", WorkspaceID: &wsID}
+		store := &mockPromptStore{prompts: []*models.PromptTemplate{prompt}}
+		checker := &mockChecker{checkResult: false}
+		h := &Handler{store: store, checker: checker}
+
+		req := httptest.NewRequest("DELETE", "/prompts/"+id.String(), nil)
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", id.String())
+		req = req.WithContext(context.WithValue(userCtx(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+
+		h.HandleDelete(w, req)
+
+		assert.Equal(t, http.StatusForbidden, w.Code)
+	})
+
+	t.Run("not found for missing prompt", func(t *testing.T) {
+		store := &mockPromptStore{}
+		checker := &mockChecker{checkResult: true}
+		h := &Handler{store: store, checker: checker}
+
+		id := uuid.New()
+		req := httptest.NewRequest("DELETE", "/prompts/"+id.String(), nil)
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", id.String())
+		req = req.WithContext(context.WithValue(userCtx(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+
+		h.HandleDelete(w, req)
+
+		assert.Equal(t, http.StatusNotFound, w.Code)
 	})
 }
 
@@ -387,10 +613,11 @@ func TestHandleUpdate(t *testing.T) {
 	})
 
 	t.Run("updates prompt successfully", func(t *testing.T) {
-		store := &mockPromptStore{}
+		id := uuid.New()
+		existing := &models.PromptTemplate{ID: id, Name: "Test", WorkspaceID: nil}
+		store := &mockPromptStore{prompts: []*models.PromptTemplate{existing}}
 		h := &Handler{store: store}
 
-		id := uuid.New()
 		pt := models.PromptTemplate{Content: "Updated content"}
 		body, _ := json.Marshal(pt)
 
@@ -404,6 +631,50 @@ func TestHandleUpdate(t *testing.T) {
 		h.HandleUpdate(w, req)
 
 		assert.Equal(t, http.StatusOK, w.Code)
+	})
+
+	t.Run("not found when prompt doesn't exist", func(t *testing.T) {
+		store := &mockPromptStore{}
+		checker := &mockChecker{checkResult: true}
+		h := &Handler{store: store, checker: checker}
+
+		id := uuid.New()
+		pt := models.PromptTemplate{Content: "Updated"}
+		body, _ := json.Marshal(pt)
+
+		req := httptest.NewRequest("PUT", "/prompts/"+id.String(), bytes.NewReader(body))
+		req = req.WithContext(userCtx())
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", id.String())
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+
+		h.HandleUpdate(w, req)
+
+		assert.Equal(t, http.StatusNotFound, w.Code)
+	})
+
+	t.Run("forbidden without workspace edit permission", func(t *testing.T) {
+		id := uuid.New()
+		wsID := uuid.New()
+		prompt := &models.PromptTemplate{ID: id, Name: "Test", WorkspaceID: &wsID}
+		store := &mockPromptStore{prompts: []*models.PromptTemplate{prompt}}
+		checker := &mockChecker{checkResult: false}
+		h := &Handler{store: store, checker: checker}
+
+		pt := models.PromptTemplate{Content: "Updated"}
+		body, _ := json.Marshal(pt)
+
+		req := httptest.NewRequest("PUT", "/prompts/"+id.String(), bytes.NewReader(body))
+		req = req.WithContext(userCtx())
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", id.String())
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+
+		h.HandleUpdate(w, req)
+
+		assert.Equal(t, http.StatusForbidden, w.Code)
 	})
 }
 
@@ -442,6 +713,67 @@ func TestHandleListCommands(t *testing.T) {
 		h := &Handler{store: store}
 
 		req := httptest.NewRequest("GET", "/prompts/commands", nil)
+		w := httptest.NewRecorder()
+
+		h.HandleListCommands(w, req)
+
+		assert.Equal(t, http.StatusOK, w.Code)
+	})
+
+	t.Run("unauthorized when checker present and no principal", func(t *testing.T) {
+		store := &mockPromptStore{}
+		checker := &mockChecker{checkResult: true}
+		h := &Handler{store: store, checker: checker}
+
+		req := httptest.NewRequest("GET", "/prompts/commands", nil)
+		w := httptest.NewRecorder()
+
+		h.HandleListCommands(w, req)
+
+		assert.Equal(t, http.StatusUnauthorized, w.Code)
+	})
+
+	t.Run("missing workspace_id returns 400 when checker present", func(t *testing.T) {
+		store := &mockPromptStore{}
+		checker := &mockChecker{checkResult: true}
+		h := &Handler{store: store, checker: checker}
+
+		req := httptest.NewRequest("GET", "/prompts/commands", nil)
+		req = req.WithContext(userCtx())
+		w := httptest.NewRecorder()
+
+		h.HandleListCommands(w, req)
+
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+	})
+
+	t.Run("forbidden without workspace view permission", func(t *testing.T) {
+		store := &mockPromptStore{}
+		checker := &mockChecker{checkResult: false}
+		h := &Handler{store: store, checker: checker}
+
+		wsID := uuid.New()
+		req := httptest.NewRequest("GET", "/prompts/commands?workspace_id="+wsID.String(), nil)
+		req = req.WithContext(userCtx())
+		w := httptest.NewRecorder()
+
+		h.HandleListCommands(w, req)
+
+		assert.Equal(t, http.StatusForbidden, w.Code)
+	})
+
+	t.Run("returns filtered commands with authorized workspace", func(t *testing.T) {
+		wsID := uuid.New()
+		cmd1 := "/review"
+		prompts := []*models.PromptTemplate{
+			{ID: uuid.New(), Name: "Code Review", Command: &cmd1, IsEnabled: true, WorkspaceID: &wsID},
+		}
+		store := &mockPromptStore{prompts: prompts}
+		checker := &mockChecker{checkResult: true}
+		h := &Handler{store: store, checker: checker}
+
+		req := httptest.NewRequest("GET", "/prompts/commands?workspace_id="+wsID.String(), nil)
+		req = req.WithContext(userCtx())
 		w := httptest.NewRecorder()
 
 		h.HandleListCommands(w, req)

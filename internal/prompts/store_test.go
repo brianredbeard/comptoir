@@ -100,7 +100,7 @@ func TestStore_ListCommands_ReturnsLatestEnabledOnly(t *testing.T) {
 	require.NoError(t, store.Create(ctx, pt3))
 
 	// ListCommands should return only v2 of "review"
-	commands, err := store.ListCommands(ctx)
+	commands, err := store.ListCommands(ctx, nil)
 	require.NoError(t, err)
 
 	assert.Equal(t, 1, len(commands), "should have exactly 1 command")
