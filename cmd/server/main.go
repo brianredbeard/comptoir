@@ -32,6 +32,7 @@ import (
 	"github.com/redhat/chatplatform/internal/sharing"
 	"github.com/redhat/chatplatform/internal/feedback"
 	"github.com/redhat/chatplatform/internal/localstore"
+	"github.com/redhat/chatplatform/internal/mcp"
 	"github.com/redhat/chatplatform/internal/saved"
 	"github.com/redhat/chatplatform/internal/platform/config"
 	"github.com/redhat/chatplatform/internal/platform/db"
@@ -442,6 +443,26 @@ func run(logger *slog.Logger) error {
 				agentScheduler := agents.NewScheduler(agentStore, 60*time.Second)
 				agentScheduler.Start(ctx)
 				defer agentScheduler.Stop()
+
+				// Start execution engine
+				mcpStoreForEngine := mcpctrl.NewStore(rt.DB.Pool.Pool)
+				mcpSessionFactory := mcp.NewSessionFactory(vaultClient)
+				modelStore := admin.NewModelStore(rt.DB.Pool.Pool)
+
+				agentEngine := agents.NewEngine(agents.EngineConfig{
+					Store:            agentStore,
+					MCPStore:         mcpStoreForEngine,
+					ProviderRegistry: providerRegistry,
+					SessionFactory:   mcpSessionFactory,
+					ModelStore:       modelStore,
+					Checker:          rt.AuthzChecker,
+					AuditLogger:      auditLogger,
+					MaxWorkers:       5,
+					PollInterval:     10 * time.Second,
+					ClaimBatchSize:   5,
+				})
+				agentEngine.Start(ctx)
+				defer agentEngine.Stop()
 			}
 
 			// Prompts (available in all modes)
