@@ -27,7 +27,8 @@ type AgentRun struct {
 
 // RunEventEntry is a single event in the run's event history
 type RunEventEntry struct {
-	Status    string    `json:"status"`
-	Timestamp time.Time `json:"timestamp"`
-	Detail    string    `json:"detail,omitempty"`
+	Status    string                 `json:"status"`
+	Timestamp time.Time              `json:"timestamp"`
+	Detail    string                 `json:"detail,omitempty"`
+	Data      map[string]interface{} `json:"data,omitempty"`
 }
