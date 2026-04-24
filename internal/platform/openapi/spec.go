@@ -50,6 +50,7 @@ func Spec() map[string]interface{} {
 			"/mcp/servers":              pathItems("POST", "Create MCP server", "GET", "List MCP servers", "mcp"),
 			"/mcp/servers/{id}":         pathItems("GET", "Get MCP server", "DELETE", "Delete MCP server", "mcp"),
 			"/mcp/servers/{id}/invoke":  pathItem("POST", "Invoke MCP server", "mcp", 200),
+			"/mcp/servers/{id}/tools":   pathItem("GET", "List cached tools for MCP server", "mcp", 200),
 
 			"/admin/providers":      pathItems("POST", "Create provider", "GET", "List providers", "admin"),
 			"/admin/providers/{id}": pathItems("PUT", "Update provider", "DELETE", "Delete provider", "admin"),

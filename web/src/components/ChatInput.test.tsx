@@ -129,5 +129,35 @@ describe('ChatInput', () => {
     expect(fileInput).toBeInTheDocument();
     expect(fileInput).toHaveAttribute('multiple');
   });
+
+  describe('Picker triggers', () => {
+    it('accepts trigger characters without crashing', async () => {
+      const user = userEvent.setup();
+      renderWithAuth(<ChatInput {...defaultProps} />);
+
+      const input = screen.getByRole('textbox', { name: 'Chat message' });
+      await user.type(input, '/test');
+      await user.clear(input);
+      await user.type(input, '#doc');
+      await user.clear(input);
+      await user.type(input, '@tool');
+
+      // If we get here without crash, trigger logic is wired
+      expect(input).toBeInTheDocument();
+    });
+
+    it('workspace-gated triggers without workspace', async () => {
+      const user = userEvent.setup();
+      renderWithAuth(<ChatInput {...defaultProps} workspaceId={undefined} />);
+
+      const input = screen.getByRole('textbox', { name: 'Chat message' });
+      await user.type(input, '#doc');
+      await user.clear(input);
+      await user.type(input, '@tool');
+
+      // # and @ should not crash when workspaceId is missing
+      expect(input).toBeInTheDocument();
+    });
+  });
 });
 

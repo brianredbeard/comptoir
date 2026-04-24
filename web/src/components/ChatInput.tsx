@@ -14,6 +14,7 @@ import { api } from '../api/client';
 import { AttachmentChips } from './AttachmentChips';
 import { DocumentPicker } from './DocumentPicker';
 import { SlashCommandPicker } from './SlashCommandPicker';
+import { ToolPicker } from './ToolPicker';
 import { VariableForm } from './VariableForm';
 import { Document, documentsApi } from '../api/documents';
 import { AvailableTool, mcpApi } from '../api/mcp';
@@ -48,6 +49,9 @@ export function ChatInput({ conversationId, workspaceId, onSend, onInsert, disab
   const [slashPosition, setSlashPosition] = useState({ top: 0, left: 0, maxHeight: 320 });
   const [cachedCommands, setCachedCommands] = useState<PromptTemplate[] | null>(null);
   const [cachedSavedQueries, setCachedSavedQueries] = useState<Array<{ id: string; name: string; content: string }> | null>(null);
+  const [showToolPicker, setShowToolPicker] = useState(false);
+  const [toolFilter, setToolFilter] = useState('');
+  const [toolPosition, setToolPosition] = useState({ top: 0, left: 0, maxHeight: 320 });
   const [cachedTools, setCachedTools] = useState<AvailableTool[] | null>(null);
   const [pendingTemplate, setPendingTemplate] = useState<PromptTemplate | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -241,12 +245,12 @@ export function ChatInput({ conversationId, workspaceId, onSend, onInsert, disab
   };
 
   const handleToolSelect = (tool: AvailableTool): void => {
-    setShowDocPicker(false);
-    setDocPickerFilter('');
+    setShowToolPicker(false);
+    setToolFilter('');
 
-    // Replace #filter text with #tool_name reference
-    const beforeHash = content.substring(0, content.lastIndexOf('#'));
-    setContent(beforeHash + `#${tool.name} `);
+    // Replace @filter text with @tool_name reference
+    const beforeAt = content.substring(0, content.lastIndexOf('@'));
+    setContent(beforeAt + `@${tool.name} `);
   };
 
   const handleSlashCommandSelect = (template: PromptTemplate): void => {
@@ -314,8 +318,8 @@ export function ChatInput({ conversationId, workspaceId, onSend, onInsert, disab
             const availableAbove = rect.top - 8; // 8px margin from top edge
             setSlashPosition({
               top: rect.top,
-              left: Math.min(rect.left, window.innerWidth - 320),
-              maxHeight: Math.max(120, Math.min(320, availableAbove)),
+              left: Math.max(0, Math.min(rect.left, window.innerWidth - 320)),
+              maxHeight: Math.max(0, Math.min(320, availableAbove)),
             });
           }
         }, 200);
@@ -331,7 +335,7 @@ export function ChatInput({ conversationId, workspaceId, onSend, onInsert, disab
     }
 
     // Detect # command with debounce (only if not showing slash picker)
-    if (val.includes('#') && !showSlashPicker) {
+    if (workspaceId && val.includes('#') && !showSlashPicker) {
       const lastHashIndex = val.lastIndexOf('#');
       const afterHash = val.substring(lastHashIndex + 1);
 
@@ -339,22 +343,11 @@ export function ChatInput({ conversationId, workspaceId, onSend, onInsert, disab
       if (!afterHash.includes(' ')) {
         setDocPickerFilter(afterHash);
 
-        // Fetch documents once if not cached (requires workspace)
+        // Fetch documents once if not cached
         if (cachedDocs === null) {
-          if (workspaceId) {
-            documentsApi.list(workspaceId)
-              .then(docs => setCachedDocs(docs.filter(d => d.status === 'ready')))
-              .catch(err => console.error('Failed to load documents:', err));
-          } else {
-            setCachedDocs([]);
-          }
-        }
-
-        // Fetch MCP tools once if not cached
-        if (cachedTools === null) {
-          mcpApi.listAvailableTools(workspaceId)
-            .then(tools => setCachedTools(tools))
-            .catch(err => console.error('Failed to load MCP tools:', err));
+          documentsApi.list(workspaceId)
+            .then(docs => setCachedDocs(docs.filter(d => d.status === 'ready')))
+            .catch(err => console.error('Failed to load documents:', err));
         }
 
         // Debounce the picker display and position calculation (200ms)
@@ -367,8 +360,8 @@ export function ChatInput({ conversationId, workspaceId, onSend, onInsert, disab
             const availableAbove = rect.top - 8;
             setDocPickerPosition({
               top: rect.top,
-              left: Math.min(rect.left, window.innerWidth - 320),
-              maxHeight: Math.max(120, Math.min(320, availableAbove)),
+              left: Math.max(0, Math.min(rect.left, window.innerWidth - 320)),
+              maxHeight: Math.max(0, Math.min(320, availableAbove)),
             });
           }
         }, 200);
@@ -378,7 +371,45 @@ export function ChatInput({ conversationId, workspaceId, onSend, onInsert, disab
     } else if (!showSlashPicker) {
       setShowDocPicker(false);
     }
-  }, [workspaceId, cachedDocs, cachedTools, cachedCommands, showSlashPicker]);
+
+    // Detect @ command with debounce (workspace required)
+    if (workspaceId && val.includes('@') && !showSlashPicker) {
+      const lastAtIndex = val.lastIndexOf('@');
+      const afterAt = val.substring(lastAtIndex + 1);
+
+      // Show picker if @ is followed by optional filter text (no spaces yet)
+      if (!afterAt.includes(' ')) {
+        setToolFilter(afterAt);
+
+        // Fetch tools once if not cached
+        if (cachedTools === null) {
+          mcpApi.listAvailableTools(workspaceId)
+            .then(tools => setCachedTools(tools))
+            .catch(err => console.error('Failed to load MCP tools:', err));
+        }
+
+        // Debounce the picker display and position calculation (200ms)
+        debounceTimerRef.current = window.setTimeout(() => {
+          setShowToolPicker(true);
+
+          // Calculate position from textarea
+          if (textAreaRef.current) {
+            const rect = textAreaRef.current.getBoundingClientRect();
+            const availableAbove = rect.top - 8;
+            setToolPosition({
+              top: rect.top,
+              left: Math.max(0, Math.min(rect.left, window.innerWidth - 320)),
+              maxHeight: Math.max(0, Math.min(320, availableAbove)),
+            });
+          }
+        }, 200);
+      } else {
+        setShowToolPicker(false);
+      }
+    } else if (!showSlashPicker && !showDocPicker) {
+      setShowToolPicker(false);
+    }
+  }, [workspaceId, cachedDocs, cachedTools, cachedCommands, showSlashPicker, showDocPicker]);
 
   const handleKeyDown = (e: React.KeyboardEvent): void => {
     if (e.key === 'Escape') {
@@ -390,6 +421,11 @@ export function ChatInput({ conversationId, workspaceId, onSend, onInsert, disab
       if (showDocPicker) {
         e.preventDefault();
         setShowDocPicker(false);
+        return;
+      }
+      if (showToolPicker) {
+        e.preventDefault();
+        setShowToolPicker(false);
         return;
       }
     }
@@ -415,20 +451,21 @@ export function ChatInput({ conversationId, workspaceId, onSend, onInsert, disab
 
   // Close pickers on click outside
   useEffect(() => {
-    if (!showDocPicker && !showSlashPicker) return;
+    if (!showDocPicker && !showSlashPicker && !showToolPicker) return;
 
     const handleClickOutside = (): void => {
       setShowDocPicker(false);
       setShowSlashPicker(false);
+      setShowToolPicker(false);
     };
 
     document.addEventListener('click', handleClickOutside);
     return () => document.removeEventListener('click', handleClickOutside);
-  }, [showDocPicker, showSlashPicker]);
+  }, [showDocPicker, showSlashPicker, showToolPicker]);
 
   const placeholder = insertMode
     ? `Type a message... (Enter to insert as ${role}, ALT+Enter shortcut)`
-    : 'Type a message... (/ for prompts, # for docs, Enter to send)';
+    : 'Type a message... (/ for prompts, # for docs, @ for tools, Enter to send)';
 
   return (
     <div
@@ -532,7 +569,7 @@ export function ChatInput({ conversationId, workspaceId, onSend, onInsert, disab
             />
             <HelpPopover
               sectionId="conversations"
-              description="Insert mode lets you add messages as Assistant or System without triggering AI. Use / for commands, # for docs, ALT+Enter to stage."
+              description="Insert mode lets you add messages as Assistant or System without triggering AI. Use / for commands, # for docs, @ for tools, ALT+Enter to stage."
             />
             <Button
               variant="primary"
@@ -568,14 +605,21 @@ export function ChatInput({ conversationId, workspaceId, onSend, onInsert, disab
         />
       )}
 
-      {showDocPicker && (
+      {showDocPicker && workspaceId && (
         <DocumentPicker
           filterText={docPickerFilter}
           documents={cachedDocs}
-          tools={cachedTools ?? undefined}
           onSelect={handleDocumentSelect}
-          onSelectTool={handleToolSelect}
           position={docPickerPosition}
+        />
+      )}
+
+      {showToolPicker && workspaceId && (
+        <ToolPicker
+          filterText={toolFilter}
+          tools={cachedTools}
+          onSelect={handleToolSelect}
+          position={toolPosition}
         />
       )}
     </div>

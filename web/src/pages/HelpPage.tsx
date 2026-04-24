@@ -117,6 +117,7 @@ export function HelpPage(): React.JSX.Element {
               <ul>
                 <li><strong>/</strong> (slash): Open slash command picker to insert prompt templates or saved queries</li>
                 <li><strong>#</strong> (hash): Open document picker to attach workspace documents for RAG context</li>
+                <li><strong>@</strong> (at): Open MCP tool picker to reference available tools</li>
                 <li><strong>ALT+Enter</strong>: Add a message, file, or document without sending to the AI (staging content)</li>
                 <li><strong>Insert toggle</strong>: Inject messages into chat history as Assistant or System role without triggering an AI response (useful for seeding context)</li>
                 <li><strong>Draft persistence</strong>: Unsent text is automatically saved and restored when you return to the conversation</li>
@@ -438,6 +439,8 @@ export function HelpPage(): React.JSX.Element {
                 <dd>Open slash command picker</dd>
                 <dt><strong>#</strong></dt>
                 <dd>Open document picker</dd>
+                <dt><strong>@</strong></dt>
+                <dd>Open MCP tool picker</dd>
               </dl>
             </CardBody>
           </Card>

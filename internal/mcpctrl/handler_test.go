@@ -20,6 +20,7 @@ import (
 
 type mockMCPStore struct {
 	defs                    map[uuid.UUID]*models.MCPServerDefinition
+	cachedTools             map[uuid.UUID][]models.MCPCachedTool
 	createErr               error
 	createWithWorkspaceErr  error
 	deleteWithWorkspaceErr  error
@@ -104,6 +105,16 @@ func (m *mockMCPStore) DeleteWithWorkspace(ctx context.Context, serverID uuid.UU
 		delete(m.workspaceAssociations, serverID)
 	}
 	return nil
+}
+
+func (m *mockMCPStore) GetCachedTools(ctx context.Context, serverID uuid.UUID) ([]models.MCPCachedTool, error) {
+	if m.cachedTools == nil {
+		return []models.MCPCachedTool{}, nil
+	}
+	if tools, ok := m.cachedTools[serverID]; ok {
+		return tools, nil
+	}
+	return []models.MCPCachedTool{}, nil
 }
 
 type mockChecker struct {
@@ -888,5 +899,82 @@ func TestHandleSetAllowedHosts(t *testing.T) {
 		h.HandleSetAllowedHosts(w, req)
 
 		assert.Equal(t, http.StatusOK, w.Code)
+	})
+}
+
+func TestHandleListServerTools(t *testing.T) {
+	t.Run("unauthorized", func(t *testing.T) {
+		h := NewHandler(&mockMCPStore{}, nil)
+		req := httptest.NewRequest("GET", "/mcp/servers/"+uuid.New().String()+"/tools", nil)
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", uuid.New().String())
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+
+		h.HandleListServerTools(w, req)
+
+		assert.Equal(t, http.StatusUnauthorized, w.Code)
+	})
+
+	t.Run("invalid ID", func(t *testing.T) {
+		h := NewHandler(&mockMCPStore{}, nil)
+		req := httptest.NewRequest("GET", "/mcp/servers/bad/tools", nil)
+		req = req.WithContext(userCtx())
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", "bad")
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+
+		h.HandleListServerTools(w, req)
+
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+	})
+
+	t.Run("not found", func(t *testing.T) {
+		store := &mockMCPStore{}
+		h := NewHandler(store, nil)
+
+		id := uuid.New()
+		req := httptest.NewRequest("GET", "/mcp/servers/"+id.String()+"/tools", nil)
+		req = req.WithContext(userCtx())
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", id.String())
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+
+		h.HandleListServerTools(w, req)
+
+		assert.Equal(t, http.StatusNotFound, w.Code)
+	})
+
+	t.Run("returns cached tools", func(t *testing.T) {
+		id := uuid.New()
+		def := &models.MCPServerDefinition{ID: id, Name: "Test MCP"}
+		store := &mockMCPStore{
+			defs: map[uuid.UUID]*models.MCPServerDefinition{id: def},
+			cachedTools: map[uuid.UUID][]models.MCPCachedTool{
+				id: {
+					{ToolName: "search", Description: "Search tool", InputSchema: json.RawMessage(`{}`), IsEnabled: true},
+					{ToolName: "analyze", Description: "Analyze tool", InputSchema: json.RawMessage(`{}`), IsEnabled: true},
+				},
+			},
+		}
+		h := NewHandler(store, nil)
+
+		req := httptest.NewRequest("GET", "/mcp/servers/"+id.String()+"/tools", nil)
+		req = req.WithContext(userCtx())
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", id.String())
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+
+		h.HandleListServerTools(w, req)
+
+		assert.Equal(t, http.StatusOK, w.Code)
+
+		var resp map[string]interface{}
+		err := json.Unmarshal(w.Body.Bytes(), &resp)
+		assert.NoError(t, err)
+		assert.Contains(t, resp, "tools")
 	})
 }

@@ -173,7 +173,7 @@ func (s *Store) GetToolsForConversation(ctx context.Context, modelID string, wor
 	}
 
 	rows, err := s.pool.Query(ctx, `
-		SELECT sd.id, sd.name, tc.tool_name, tc.tool_description, tc.tool_input_schema
+		SELECT sd.id, sd.name, tc.tool_name, tc.description, tc.input_schema
 		FROM mcp_server_definitions sd
 		JOIN mcp_workspace_servers ws ON ws.server_id = sd.id
 		JOIN mcp_tool_cache tc ON tc.server_id = sd.id
@@ -207,4 +207,29 @@ func (s *Store) GetToolsForConversation(ctx context.Context, modelID string, wor
 	}
 
 	return tools, routing, rows.Err()
+}
+
+// GetCachedTools returns all cached tools for a specific MCP server
+func (s *Store) GetCachedTools(ctx context.Context, serverID uuid.UUID) ([]models.MCPCachedTool, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT tool_name, description, input_schema, is_enabled, cached_at
+		FROM mcp_tool_cache
+		WHERE server_id = $1
+		ORDER BY tool_name
+	`, serverID)
+	if err != nil {
+		return nil, fmt.Errorf("query cached tools: %w", err)
+	}
+	defer rows.Close()
+
+	var tools []models.MCPCachedTool
+	for rows.Next() {
+		var tool models.MCPCachedTool
+		if err := rows.Scan(&tool.ToolName, &tool.Description, &tool.InputSchema, &tool.IsEnabled, &tool.CachedAt); err != nil {
+			return nil, fmt.Errorf("scan cached tool: %w", err)
+		}
+		tools = append(tools, tool)
+	}
+
+	return tools, rows.Err()
 }

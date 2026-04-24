@@ -50,6 +50,7 @@ func TestSpec(t *testing.T) {
 			"/mcp/servers",
 			"/mcp/servers/{id}",
 			"/mcp/servers/{id}/invoke",
+			"/mcp/servers/{id}/tools",
 			"/admin/providers",
 			"/admin/providers/{id}",
 			"/admin/users",

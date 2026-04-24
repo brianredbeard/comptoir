@@ -38,7 +38,7 @@ describe('DocumentPicker', () => {
       />
     );
 
-    expect(screen.getByText('Loading...')).toBeInTheDocument();
+    expect(screen.getByText('Loading documents...')).toBeInTheDocument();
   });
 
   it('shows empty workspace message', () => {
@@ -51,7 +51,7 @@ describe('DocumentPicker', () => {
       />
     );
 
-    expect(screen.getByText('No matching documents or tools')).toBeInTheDocument();
+    expect(screen.getByText('No documents in this workspace')).toBeInTheDocument();
   });
 
   it('renders document list with size', () => {
@@ -94,7 +94,7 @@ describe('DocumentPicker', () => {
       />
     );
 
-    expect(screen.getByText('No matching documents or tools')).toBeInTheDocument();
+    expect(screen.getByText('No matching documents')).toBeInTheDocument();
   });
 
   it('calls onSelect when document clicked', () => {

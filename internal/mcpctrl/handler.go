@@ -31,6 +31,7 @@ type StoreInterface interface {
 	List(ctx context.Context) ([]*models.MCPServerDefinition, error)
 	Update(ctx context.Context, def *models.MCPServerDefinition) error
 	Delete(ctx context.Context, id uuid.UUID) error
+	GetCachedTools(ctx context.Context, serverID uuid.UUID) ([]models.MCPCachedTool, error)
 	GetToolsForConversation(ctx context.Context, modelID string, workspaceID *uuid.UUID) ([]Tool, map[string]ToolRouting, error)
 }
 
@@ -490,6 +491,42 @@ func (h *Handler) HandleListAvailableTools(w http.ResponseWriter, r *http.Reques
 	api.WriteJSON(w, http.StatusOK, map[string]interface{}{"tools": availableTools})
 }
 
+// HandleListServerTools returns cached tools for a specific MCP server
+func (h *Handler) HandleListServerTools(w http.ResponseWriter, r *http.Request) {
+	// Require authentication
+	if auth.PrincipalFromContext(r.Context()) == nil {
+		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
+		return
+	}
+
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_ID", "invalid server ID")
+		return
+	}
+
+	// Verify server exists
+	def, err := h.store.GetByID(r.Context(), id)
+	if err != nil {
+		slog.Error("get server failed", "error", err, "server_id", id)
+		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to get server")
+		return
+	}
+	if def == nil {
+		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "MCP server not found")
+		return
+	}
+
+	tools, err := h.store.GetCachedTools(r.Context(), id)
+	if err != nil {
+		slog.Error("get cached tools failed", "error", err, "server_id", id)
+		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to get tools")
+		return
+	}
+
+	api.WriteJSON(w, http.StatusOK, map[string]interface{}{"tools": tools})
+}
+
 // RegisterRoutes mounts MCP routes
 func (h *Handler) RegisterRoutes(r chi.Router) {
 	r.Post("/mcp/servers", h.HandleCreate)
@@ -498,6 +535,7 @@ func (h *Handler) RegisterRoutes(r chi.Router) {
 	r.Delete("/mcp/servers/{id}", h.HandleDelete)
 	r.Post("/mcp/servers/{id}/invoke", h.HandleInvoke)
 	r.Post("/mcp/servers/{id}/test", h.HandleTestConnection)
+	r.Get("/mcp/servers/{id}/tools", h.HandleListServerTools)
 	r.Get("/mcp/tools", h.HandleListAvailableTools)
 	r.Get("/mcp/config/allowed-hosts", h.HandleGetAllowedHosts)
 	r.Put("/mcp/config/allowed-hosts", h.HandleSetAllowedHosts)
