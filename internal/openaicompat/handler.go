@@ -77,6 +77,12 @@ func (h *Handler) HandleChatCompletions(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	// Provider registry check
+	if h.providerGetter == nil {
+		api.WriteError(w, http.StatusServiceUnavailable, "MODE_REQUIRED", "OpenAI-compatible endpoint requires STANDARD or SCALED mode")
+		return
+	}
+
 	// Pricing validation
 	if h.usageStore != nil {
 		if err := h.usageStore.ValidatePricing(ctx, params.Model); err != nil {

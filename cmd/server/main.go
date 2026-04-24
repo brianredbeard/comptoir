@@ -397,6 +397,9 @@ func run(logger *slog.Logger) error {
 			if rt.DB.Pool != nil {
 				openaiHandler := openaicompat.NewHandler(providerRegistry, modelLister, usageStore)
 				openaiHandler.RegisterRoutes(r)
+			} else {
+				// LOCAL mode: return 503 for OpenAI-compatible endpoints
+				openaicompat.RegisterUnavailableRoutes(r)
 			}
 			if patHandler != nil {
 				patHandler.RegisterPATRoutes(r)
