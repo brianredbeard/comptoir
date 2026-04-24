@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button, Dropdown, DropdownList, DropdownItem, MenuToggle, Tooltip } from '@patternfly/react-core';
+import { Button, Dropdown, DropdownList, DropdownItem, Flex, MenuToggle, Tooltip } from '@patternfly/react-core';
 import { ThumbsUpIcon, ThumbsDownIcon, FlagIcon } from '@patternfly/react-icons';
 import { api } from '../api/client';
 
@@ -53,13 +53,13 @@ export function MessageVote({ conversationId, messageId, currentVote, onVoteChan
   const downActive = currentVote?.vote === 'down';
 
   return (
-    <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+    <Flex gap={{ default: 'gapSm' }} alignItems={{ default: 'alignItemsCenter' }}>
       <Tooltip content="Thumbs up">
         <Button
           variant="plain"
           aria-label="Thumbs up"
           onClick={handleUpvote}
-          style={{ color: upActive ? '#06c' : '#6a6e73' }}
+          style={{ color: upActive ? 'var(--pf-t--global--icon--color--brand--default)' : 'var(--pf-t--global--icon--color--subtle)' }}
         >
           <ThumbsUpIcon />
         </Button>
@@ -75,7 +75,7 @@ export function MessageVote({ conversationId, messageId, currentVote, onVoteChan
               variant="plain"
               aria-label="Thumbs down"
               onClick={() => setDownvoteMenuOpen(!downvoteMenuOpen)}
-              style={{ color: downActive ? '#06c' : '#6a6e73' }}
+              style={{ color: downActive ? 'var(--pf-t--global--icon--color--brand--default)' : 'var(--pf-t--global--icon--color--subtle)' }}
             >
               <ThumbsDownIcon />
             </MenuToggle>
@@ -103,11 +103,11 @@ export function MessageVote({ conversationId, messageId, currentVote, onVoteChan
           variant="plain"
           aria-label="Flag"
           onClick={handleFlag}
-          style={{ color: flagged ? '#c9190b' : '#6a6e73' }}
+          style={{ color: flagged ? 'var(--pf-t--global--icon--color--status--danger--default)' : 'var(--pf-t--global--icon--color--subtle)' }}
         >
           <FlagIcon />
         </Button>
       </Tooltip>
-    </div>
+    </Flex>
   );
 }

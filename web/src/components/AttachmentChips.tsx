@@ -29,8 +29,8 @@ export const AttachmentChips = memo(function AttachmentChips({ attachments, uplo
   if (attachments.length === 0) return <></>;
 
   return (
-    <div style={{ padding: '0.5rem 1rem', borderTop: '1px solid #d2d2d2', backgroundColor: '#f5f5f5' }}>
-      <div style={{ fontSize: '0.75rem', fontWeight: 600, marginBottom: '0.25rem', color: '#6a6e73' }}>
+    <div style={{ padding: 'var(--pf-t--global--spacer--sm) var(--pf-t--global--spacer--lg)', borderTop: '1px solid var(--pf-t--global--border--color--default)', backgroundColor: 'var(--pf-t--global--background--color--secondary--default)' }}>
+      <div style={{ fontSize: '0.75rem', fontWeight: 600, marginBottom: 'var(--pf-t--global--spacer--xs)', color: 'var(--pf-t--global--text--color--subtle)' }}>
         Attachments:
       </div>
       <Flex spaceItems={{ default: 'spaceItemsSm' }} style={{ flexWrap: 'wrap' }}>
@@ -45,15 +45,15 @@ export const AttachmentChips = memo(function AttachmentChips({ attachments, uplo
             <div key={att.id} style={{
               display: 'flex',
               alignItems: 'center',
-              gap: '0.5rem',
-              padding: '0.25rem 0.5rem',
-              backgroundColor: 'white',
-              border: '1px solid #d2d2d2',
-              borderRadius: '4px',
+              gap: 'var(--pf-t--global--spacer--sm)',
+              padding: 'var(--pf-t--global--spacer--xs) var(--pf-t--global--spacer--sm)',
+              backgroundColor: 'var(--pf-t--global--background--color--primary--default)',
+              border: '1px solid var(--pf-t--global--border--color--default)',
+              borderRadius: 'var(--pf-t--global--border--radius--small)',
             }}>
               {isUploading ? <Spinner size="sm" /> : getCategoryIcon(att.category)}
               <span style={{ fontSize: '0.85rem' }}>{truncatedName}</span>
-              <span style={{ fontSize: '0.75rem', color: '#6a6e73' }}>
+              <span style={{ fontSize: '0.75rem', color: 'var(--pf-t--global--text--color--subtle)' }}>
                 ({formatSize(att.size_bytes)})
               </span>
               {showModeToggle && onToggleMode && (

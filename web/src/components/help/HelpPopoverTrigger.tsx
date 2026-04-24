@@ -18,7 +18,7 @@ export function HelpPopoverTrigger({ sectionId, description, label }: HelpPopove
           <p style={{ marginBottom: '1rem' }}>{description}</p>
           <a
             href={`/help#${sectionId}`}
-            style={{ color: '#06c', textDecoration: 'underline', fontWeight: 500 }}
+            style={{ color: 'var(--pf-t--global--text--color--brand--default)', textDecoration: 'underline', fontWeight: 500 }}
           >
             Learn more
           </a>

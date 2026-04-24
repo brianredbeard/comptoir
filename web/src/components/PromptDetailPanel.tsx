@@ -117,7 +117,7 @@ export function PromptDetailPanel({
               onChange={(_e, val) => setCommand(val)}
               placeholder="e.g., review"
             />
-            <div style={{ fontSize: '0.875rem', color: '#6a6e73', marginTop: '0.25rem' }}>
+            <div style={{ fontSize: '0.875rem', color: 'var(--pf-t--global--text--color--subtle)', marginTop: '0.25rem' }}>
               Users will type /{command} to invoke this template
             </div>
           </FormGroup>
@@ -149,7 +149,7 @@ export function PromptDetailPanel({
                 aria-label="Workspace"
                 value={workspaceId}
                 onChange={(e) => setWorkspaceId(e.target.value)}
-                style={{ width: '100%', padding: '0.5rem', borderRadius: '4px', border: '1px solid #d2d2d2' }}
+                style={{ width: '100%', padding: '0.5rem', borderRadius: '4px', border: '1px solid var(--pf-t--global--border--color--default)' }}
               >
                 <option value="">None (Global)</option>
                 {workspaces.map(ws => (
@@ -187,8 +187,8 @@ export function PromptDetailPanel({
             {template.is_enabled ? 'Enabled' : 'Disabled'}
           </Label>
         </div>
-        <div style={{ display: 'flex', gap: '1rem', color: '#6a6e73', fontSize: '0.875rem' }}>
-          <span>Command: <code style={{ color: '#0066cc' }}>/{template.command || '—'}</code></span>
+        <div style={{ display: 'flex', gap: '1rem', color: 'var(--pf-t--global--text--color--subtle)', fontSize: '0.875rem' }}>
+          <span>Command: <code style={{ color: 'var(--pf-t--global--text--color--brand--default)' }}>/{template.command || '—'}</code></span>
           <span>Version: v{template.version}</span>
           {template.workspace_id && <span>Workspace-scoped</span>}
         </div>
@@ -196,11 +196,11 @@ export function PromptDetailPanel({
 
       {/* Enable/Disable action */}
       {onToggleEnabled && (
-        <div style={{ marginBottom: '1.5rem', padding: '0.75rem', background: '#f5f5f5', borderRadius: '6px' }}>
+        <div style={{ marginBottom: '1.5rem', padding: '0.75rem', background: 'var(--pf-t--global--background--color--secondary--default)', borderRadius: '6px' }}>
           {template.is_enabled ? (
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
               <Label color="green">Enabled</Label>
-              <span style={{ fontSize: '0.875rem', color: '#6a6e73' }}>
+              <span style={{ fontSize: '0.875rem', color: 'var(--pf-t--global--text--color--subtle)' }}>
                 {template.workspace_id
                   ? 'This prompt is enabled but has limited chat visibility (workspace-scoped).'
                   : 'This prompt is published for chat use.'}
@@ -213,7 +213,7 @@ export function PromptDetailPanel({
                 Enable — publish for chat use
               </Button>
               {template.workspace_id && (
-                <span style={{ fontSize: '0.8rem', color: '#6a6e73' }}>
+                <span style={{ fontSize: '0.8rem', color: 'var(--pf-t--global--text--color--subtle)' }}>
                   Workspace-scoped prompts have limited chat visibility.
                 </span>
               )}
@@ -235,8 +235,8 @@ export function PromptDetailPanel({
 
       {/* Template content */}
       <div style={{ marginBottom: '1.5rem' }}>
-        <h3 style={{ fontSize: '0.875rem', fontWeight: 600, marginBottom: '0.5rem', color: '#6a6e73', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Template Content</h3>
-        <pre style={{ background: '#f5f5f5', padding: '1rem', borderRadius: '6px', whiteSpace: 'pre-wrap', fontSize: '0.875rem', border: '1px solid #d2d2d2', margin: 0 }}>
+        <h3 style={{ fontSize: '0.875rem', fontWeight: 600, marginBottom: '0.5rem', color: 'var(--pf-t--global--text--color--subtle)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Template Content</h3>
+        <pre style={{ background: 'var(--pf-t--global--background--color--secondary--default)', padding: '1rem', borderRadius: '6px', whiteSpace: 'pre-wrap', fontSize: '0.875rem', border: '1px solid var(--pf-t--global--border--color--default)', margin: 0 }}>
           {template.content}
         </pre>
       </div>
@@ -244,7 +244,7 @@ export function PromptDetailPanel({
       {/* Variables */}
       {template.variables && template.variables.length > 0 && (
         <div style={{ marginBottom: '1.5rem' }}>
-          <h3 style={{ fontSize: '0.875rem', fontWeight: 600, marginBottom: '0.5rem', color: '#6a6e73', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Variables</h3>
+          <h3 style={{ fontSize: '0.875rem', fontWeight: 600, marginBottom: '0.5rem', color: 'var(--pf-t--global--text--color--subtle)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Variables</h3>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
             {template.variables.map(v => (
               <Label key={v.name} color="blue">
@@ -258,7 +258,7 @@ export function PromptDetailPanel({
       {/* Tags */}
       {template.tags && template.tags.length > 0 && (
         <div style={{ marginBottom: '1.5rem' }}>
-          <h3 style={{ fontSize: '0.875rem', fontWeight: 600, marginBottom: '0.5rem', color: '#6a6e73', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Tags</h3>
+          <h3 style={{ fontSize: '0.875rem', fontWeight: 600, marginBottom: '0.5rem', color: 'var(--pf-t--global--text--color--subtle)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Tags</h3>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
             {template.tags.map(tag => (
               <Label key={tag}>{tag}</Label>
@@ -268,7 +268,7 @@ export function PromptDetailPanel({
       )}
 
       {/* Metadata */}
-      <div style={{ color: '#6a6e73', fontSize: '0.8rem', marginBottom: '1.5rem' }}>
+      <div style={{ color: 'var(--pf-t--global--text--color--subtle)', fontSize: '0.8rem', marginBottom: '1.5rem' }}>
         Created: {new Date(template.created_at).toLocaleString()}
         {template.created_by && <span> by {template.created_by}</span>}
       </div>
@@ -282,8 +282,8 @@ export function PromptDetailPanel({
           {showVersions && (
             <div style={{ marginTop: '0.75rem' }}>
               {allVersions.slice(1).map(old => (
-                <div key={old.id} style={{ padding: '0.5rem 0.75rem', background: '#f5f5f5', borderRadius: '4px', marginBottom: '0.5rem', fontSize: '0.875rem' }}>
-                  <div style={{ display: 'flex', gap: '1rem', color: '#6a6e73' }}>
+                <div key={old.id} style={{ padding: '0.5rem 0.75rem', background: 'var(--pf-t--global--background--color--secondary--default)', borderRadius: '4px', marginBottom: '0.5rem', fontSize: '0.875rem' }}>
+                  <div style={{ display: 'flex', gap: '1rem', color: 'var(--pf-t--global--text--color--subtle)' }}>
                     <span>v{old.version}</span>
                     <span>{new Date(old.created_at).toLocaleString()}</span>
                   </div>

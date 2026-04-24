@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
-import { Button } from '@patternfly/react-core';
+import { Bullseye, Button, SearchInput, Spinner } from '@patternfly/react-core';
+import { Table, Thead, Tbody, Tr, Th, Td } from '@patternfly/react-table';
 import { usage, UsageData } from '../../api/usage';
 
 type ViewMode = 'user' | 'workspace' | 'cost-center' | 'model';
@@ -65,7 +66,7 @@ export function UsageDashboard() {
 
   return (
     <div>
-      <h2>Usage & Costs</h2>
+      <h2>Usage &amp; Costs</h2>
 
       <div style={{ marginBottom: '1rem', display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap' }}>
         <label>
@@ -98,12 +99,12 @@ export function UsageDashboard() {
           />
         </label>
 
-        <input
-          type="text"
+        <SearchInput
           placeholder="Filter..."
           value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-          style={{ width: '200px' }}
+          onChange={(_event, value) => setFilter(value)}
+          onClear={() => setFilter('')}
+          style={{ maxWidth: '200px' }}
         />
 
         <Button variant="secondary" onClick={handleExportCSV}>
@@ -112,36 +113,38 @@ export function UsageDashboard() {
       </div>
 
       {loading ? (
-        <p>Loading...</p>
+        <Bullseye>
+          <Spinner size="xl" />
+        </Bullseye>
       ) : (
-        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-          <thead>
-            <tr>
-              <th style={{ textAlign: 'left', padding: '0.5rem', borderBottom: '2px solid #ccc' }}>Label</th>
-              <th style={{ textAlign: 'right', padding: '0.5rem', borderBottom: '2px solid #ccc' }}>Input Tokens</th>
-              <th style={{ textAlign: 'right', padding: '0.5rem', borderBottom: '2px solid #ccc' }}>Output Tokens</th>
-              <th style={{ textAlign: 'right', padding: '0.5rem', borderBottom: '2px solid #ccc' }}>Total Cost (USD)</th>
-              <th style={{ textAlign: 'right', padding: '0.5rem', borderBottom: '2px solid #ccc' }}>Requests</th>
-            </tr>
-          </thead>
-          <tbody>
+        <Table aria-label="Usage data" variant="compact">
+          <Thead>
+            <Tr>
+              <Th modifier="nowrap">Label</Th>
+              <Th modifier="nowrap" style={{ textAlign: 'right' }}>Input Tokens</Th>
+              <Th modifier="nowrap" style={{ textAlign: 'right' }}>Output Tokens</Th>
+              <Th modifier="nowrap" style={{ textAlign: 'right' }}>Total Cost (USD)</Th>
+              <Th modifier="nowrap" style={{ textAlign: 'right' }}>Requests</Th>
+            </Tr>
+          </Thead>
+          <Tbody>
             {data.length === 0 ? (
-              <tr>
-                <td colSpan={5} style={{ padding: '1rem', textAlign: 'center' }}>No usage data for selected period</td>
-              </tr>
+              <Tr>
+                <Td colSpan={5} style={{ textAlign: 'center' }}>No usage data for selected period</Td>
+              </Tr>
             ) : (
               data.map((row, idx) => (
-                <tr key={idx}>
-                  <td style={{ padding: '0.5rem', borderBottom: '1px solid #eee' }}>{row.label}</td>
-                  <td style={{ padding: '0.5rem', borderBottom: '1px solid #eee', textAlign: 'right' }}>{row.input_tokens.toLocaleString()}</td>
-                  <td style={{ padding: '0.5rem', borderBottom: '1px solid #eee', textAlign: 'right' }}>{row.output_tokens.toLocaleString()}</td>
-                  <td style={{ padding: '0.5rem', borderBottom: '1px solid #eee', textAlign: 'right' }}>${row.total_cost_usd.toFixed(4)}</td>
-                  <td style={{ padding: '0.5rem', borderBottom: '1px solid #eee', textAlign: 'right' }}>{row.request_count}</td>
-                </tr>
+                <Tr key={idx}>
+                  <Td>{row.label}</Td>
+                  <Td style={{ textAlign: 'right' }}>{row.input_tokens.toLocaleString()}</Td>
+                  <Td style={{ textAlign: 'right' }}>{row.output_tokens.toLocaleString()}</Td>
+                  <Td style={{ textAlign: 'right' }}>${row.total_cost_usd.toFixed(4)}</Td>
+                  <Td style={{ textAlign: 'right' }}>{row.request_count}</Td>
+                </Tr>
               ))
             )}
-          </tbody>
-        </table>
+          </Tbody>
+        </Table>
       )}
     </div>
   );

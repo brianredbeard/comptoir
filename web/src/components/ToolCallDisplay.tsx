@@ -8,7 +8,7 @@ interface ToolCallDisplayProps {
 
 export function ToolCallDisplay({ toolCall, result }: ToolCallDisplayProps) {
   return (
-    <Card isCompact style={{ marginBottom: '0.5rem', background: '#f5f5f5' }}>
+    <Card isCompact style={{ marginBottom: '0.5rem', background: 'var(--pf-t--global--background--color--secondary--default)' }}>
       <CardBody>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem' }}>
           <span style={{ fontSize: '1.2em' }}>🔧</span>
@@ -25,7 +25,7 @@ export function ToolCallDisplay({ toolCall, result }: ToolCallDisplayProps) {
         )}
 
         {result && (
-          <div style={{ paddingTop: '0.5rem', borderTop: '1px solid #ddd' }}>
+          <div style={{ paddingTop: '0.5rem', borderTop: '1px solid var(--pf-t--global--border--color--default)' }}>
             <strong>Result:</strong>
             <div style={{ marginTop: '0.25rem', whiteSpace: 'pre-wrap' }}>{result}</div>
           </div>

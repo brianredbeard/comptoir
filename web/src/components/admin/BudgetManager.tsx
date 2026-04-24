@@ -134,7 +134,7 @@ export function BudgetManager(): React.JSX.Element {
 
       <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: '1rem' }}>
         <thead>
-          <tr style={{ borderBottom: '2px solid #d2d2d2', textAlign: 'left' }}>
+          <tr style={{ borderBottom: '2px solid var(--pf-t--global--border--color--default)', textAlign: 'left' }}>
             <th style={{ padding: '0.5rem' }}>User</th>
             <th style={{ padding: '0.5rem' }}>Cost Center</th>
             <th style={{ padding: '0.5rem', textAlign: 'right' }}>Monthly Budget</th>
@@ -146,10 +146,10 @@ export function BudgetManager(): React.JSX.Element {
         </thead>
         <tbody>
           {users.map((user) => (
-            <tr key={user.user_id} style={{ borderBottom: '1px solid #d2d2d2' }}>
+            <tr key={user.user_id} style={{ borderBottom: '1px solid var(--pf-t--global--border--color--default)' }}>
               <td style={{ padding: '0.5rem' }}>
                 <div>{user.display_name}</div>
-                <div style={{ fontSize: '0.85rem', color: '#6a6e73' }}>{user.email}</div>
+                <div style={{ fontSize: '0.85rem', color: 'var(--pf-t--global--text--color--subtle)' }}>{user.email}</div>
               </td>
               <td style={{ padding: '0.5rem' }}>
                 {editingUserId === user.user_id ? (
@@ -206,7 +206,7 @@ export function BudgetManager(): React.JSX.Element {
                   <div>
                     {user.monthly_budget_usd ? `$${user.monthly_budget_usd.toFixed(2)}` : '—'}
                     {user.active_override && (
-                      <div style={{ fontSize: '0.8rem', color: '#06c' }}>
+                      <div style={{ fontSize: '0.8rem', color: 'var(--pf-t--global--text--color--brand--default)' }}>
                         Override: ${user.active_override.override_usd.toFixed(2)}
                       </div>
                     )}
@@ -285,7 +285,7 @@ export function BudgetManager(): React.JSX.Element {
           ))}
           {users.length === 0 && (
             <tr>
-              <td colSpan={7} style={{ padding: '2rem', textAlign: 'center', color: '#6a6e73' }}>
+              <td colSpan={7} style={{ padding: '2rem', textAlign: 'center', color: 'var(--pf-t--global--text--color--subtle)' }}>
                 No users found
               </td>
             </tr>

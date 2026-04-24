@@ -63,7 +63,7 @@ export function DeletedMessages(): React.JSX.Element {
   return (
     <div>
       <h2>Deleted Messages</h2>
-      <p style={{ color: '#6a6e73', marginBottom: '1rem' }}>
+      <p style={{ color: 'var(--pf-t--global--text--color--subtle)', marginBottom: '1rem' }}>
         Soft-deleted messages for compliance review
       </p>
 
@@ -110,10 +110,10 @@ export function DeletedMessages(): React.JSX.Element {
               id={`expand-${msg.id}`}
               isHidden={!expanded.has(msg.id)}
             >
-              <div style={{ padding: '1rem', backgroundColor: '#f5f5f5', borderRadius: '4px' }}>
+              <div style={{ padding: '1rem', backgroundColor: 'var(--pf-t--global--background--color--secondary--default)', borderRadius: '4px' }}>
                 <Markdown remarkPlugins={[remarkGfm]}>{msg.content}</Markdown>
                 {msg.model_id && (
-                  <div style={{ marginTop: '0.5rem', fontSize: '0.875rem', color: '#6a6e73' }}>
+                  <div style={{ marginTop: '0.5rem', fontSize: '0.875rem', color: 'var(--pf-t--global--text--color--subtle)' }}>
                     Model: {msg.model_id}
                   </div>
                 )}

@@ -165,7 +165,7 @@ export function PromptsPage(): React.JSX.Element {
                 aria-label="Workspace filter"
                 value={selectedWorkspace}
                 onChange={(e) => setSelectedWorkspace(e.target.value)}
-                style={{ padding: '0.5rem', borderRadius: '4px', border: '1px solid #d2d2d2' }}
+                style={{ padding: '0.5rem', borderRadius: '4px', border: '1px solid var(--pf-t--global--border--color--default)' }}
               >
                 <option value="">Global prompts</option>
                 {workspaces.map(ws => (
@@ -181,11 +181,11 @@ export function PromptsPage(): React.JSX.Element {
         </Toolbar>
 
         {/* List + Detail layout */}
-        <div style={{ display: 'flex', gap: '1px', background: '#d2d2d2', borderRadius: '8px', overflow: 'hidden', marginTop: '1rem', minHeight: '400px' }}>
+        <div style={{ display: 'flex', gap: '1px', background: 'var(--pf-t--global--border--color--default)', borderRadius: '8px', overflow: 'hidden', marginTop: '1rem', minHeight: '400px' }}>
           {/* Left rail — prompt list */}
-          <div style={{ width: '300px', flexShrink: 0, background: 'white', overflowY: 'auto' }}>
+          <div style={{ width: '300px', flexShrink: 0, background: 'var(--pf-t--global--background--color--primary--default)', overflowY: 'auto' }}>
             {latestPrompts.length === 0 ? (
-              <div style={{ padding: '2rem', textAlign: 'center', color: '#6a6e73', fontSize: '0.875rem' }}>
+              <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--pf-t--global--text--color--subtle)', fontSize: '0.875rem' }}>
                 No prompt templates. Click &quot;Create&quot; to add one.
               </div>
             ) : (
@@ -199,8 +199,8 @@ export function PromptsPage(): React.JSX.Element {
                     width: '100%',
                     padding: '0.75rem 1rem',
                     border: 'none',
-                    borderBottom: '1px solid #f0f0f0',
-                    background: selectedPromptId === p.id ? '#e7f1fa' : 'transparent',
+                    borderBottom: '1px solid var(--pf-t--global--background--color--secondary--default)',
+                    background: selectedPromptId === p.id ? 'var(--pf-t--global--background--color--primary--hover)' : 'transparent',
                     cursor: 'pointer',
                     textAlign: 'left',
                   }}
@@ -211,7 +211,7 @@ export function PromptsPage(): React.JSX.Element {
                       {p.is_enabled ? 'Enabled' : 'Disabled'}
                     </Label>
                   </div>
-                  <div style={{ fontSize: '0.75rem', color: '#6a6e73' }}>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--pf-t--global--text--color--subtle)' }}>
                     <code>/{p.command || '—'}</code>
                     {p.workspace_id && <span style={{ marginLeft: '0.5rem' }}>• workspace</span>}
                   </div>
@@ -221,7 +221,7 @@ export function PromptsPage(): React.JSX.Element {
           </div>
 
           {/* Right panel — detail, editor, or empty state */}
-          <div style={{ flex: 1, background: 'white' }}>
+          <div style={{ flex: 1, background: 'var(--pf-t--global--background--color--primary--default)' }}>
             {(selectedPrompt || isEditing) ? (
               <PromptDetailPanel
                 template={selectedPrompt}
@@ -235,7 +235,7 @@ export function PromptsPage(): React.JSX.Element {
                 workspaces={workspaces}
               />
             ) : (
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: '#6a6e73', fontSize: '0.875rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--pf-t--global--text--color--subtle)', fontSize: '0.875rem' }}>
                 Select a prompt from the list to view details, or click Create to start a new one.
               </div>
             )}

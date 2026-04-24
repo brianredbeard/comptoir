@@ -19,7 +19,7 @@ export function UserList() {
   return (
     <table style={{ width: '100%', borderCollapse: 'collapse' }}>
       <thead>
-        <tr style={{ borderBottom: '2px solid #d2d2d2', textAlign: 'left' }}>
+        <tr style={{ borderBottom: '2px solid var(--pf-t--global--border--color--default)', textAlign: 'left' }}>
           <th style={{ padding: '0.75rem' }}>Email</th>
           <th style={{ padding: '0.75rem' }}>Name</th>
           <th style={{ padding: '0.75rem' }}>Status</th>
@@ -29,7 +29,7 @@ export function UserList() {
       </thead>
       <tbody>
         {users.map(u => (
-          <tr key={u.id} style={{ borderBottom: '1px solid #d2d2d2' }}>
+          <tr key={u.id} style={{ borderBottom: '1px solid var(--pf-t--global--border--color--default)' }}>
             <td style={{ padding: '0.75rem' }}>{u.email}</td>
             <td style={{ padding: '0.75rem' }}>{u.display_name}</td>
             <td style={{ padding: '0.75rem' }}>

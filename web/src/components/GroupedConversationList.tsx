@@ -217,13 +217,13 @@ export function GroupedConversationList({
                     justifyContent: 'space-between',
                     padding: '0.5rem 0.75rem',
                     cursor: 'pointer',
-                    backgroundColor: conv.id === activeId ? 'var(--pf-t--global--background--color--primary--default)' : 'transparent',
-                    color: conv.id === activeId ? 'white' : 'inherit',
-                    borderRadius: '4px',
+                    backgroundColor: conv.id === activeId ? 'var(--pf-t--global--color--brand--default)' : 'transparent',
+                    color: conv.id === activeId ? 'var(--pf-t--global--text--color--inverse)' : 'var(--pf-t--global--text--color--regular)',
+                    borderRadius: 'var(--pf-t--global--border--radius--small)',
                     margin: '2px 4px',
                   }}
                 >
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, fontWeight: 500 }}>
                     {conv.title || 'Untitled'}
                   </span>
                   <ConversationContextMenu

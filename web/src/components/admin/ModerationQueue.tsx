@@ -107,10 +107,10 @@ export function ModerationQueue(): React.JSX.Element {
                 dataListCells={[
                   <DataListCell key="content">
                     <strong>{flag.conversation_title}</strong>
-                    <div style={{ fontSize: '0.9rem', color: '#6a6e73', marginTop: '0.25rem' }}>
+                    <div style={{ fontSize: '0.9rem', color: 'var(--pf-t--global--text--color--subtle)', marginTop: '0.25rem' }}>
                       {flag.message_content.substring(0, 100)}...
                     </div>
-                    <div style={{ fontSize: '0.85rem', color: '#8a8d90', marginTop: '0.25rem' }}>
+                    <div style={{ fontSize: '0.85rem', color: 'var(--pf-t--global--text--color--subtle)', marginTop: '0.25rem' }}>
                       Reported by {flag.reporter_email} • {flag.model_id}
                     </div>
                   </DataListCell>,

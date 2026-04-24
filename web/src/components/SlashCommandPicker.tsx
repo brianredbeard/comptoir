@@ -16,6 +16,22 @@ interface SlashCommandPickerProps {
   position: { top: number; left: number; maxHeight?: number };
 }
 
+const pickerOverlayStyle = (position: { top: number; left: number; maxHeight?: number }): React.CSSProperties => ({
+  position: 'fixed',
+  top: position.top + 'px',
+  left: position.left + 'px',
+  transform: 'translateY(-100%)',
+  zIndex: 1000,
+  minWidth: '300px',
+  maxWidth: '500px',
+  maxHeight: (position.maxHeight ?? 320) + 'px',
+  overflowY: 'auto',
+  backgroundColor: 'var(--pf-t--global--background--color--primary--default)',
+  border: '1px solid var(--pf-t--global--border--color--default)',
+  borderRadius: 'var(--pf-t--global--border--radius--small)',
+  boxShadow: 'var(--pf-t--global--box-shadow--md)',
+});
+
 export function SlashCommandPicker({ filterText, commands, savedQueries, onSelect, onSelectSaved, position }: SlashCommandPickerProps): React.JSX.Element {
   const loading = commands === null;
   const templates = commands ?? [];
@@ -35,30 +51,14 @@ export function SlashCommandPicker({ filterText, commands, savedQueries, onSelec
   ) : [];
 
   return (
-    <div
-      style={{
-        position: 'fixed',
-        top: position.top + 'px',
-        left: position.left + 'px',
-        transform: 'translateY(-100%)',
-        zIndex: 1000,
-        minWidth: '300px',
-        maxWidth: '500px',
-        maxHeight: (position.maxHeight ?? 320) + 'px',
-        overflowY: 'auto',
-        backgroundColor: 'white',
-        border: '1px solid #d2d2d2',
-        borderRadius: '4px',
-        boxShadow: '0 2px 8px rgba(0,0,0,0.15)',
-      }}
-    >
+    <div style={pickerOverlayStyle(position)}>
       {loading ? (
-        <div style={{ padding: '1rem', textAlign: 'center', color: '#6a6e73' }}>
+        <div style={{ padding: 'var(--pf-t--global--spacer--lg)', textAlign: 'center', color: 'var(--pf-t--global--text--color--subtle)' }}>
           Loading commands...
         </div>
       ) : showSavedQueries ? (
         filteredQueries.length === 0 ? (
-          <div style={{ padding: '1rem', textAlign: 'center', color: '#6a6e73' }}>
+          <div style={{ padding: 'var(--pf-t--global--spacer--lg)', textAlign: 'center', color: 'var(--pf-t--global--text--color--subtle)' }}>
             No saved queries
           </div>
         ) : (
@@ -71,8 +71,8 @@ export function SlashCommandPicker({ filterText, commands, savedQueries, onSelec
                 <MenuList>
                   {filteredQueries.slice(0, 10).map(query => (
                     <MenuItem key={query.id} itemId={query.id}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', width: '100%' }}>
-                        <span style={{ fontWeight: 600, color: '#0066cc' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--pf-t--global--spacer--sm)', width: '100%' }}>
+                        <span style={{ fontWeight: 600, color: 'var(--pf-t--global--text--color--brand--default)' }}>
                           {query.name}
                         </span>
                       </div>
@@ -84,7 +84,7 @@ export function SlashCommandPicker({ filterText, commands, savedQueries, onSelec
           </Menu>
         )
       ) : filteredTemplates.length === 0 ? (
-        <div style={{ padding: '1rem', textAlign: 'center', color: '#6a6e73' }}>
+        <div style={{ padding: 'var(--pf-t--global--spacer--lg)', textAlign: 'center', color: 'var(--pf-t--global--text--color--subtle)' }}>
           {templates.length === 0 ? 'No slash commands available' : 'No matching commands'}
         </div>
       ) : (
@@ -96,14 +96,14 @@ export function SlashCommandPicker({ filterText, commands, savedQueries, onSelec
             <MenuList>
               {filteredTemplates.slice(0, 10).map(template => (
                 <MenuItem key={template.id} itemId={template.id}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', width: '100%' }}>
-                    <span style={{ fontWeight: 600, color: '#0066cc' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--pf-t--global--spacer--sm)', width: '100%' }}>
+                    <span style={{ fontWeight: 600, color: 'var(--pf-t--global--text--color--brand--default)' }}>
                       /{template.command}
                     </span>
                     <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {template.name}
                     </span>
-                    <span style={{ fontSize: '0.75rem', color: '#6a6e73', padding: '0.125rem 0.5rem', backgroundColor: '#f0f0f0', borderRadius: '3px' }}>
+                    <span style={{ fontSize: '0.75rem', color: 'var(--pf-t--global--text--color--subtle)', padding: '0.125rem 0.5rem', backgroundColor: 'var(--pf-t--global--background--color--secondary--default)', borderRadius: 'var(--pf-t--global--border--radius--small)' }}>
                       v{template.version}
                     </span>
                   </div>

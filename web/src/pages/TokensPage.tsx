@@ -63,9 +63,9 @@ export function TokensPage(): React.JSX.Element {
           </Alert>
         )}
 
-        <table style={{ width: '100%', borderCollapse: 'collapse', background: 'white', borderRadius: '8px' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', background: 'var(--pf-t--global--background--color--primary--default)', borderRadius: '8px' }}>
           <thead>
-            <tr style={{ borderBottom: '2px solid #d2d2d2', textAlign: 'left' }}>
+            <tr style={{ borderBottom: '2px solid var(--pf-t--global--border--color--default)', textAlign: 'left' }}>
               <th style={{ padding: '0.75rem' }}>Name</th>
               <th style={{ padding: '0.75rem' }}>Scopes</th>
               <th style={{ padding: '0.75rem' }}>Created</th>
@@ -75,7 +75,7 @@ export function TokensPage(): React.JSX.Element {
           </thead>
           <tbody>
             {tokens.map(t => (
-              <tr key={t.id} style={{ borderBottom: '1px solid #d2d2d2' }}>
+              <tr key={t.id} style={{ borderBottom: '1px solid var(--pf-t--global--border--color--default)' }}>
                 <td style={{ padding: '0.75rem', fontWeight: 500 }}>{t.name}</td>
                 <td style={{ padding: '0.75rem' }}>
                   {t.scopes?.map(s => <Label key={s} style={{ marginRight: '4px' }}>{s}</Label>)}
@@ -88,7 +88,7 @@ export function TokensPage(): React.JSX.Element {
               </tr>
             ))}
             {tokens.length === 0 && (
-              <tr><td colSpan={5} style={{ padding: '2rem', textAlign: 'center', color: '#6a6e73' }}>No tokens created</td></tr>
+              <tr><td colSpan={5} style={{ padding: '2rem', textAlign: 'center', color: 'var(--pf-t--global--text--color--subtle)' }}>No tokens created</td></tr>
             )}
           </tbody>
         </table>
@@ -104,7 +104,7 @@ export function TokensPage(): React.JSX.Element {
               </div>
               <div>
                 <label style={{ display: 'block', marginBottom: '0.25rem', fontWeight: 500 }}>Scopes</label>
-                <p style={{ color: '#6a6e73', fontSize: '0.875rem', marginBottom: '0.75rem' }}>
+                <p style={{ color: 'var(--pf-t--global--text--color--subtle)', fontSize: '0.875rem', marginBottom: '0.75rem' }}>
                   Choose only the access this token needs.
                 </p>
                 {availableScopes.map(scope => (
@@ -117,7 +117,7 @@ export function TokensPage(): React.JSX.Element {
                         setSelectedScopes(prev => checked ? [...prev, scope] : prev.filter(s => s !== scope));
                       }}
                     />
-                    <div style={{ paddingLeft: '1.75rem', fontSize: '0.8rem', color: '#6a6e73', marginTop: '0.125rem' }}>
+                    <div style={{ paddingLeft: '1.75rem', fontSize: '0.8rem', color: 'var(--pf-t--global--text--color--subtle)', marginTop: '0.125rem' }}>
                       {SCOPE_DESCRIPTIONS[scope]}
                     </div>
                   </div>
@@ -140,7 +140,7 @@ export function TokensPage(): React.JSX.Element {
                 Token <strong>{revokeTarget.name}</strong> will stop working immediately.
                 Any applications using this token will lose access.
               </p>
-              <p style={{ marginTop: '0.5rem', color: '#6a6e73', fontSize: '0.875rem' }}>
+              <p style={{ marginTop: '0.5rem', color: 'var(--pf-t--global--text--color--subtle)', fontSize: '0.875rem' }}>
                 Revoked tokens cannot be restored.
               </p>
             </ModalBody>

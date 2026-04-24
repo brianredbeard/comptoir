@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState, ReactNode } from 'react';
+import { Alert, Bullseye } from '@patternfly/react-core';
 
 export interface Capabilities {
   Conversations: boolean;
@@ -82,11 +83,15 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
   // Show error banner if capabilities failed to load after retries
   if (error && !loading) {
     return (
-      <div style={{ padding: '2rem', textAlign: 'center' }}>
-        <h2>Unable to connect to server</h2>
-        <p>Please check that the server is running and try refreshing the page.</p>
-        <p style={{ color: '#c9190b', fontSize: '0.875rem' }}>{error}</p>
-      </div>
+      <Bullseye>
+        <div style={{ textAlign: 'center', maxWidth: '400px' }}>
+          <h2>Unable to connect to server</h2>
+          <p style={{ marginBottom: 'var(--pf-t--global--spacer--md)' }}>
+            Please check that the server is running and try refreshing the page.
+          </p>
+          <Alert variant="danger" isInline title={error} />
+        </div>
+      </Bullseye>
     );
   }
 

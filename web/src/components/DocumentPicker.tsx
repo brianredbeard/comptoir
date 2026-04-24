@@ -19,6 +19,22 @@ function formatSize(bytes: number): string {
   return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
 }
 
+const pickerOverlayStyle = (position: { top: number; left: number; maxHeight?: number }): React.CSSProperties => ({
+  position: 'fixed',
+  top: position.top + 'px',
+  left: position.left + 'px',
+  transform: 'translateY(-100%)',
+  zIndex: 1000,
+  minWidth: '300px',
+  maxWidth: '500px',
+  maxHeight: (position.maxHeight ?? 320) + 'px',
+  overflowY: 'auto',
+  backgroundColor: 'var(--pf-t--global--background--color--primary--default)',
+  border: '1px solid var(--pf-t--global--border--color--default)',
+  borderRadius: 'var(--pf-t--global--border--radius--small)',
+  boxShadow: 'var(--pf-t--global--box-shadow--md)',
+});
+
 export function DocumentPicker({ filterText, documents, onSelect, position }: DocumentPickerProps): React.JSX.Element {
   const loading = documents === null;
   const docs = documents ?? [];
@@ -28,29 +44,13 @@ export function DocumentPicker({ filterText, documents, onSelect, position }: Do
   );
 
   return (
-    <div
-      style={{
-        position: 'fixed',
-        top: position.top + 'px',
-        left: position.left + 'px',
-        transform: 'translateY(-100%)',
-        zIndex: 1000,
-        minWidth: '300px',
-        maxWidth: '500px',
-        maxHeight: (position.maxHeight ?? 320) + 'px',
-        overflowY: 'auto',
-        backgroundColor: 'white',
-        border: '1px solid #d2d2d2',
-        borderRadius: '4px',
-        boxShadow: '0 2px 8px rgba(0,0,0,0.15)',
-      }}
-    >
+    <div style={pickerOverlayStyle(position)}>
       {loading ? (
-        <div style={{ padding: '1rem', textAlign: 'center', color: '#6a6e73' }}>
+        <div style={{ padding: 'var(--pf-t--global--spacer--lg)', textAlign: 'center', color: 'var(--pf-t--global--text--color--subtle)' }}>
           Loading documents...
         </div>
       ) : filtered.length === 0 ? (
-        <div style={{ padding: '1rem', textAlign: 'center', color: '#6a6e73' }}>
+        <div style={{ padding: 'var(--pf-t--global--spacer--lg)', textAlign: 'center', color: 'var(--pf-t--global--text--color--subtle)' }}>
           {documents.length === 0 ? 'No documents in this workspace' : 'No matching documents'}
         </div>
       ) : (
@@ -62,15 +62,15 @@ export function DocumentPicker({ filterText, documents, onSelect, position }: Do
             <MenuList>
               {filtered.map(doc => (
                 <MenuItem key={doc.id} itemId={doc.id}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', width: '100%' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--pf-t--global--spacer--sm)', width: '100%' }}>
                     {getDocIcon(doc.mime_type)}
                     <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {doc.filename}
                     </span>
-                    <span style={{ fontSize: '0.75rem', color: '#6a6e73' }}>
+                    <span style={{ fontSize: '0.75rem', color: 'var(--pf-t--global--text--color--subtle)' }}>
                       {formatSize(doc.size_bytes)}
                     </span>
-                    {doc.status === 'ready' && <CheckIcon style={{ color: 'green' }} />}
+                    {doc.status === 'ready' && <CheckIcon style={{ color: 'var(--pf-t--global--icon--color--status--success--default)' }} />}
                   </div>
                 </MenuItem>
               ))}

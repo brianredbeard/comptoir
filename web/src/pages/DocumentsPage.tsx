@@ -79,7 +79,7 @@ export function DocumentsPage(): React.JSX.Element {
               description="Upload documents to add knowledge to this workspace. Documents are automatically used as context when chatting in this workspace."
             />
           </Title>
-          <p style={{ color: '#6a6e73', marginTop: '0.5rem' }}>
+          <p style={{ color: 'var(--pf-t--global--text--color--subtle)', marginTop: '0.5rem' }}>
             Documents add knowledge to your workspace. Uploaded documents are automatically used as context when chatting.
           </p>
         </div>
@@ -88,7 +88,7 @@ export function DocumentsPage(): React.JSX.Element {
         <Card style={{ marginBottom: '1rem' }}>
           <CardTitle>Choose Workspace</CardTitle>
           <CardBody>
-            <p style={{ color: '#6a6e73', marginBottom: '0.75rem', fontSize: '0.875rem' }}>
+            <p style={{ color: 'var(--pf-t--global--text--color--subtle)', marginBottom: '0.75rem', fontSize: '0.875rem' }}>
               Select a workspace to manage its documents. Each workspace has its own document collection.
             </p>
             <Select
@@ -134,7 +134,7 @@ export function DocumentsPage(): React.JSX.Element {
                 New uploads may not be processed. The knowledge service is experiencing issues.
               </Alert>
             )}
-            <p style={{ color: '#6a6e73', marginBottom: '0.75rem', fontSize: '0.875rem' }}>
+            <p style={{ color: 'var(--pf-t--global--text--color--subtle)', marginBottom: '0.75rem', fontSize: '0.875rem' }}>
               Accepted formats: .pdf, .docx, .html, .epub, .txt, .md
             </p>
             <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
@@ -149,18 +149,18 @@ export function DocumentsPage(): React.JSX.Element {
           <CardTitle>Document Readiness</CardTitle>
           <CardBody>
             {/* Status legend */}
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', marginBottom: '1rem', padding: '0.75rem', background: '#f5f5f5', borderRadius: '6px' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', marginBottom: '1rem', padding: '0.75rem', background: 'var(--pf-t--global--background--color--secondary--default)', borderRadius: '6px' }}>
               {STATUS_DESCRIPTIONS.map(s => (
                 <div key={s.label} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.875rem' }}>
                   <Label color={s.color}>{s.label}</Label>
-                  <span style={{ color: '#6a6e73' }}>{s.label}: {s.description}</span>
+                  <span style={{ color: 'var(--pf-t--global--text--color--subtle)' }}>{s.label}: {s.description}</span>
                 </div>
               ))}
             </div>
 
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead>
-                <tr style={{ borderBottom: '2px solid #d2d2d2', textAlign: 'left' }}>
+                <tr style={{ borderBottom: '2px solid var(--pf-t--global--border--color--default)', textAlign: 'left' }}>
                   <th style={{ padding: '0.75rem' }}>Filename</th>
                   <th style={{ padding: '0.75rem' }}>Type</th>
                   <th style={{ padding: '0.75rem' }}>Status</th>
@@ -170,7 +170,7 @@ export function DocumentsPage(): React.JSX.Element {
               </thead>
               <tbody>
                 {documents.map(d => (
-                  <tr key={d.id} style={{ borderBottom: '1px solid #d2d2d2' }}>
+                  <tr key={d.id} style={{ borderBottom: '1px solid var(--pf-t--global--border--color--default)' }}>
                     <td style={{ padding: '0.75rem' }}>{d.filename}</td>
                     <td style={{ padding: '0.75rem', fontFamily: 'monospace', fontSize: '0.85rem' }}>{d.mime_type}</td>
                     <td style={{ padding: '0.75rem' }}>
@@ -183,7 +183,7 @@ export function DocumentsPage(): React.JSX.Element {
                   </tr>
                 ))}
                 {documents.length === 0 && (
-                  <tr><td colSpan={5} style={{ padding: '2rem', textAlign: 'center', color: '#6a6e73' }}>{workspaceId ? 'No documents in this workspace' : 'Select a workspace to see documents'}</td></tr>
+                  <tr><td colSpan={5} style={{ padding: '2rem', textAlign: 'center', color: 'var(--pf-t--global--text--color--subtle)' }}>{workspaceId ? 'No documents in this workspace' : 'Select a workspace to see documents'}</td></tr>
                 )}
               </tbody>
             </table>
@@ -194,7 +194,7 @@ export function DocumentsPage(): React.JSX.Element {
         <Card>
           <CardTitle>How to Use Ready Documents</CardTitle>
           <CardBody>
-            <ul style={{ margin: 0, paddingLeft: '1.25rem', color: '#6a6e73', fontSize: '0.875rem' }}>
+            <ul style={{ margin: 0, paddingLeft: '1.25rem', color: 'var(--pf-t--global--text--color--subtle)', fontSize: '0.875rem' }}>
               <li style={{ marginBottom: '0.5rem' }}>Ready documents are automatically available as context in workspace chats.</li>
               <li>Type <code>#</code> in the chat input to focus on specific documents.</li>
             </ul>

@@ -17,7 +17,7 @@ export function HelpPopover({ sectionId, description }: HelpPopoverProps): React
           <p style={{ marginBottom: '1rem' }}>{description}</p>
           <a
             href={`/help#${sectionId}`}
-            style={{ color: '#06c', textDecoration: 'underline', fontWeight: 500 }}
+            style={{ color: 'var(--pf-t--global--text--color--brand--default)', textDecoration: 'underline', fontWeight: 500 }}
           >
             Learn more
           </a>
@@ -37,7 +37,7 @@ export function HelpPopover({ sectionId, description }: HelpPopoverProps): React
         <OutlinedQuestionCircleIcon
           style={{
             fontSize: '1rem',
-            color: '#6a6e73',
+            color: 'var(--pf-t--global--text--color--subtle)',
           }}
         />
       </Button>

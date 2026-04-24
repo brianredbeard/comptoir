@@ -79,12 +79,12 @@ export function WorkspaceMemberModal({
             autoComplete="off"
           />
           {searchResults.length > 0 && (
-            <div style={{ border: '1px solid #d2d2d2', marginTop: '0.25rem', borderRadius: '4px', maxHeight: '150px', overflowY: 'auto' }}>
+            <div style={{ border: '1px solid var(--pf-t--global--border--color--default)', marginTop: '0.25rem', borderRadius: '4px', maxHeight: '150px', overflowY: 'auto' }}>
               {searchResults.map(user => (
                 <div
                   key={user.id}
                   onClick={() => { setSelectedUserId(user.id); setSearchQuery(user.email); setSearchResults([]); }}
-                  style={{ padding: '0.5rem', cursor: 'pointer', borderBottom: '1px solid #f0f0f0' }}
+                  style={{ padding: '0.5rem', cursor: 'pointer', borderBottom: '1px solid var(--pf-t--global--background--color--secondary--default)' }}
                 >
                   {user.email} ({user.display_name})
                 </div>
@@ -108,7 +108,7 @@ export function WorkspaceMemberModal({
 
         <h3 style={{ marginTop: '1.5rem', marginBottom: '0.5rem' }}>Current Members</h3>
         {members.length === 0 ? (
-          <p style={{ color: '#6a6e73' }}>No members yet</p>
+          <p style={{ color: 'var(--pf-t--global--text--color--subtle)' }}>No members yet</p>
         ) : (
           <List isPlain>
             {members.map(m => (
