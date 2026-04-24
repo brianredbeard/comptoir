@@ -80,12 +80,19 @@ type StoreInterface interface {
 }
 
 type Handler struct {
-	store   StoreInterface
-	checker rebac.Checker
+	store          StoreInterface
+	checker        rebac.Checker
+	cancelNotifier CancelNotifier // optional, for engine integration
 }
 
 func NewHandler(store StoreInterface, checker rebac.Checker) *Handler {
 	return &Handler{store: store, checker: checker}
+}
+
+// WithCancelNotifier sets the cancel notifier for engine integration
+func (h *Handler) WithCancelNotifier(notifier CancelNotifier) *Handler {
+	h.cancelNotifier = notifier
+	return h
 }
 
 func (h *Handler) HandleCreateBlueprint(w http.ResponseWriter, r *http.Request) {
@@ -386,8 +393,8 @@ func (h *Handler) HandleCreateVersion(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Version  string                    `json:"version"`
-		Manifest models.BlueprintManifest  `json:"manifest"`
+		Version  string                   `json:"version"`
+		Manifest models.BlueprintManifest `json:"manifest"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		api.WriteError(w, http.StatusBadRequest, "INVALID_BODY", "invalid request body")

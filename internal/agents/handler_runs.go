@@ -8,9 +8,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/redhat/chatplatform/internal/audit"
 	"github.com/redhat/chatplatform/internal/auth"
 	"github.com/redhat/chatplatform/internal/authz"
-	"github.com/redhat/chatplatform/internal/audit"
 	"github.com/redhat/chatplatform/pkg/api"
 	"github.com/redhat/chatplatform/pkg/models"
 )
@@ -368,6 +368,11 @@ func (h *Handler) HandleCancelRun(w http.ResponseWriter, r *http.Request) {
 		}
 		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to cancel run")
 		return
+	}
+
+	// Notify engine to cancel the execution context (if running)
+	if h.cancelNotifier != nil {
+		h.cancelNotifier.CancelRun(runID)
 	}
 
 	actorType, actorID := auth.ActorInfo(r.Context())

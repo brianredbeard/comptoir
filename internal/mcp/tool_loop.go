@@ -51,18 +51,21 @@ type AuditEvent struct {
 
 // StreamWithToolLoopParams holds parameters for the tool loop
 type StreamWithToolLoopParams struct {
-	Provider         providers.Provider
-	Params           providers.CompletionParams
-	SSE              SSEWriter
-	SessionFactory   ToolLoopSessionFactory
-	ToolRouting      map[string]mcpctrl.ToolRouting
-	ServerDefs       map[uuid.UUID]interface{} // map[serverID]→ServerDef
-	UserAccessToken  string
-	MaxIterations    int
-	MaxToolTokens    int
-	Checker          rebac.Checker
-	UserID           uuid.UUID
-	AuditLog         AuditLogger
+	Provider        providers.Provider
+	Params          providers.CompletionParams
+	SSE             SSEWriter
+	SessionFactory  ToolLoopSessionFactory
+	ToolRouting     map[string]mcpctrl.ToolRouting
+	ServerDefs      map[uuid.UUID]interface{} // map[serverID]→ServerDef
+	UserAccessToken string
+	MaxIterations   int
+	MaxToolTokens   int
+	Checker         rebac.Checker
+	UserID          uuid.UUID
+	AuditLog        AuditLogger
+	// Optional overrides for automated execution (workspace-scoped auth)
+	SubjectType string // if set, use instead of deriving from PrincipalContext
+	SubjectID   string // if set, use instead of deriving from PrincipalContext
 }
 
 // StreamWithToolLoop executes the tool-call loop during chat streaming
@@ -162,23 +165,32 @@ func StreamWithToolLoop(ctx context.Context, params StreamWithToolLoopParams) (s
 				continue
 			}
 
-			// ReBAC check - derive subject from PrincipalContext
+			// ReBAC check - derive subject from PrincipalContext or use overrides
 			if params.Checker != nil {
-				principal := auth.PrincipalFromContext(ctx)
-				subjectType := "user"
-				subjectID := params.UserID.String()
+				var subjectType, subjectID string
 
-				if principal != nil {
-					switch principal.PrincipalType {
-					case auth.PrincipalUser:
-						subjectType = "user"
-						if principal.UserID != nil {
-							subjectID = principal.UserID.String()
-						}
-					case auth.PrincipalServiceAccount:
-						subjectType = "service_account"
-						if principal.ServiceAccountID != nil {
-							subjectID = principal.ServiceAccountID.String()
+				// Use overrides if set (for automated/workspace-scoped execution)
+				if params.SubjectType != "" {
+					subjectType = params.SubjectType
+					subjectID = params.SubjectID
+				} else {
+					// Derive from principal context (interactive/user execution)
+					principal := auth.PrincipalFromContext(ctx)
+					subjectType = "user"
+					subjectID = params.UserID.String()
+
+					if principal != nil {
+						switch principal.PrincipalType {
+						case auth.PrincipalUser:
+							subjectType = "user"
+							if principal.UserID != nil {
+								subjectID = principal.UserID.String()
+							}
+						case auth.PrincipalServiceAccount:
+							subjectType = "service_account"
+							if principal.ServiceAccountID != nil {
+								subjectID = principal.ServiceAccountID.String()
+							}
 						}
 					}
 				}
@@ -250,12 +262,21 @@ func StreamWithToolLoop(ctx context.Context, params StreamWithToolLoopParams) (s
 
 			// Audit log
 			if params.AuditLog != nil {
-				principal := auth.PrincipalFromContext(ctx)
-				actorType := "user"
-				actorID := params.UserID.String()
-				if principal != nil {
-					actorType = string(principal.PrincipalType)
-					actorID = principal.PrincipalID
+				var actorType, actorID string
+
+				// Use subject overrides if set (for workspace-scoped execution)
+				if params.SubjectType != "" {
+					actorType = params.SubjectType
+					actorID = params.SubjectID
+				} else {
+					// Derive from principal context (interactive execution)
+					principal := auth.PrincipalFromContext(ctx)
+					actorType = "user"
+					actorID = params.UserID.String()
+					if principal != nil {
+						actorType = string(principal.PrincipalType)
+						actorID = principal.PrincipalID
+					}
 				}
 
 				detail := map[string]interface{}{

@@ -21,6 +21,13 @@ var (
 	ErrInvalidState = errors.New("invalid state transition")
 )
 
+// ExecutionContext holds the full context needed to execute a run
+type ExecutionContext struct {
+	Install  *models.AgentInstall
+	Version  *models.AgentBlueprintVersion
+	Manifest *models.BlueprintManifest
+}
+
 // CreateRun creates a new agent run after validating install ownership
 func (s *Store) CreateRun(ctx context.Context, run *models.AgentRun) error {
 	if run.InstallID == nil {
@@ -303,4 +310,114 @@ func (s *Store) appendEventWithTruncation(ctx context.Context, workspaceID, id u
 	}
 
 	return newHistory, nil
+}
+
+// ClaimPendingRuns atomically claims up to limit pending runs and transitions them to running
+func (s *Store) ClaimPendingRuns(ctx context.Context, limit int) ([]*models.AgentRun, error) {
+	// CTE pattern: claim with FOR UPDATE SKIP LOCKED, then update in single query
+	// Use to_jsonb to construct the event entry server-side
+	rows, err := s.pool.Query(ctx, `
+		WITH claimed AS (
+			SELECT id
+			FROM agent_runs
+			WHERE status = 'pending'
+			ORDER BY created_at ASC
+			LIMIT $1
+			FOR UPDATE SKIP LOCKED
+		)
+		UPDATE agent_runs
+		SET status = 'running',
+		    started_at = NOW(),
+		    event_history = event_history || to_jsonb(array[json_build_object('status', 'running', 'timestamp', to_char(NOW(), 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))])
+		WHERE id IN (SELECT id FROM claimed)
+		RETURNING id, workspace_id, install_id, status, trigger_type, trigger_ref, initiated_by,
+		          started_at, completed_at, error_message, artifacts, event_history, billing_workspace_id, created_at
+	`, limit)
+
+	if err != nil {
+		return nil, fmt.Errorf("claim pending runs: %w", err)
+	}
+	defer rows.Close()
+
+	var runs []*models.AgentRun
+	for rows.Next() {
+		var run models.AgentRun
+		err := rows.Scan(
+			&run.ID, &run.WorkspaceID, &run.InstallID, &run.Status, &run.TriggerType, &run.TriggerRef,
+			&run.InitiatedBy, &run.StartedAt, &run.CompletedAt, &run.ErrorMessage, &run.Artifacts,
+			&run.EventHistory, &run.BillingWorkspaceID, &run.CreatedAt,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("scan claimed run: %w", err)
+		}
+		runs = append(runs, &run)
+	}
+
+	return runs, rows.Err()
+}
+
+// LoadExecutionContext loads the install, blueprint version, and parsed manifest for a run
+func (s *Store) LoadExecutionContext(ctx context.Context, run *models.AgentRun) (*ExecutionContext, error) {
+	if run.InstallID == nil {
+		return nil, fmt.Errorf("install_id is nil — install was deleted after run creation")
+	}
+
+	// Load install + version in a single JOIN query
+	var install models.AgentInstall
+	var version models.AgentBlueprintVersion
+
+	err := s.pool.QueryRow(ctx, `
+		SELECT
+			ai.id, ai.workspace_id, ai.blueprint_id, ai.blueprint_version_id,
+			ai.display_name, ai.status, ai.update_channel, ai.overrides,
+			ai.created_by, ai.created_at, ai.updated_at,
+			v.id, v.blueprint_id, v.version, v.manifest, v.published_at, v.created_by, v.created_at
+		FROM agent_installs ai
+		JOIN agent_blueprint_versions v ON ai.blueprint_version_id = v.id
+		WHERE ai.id = $1 AND ai.workspace_id = $2
+	`, *run.InstallID, run.WorkspaceID).Scan(
+		&install.ID, &install.WorkspaceID, &install.BlueprintID, &install.BlueprintVersionID,
+		&install.DisplayName, &install.Status, &install.UpdateChannel, &install.Overrides,
+		&install.CreatedBy, &install.CreatedAt, &install.UpdatedAt,
+		&version.ID, &version.BlueprintID, &version.Version, &version.Manifest,
+		&version.PublishedAt, &version.CreatedBy, &version.CreatedAt,
+	)
+
+	if err == pgx.ErrNoRows {
+		return nil, fmt.Errorf("install not found (deleted after run creation)")
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load install and version: %w", err)
+	}
+
+	// Parse manifest
+	var manifest models.BlueprintManifest
+	if err := json.Unmarshal(version.Manifest, &manifest); err != nil {
+		return nil, fmt.Errorf("parse manifest: %w", err)
+	}
+
+	return &ExecutionContext{
+		Install:  &install,
+		Version:  &version,
+		Manifest: &manifest,
+	}, nil
+}
+
+// FailOrphanedRuns fails runs that have been in running state longer than the threshold
+func (s *Store) FailOrphanedRuns(ctx context.Context, olderThan time.Duration) (int, error) {
+	result, err := s.pool.Exec(ctx, `
+		UPDATE agent_runs
+		SET status = 'failed',
+		    completed_at = NOW(),
+		    error_message = 'server restarted — run was orphaned',
+		    event_history = event_history || to_jsonb(array[json_build_object('status', 'failed', 'timestamp', to_char(NOW(), 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), 'detail', 'server restarted — run was orphaned')])
+		WHERE status = 'running'
+		  AND started_at < NOW() - ($1 || ' seconds')::interval
+	`, int(olderThan.Seconds()))
+
+	if err != nil {
+		return 0, fmt.Errorf("fail orphaned runs: %w", err)
+	}
+
+	return int(result.RowsAffected()), nil
 }
