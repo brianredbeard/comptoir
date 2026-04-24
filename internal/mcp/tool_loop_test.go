@@ -413,6 +413,95 @@ func TestStreamWithToolLoop_UsesPrincipalSubjectType(t *testing.T) {
 	assert.Equal(t, saID.String(), checker.lastCheckReq.SubjectID, "Should use ServiceAccountID from PrincipalContext")
 }
 
+func TestStreamWithToolLoop_SubjectTypeOverride(t *testing.T) {
+	ctx := context.Background()
+
+	// No principal in context (automated run)
+	provider := &mockProvider{
+		responses: []providers.ChatCompletion{
+			{
+				Model: "test-model",
+				Choices: []providers.Choice{
+					{
+						Message: providers.Message{
+							ToolCalls: []providers.ToolCall{
+								{
+									ID: "call_789",
+									Function: providers.FunctionCall{
+										Name:      "send_email",
+										Arguments: `{"to":"test@example.com"}`,
+									},
+								},
+							},
+						},
+						FinishReason: providers.FinishReasonToolCalls,
+					},
+				},
+			},
+			{
+				Model: "test-model",
+				Choices: []providers.Choice{
+					{Message: providers.Message{Content: "Email sent"}},
+				},
+				Usage: &providers.Usage{PromptTokens: 20, CompletionTokens: 5, TotalTokens: 25},
+			},
+		},
+	}
+
+	mockSession := &mockMCPSessionToolLoop{
+		results: map[string]string{
+			"send_email": `{"sent": true}`,
+		},
+	}
+
+	mockFactory := &mockSessionFactoryToolLoop{
+		session: mockSession,
+	}
+
+	sse := &mockSSEWriter{}
+	checker := &mockCheckerTool{allowed: true}
+
+	serverID := uuid.New()
+	routing := map[string]mcpctrl.ToolRouting{
+		"send_email": {
+			ServerID:   serverID,
+			ToolName:   "send_email",
+			ServerName: "Email API",
+		},
+	}
+
+	serverDefs := map[uuid.UUID]interface{}{
+		serverID: &MockServerDef{ID: serverID, Name: "Email API", EndpointURL: "http://test"},
+	}
+
+	wsID := uuid.New()
+
+	params := StreamWithToolLoopParams{
+		Provider:         provider,
+		Params:           providers.CompletionParams{Model: "test-model", Messages: []providers.Message{}},
+		SSE:              sse,
+		SessionFactory:   mockFactory,
+		ToolRouting:      routing,
+		ServerDefs:       serverDefs,
+		UserAccessToken:  "",
+		MaxIterations:    10,
+		MaxToolTokens:    4000,
+		Checker:          checker,
+		UserID:           uuid.Nil,
+		AuditLog:         nil,
+		SubjectType:      "workspace", // Override for automated run
+		SubjectID:        wsID.String(),
+	}
+
+	_, _, _, err := StreamWithToolLoop(ctx, params)
+	require.NoError(t, err)
+
+	// Verify checker was called with workspace subject type (override, not derived from principal)
+	require.NotNil(t, checker.lastCheckReq, "Checker should have been called")
+	assert.Equal(t, "workspace", checker.lastCheckReq.SubjectType, "Should use SubjectType override")
+	assert.Equal(t, wsID.String(), checker.lastCheckReq.SubjectID, "Should use SubjectID override")
+}
+
 func stringPtr(s string) *string {
 	return &s
 }
