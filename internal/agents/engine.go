@@ -13,6 +13,7 @@ import (
 	mcpPkg "github.com/redhat/chatplatform/internal/mcp"
 	"github.com/redhat/chatplatform/internal/platform/llm"
 	"github.com/redhat/chatplatform/internal/rebac"
+	"github.com/redhat/chatplatform/pkg/models"
 )
 
 // EngineConfig holds configuration for the engine
@@ -29,6 +30,11 @@ type EngineConfig struct {
 	ClaimBatchSize   int            // default: 5
 }
 
+// CancelNotifier notifies the engine of run cancellations
+type CancelNotifier interface {
+	CancelRun(runID uuid.UUID)
+}
+
 // Engine orchestrates run execution via a worker pool
 type Engine struct {
 	store          *Store
@@ -38,6 +44,9 @@ type Engine struct {
 	wakeup         chan struct{}
 	cancel         context.CancelFunc
 	wg             sync.WaitGroup
+	// Cancellation support
+	runContexts    map[uuid.UUID]context.CancelFunc
+	runContextsMux sync.Mutex
 }
 
 // NewEngine creates a new execution engine
@@ -64,16 +73,25 @@ func NewEngine(cfg EngineConfig) *Engine {
 		cfg.AuditLogger,
 	)
 
-	// Create worker pool
-	pool := NewWorkerPool(executor, cfg.Store, cfg.MaxWorkers)
-
-	return &Engine{
+	engine := &Engine{
 		store:          cfg.Store,
-		pool:           pool,
 		pollInterval:   cfg.PollInterval,
 		claimBatchSize: cfg.ClaimBatchSize,
 		wakeup:         make(chan struct{}, 1), // Buffered for coalescing
+		runContexts:    make(map[uuid.UUID]context.CancelFunc),
 	}
+
+	// Wrap executor with cancellation support
+	wrappedExecutor := &executorWithCancellation{
+		inner:  executor,
+		engine: engine,
+	}
+
+	// Create worker pool with wrapped executor
+	pool := NewWorkerPool(wrappedExecutor, cfg.Store, cfg.MaxWorkers)
+	engine.pool = pool
+
+	return engine
 }
 
 // NewEngineWithExecutor creates an engine with a custom executor (for testing)
@@ -89,22 +107,38 @@ func NewEngineWithExecutor(cfg EngineConfig, executor Executor) *Engine {
 		cfg.ClaimBatchSize = 5
 	}
 
-	// Create worker pool with provided executor
-	pool := NewWorkerPool(executor, cfg.Store, cfg.MaxWorkers)
-
-	return &Engine{
+	engine := &Engine{
 		store:          cfg.Store,
-		pool:           pool,
 		pollInterval:   cfg.PollInterval,
 		claimBatchSize: cfg.ClaimBatchSize,
 		wakeup:         make(chan struct{}, 1),
+		runContexts:    make(map[uuid.UUID]context.CancelFunc),
 	}
+
+	// Wrap executor with cancellation support
+	wrappedExecutor := &executorWithCancellation{
+		inner:  executor,
+		engine: engine,
+	}
+
+	// Create worker pool with wrapped executor
+	pool := NewWorkerPool(wrappedExecutor, cfg.Store, cfg.MaxWorkers)
+	engine.pool = pool
+
+	return engine
 }
 
 // Start launches the engine
 func (e *Engine) Start(ctx context.Context) {
 	ctx, e.cancel = context.WithCancel(ctx)
 	e.wg.Add(1)
+
+	// Recover orphaned runs from previous server instance
+	if count, err := e.recoverOrphanedRuns(ctx); err != nil {
+		slog.Error("orphaned run recovery failed", "error", err)
+	} else if count > 0 {
+		slog.Info("recovered orphaned runs", "count", count)
+	}
 
 	// Start worker pool
 	e.pool.Start()
@@ -182,6 +216,56 @@ func (e *Engine) SubmitRun(runID uuid.UUID) {
 	default:
 		// Channel already has a pending wake-up
 	}
+}
+
+// CancelRun cancels the execution context for a running run
+func (e *Engine) CancelRun(runID uuid.UUID) {
+	e.runContextsMux.Lock()
+	defer e.runContextsMux.Unlock()
+
+	if cancelFunc, exists := e.runContexts[runID]; exists {
+		cancelFunc()
+		slog.Info("run context cancelled", "run_id", runID)
+	}
+}
+
+// registerRunContext stores the cancel function for a run
+func (e *Engine) registerRunContext(runID uuid.UUID, cancelFunc context.CancelFunc) {
+	e.runContextsMux.Lock()
+	defer e.runContextsMux.Unlock()
+	e.runContexts[runID] = cancelFunc
+}
+
+// unregisterRunContext removes the cancel function for a run
+func (e *Engine) unregisterRunContext(runID uuid.UUID) {
+	e.runContextsMux.Lock()
+	defer e.runContextsMux.Unlock()
+	delete(e.runContexts, runID)
+}
+
+// recoverOrphanedRuns fails runs that were left in running state from a previous server instance
+func (e *Engine) recoverOrphanedRuns(ctx context.Context) (int, error) {
+	// Orphaned = running for more than 10 minutes (2× default timeout)
+	return e.store.FailOrphanedRuns(ctx, 10*time.Minute)
+}
+
+// executorWithCancellation wraps an executor to add per-run context management
+type executorWithCancellation struct {
+	inner  Executor
+	engine *Engine
+}
+
+func (e *executorWithCancellation) Execute(ctx context.Context, run *models.AgentRun, execCtx *ExecutionContext) error {
+	// Create cancellable context with 5-minute timeout
+	runCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+
+	// Register cancel func
+	e.engine.registerRunContext(run.ID, cancel)
+	defer e.engine.unregisterRunContext(run.ID)
+
+	// Execute with cancellable context
+	return e.inner.Execute(runCtx, run, execCtx)
 }
 
 // Stop gracefully shuts down the engine

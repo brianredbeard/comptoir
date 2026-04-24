@@ -370,6 +370,11 @@ func (h *Handler) HandleCancelRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Notify engine to cancel the execution context (if running)
+	if h.cancelNotifier != nil {
+		h.cancelNotifier.CancelRun(runID)
+	}
+
 	actorType, actorID := auth.ActorInfo(r.Context())
 	audit.LogEvent(r.Context(), actorID, actorType, "agent_run.cancel", "agent_run", runID.String())
 

@@ -402,3 +402,22 @@ func (s *Store) LoadExecutionContext(ctx context.Context, run *models.AgentRun) 
 		Manifest: &manifest,
 	}, nil
 }
+
+// FailOrphanedRuns fails runs that have been in running state longer than the threshold
+func (s *Store) FailOrphanedRuns(ctx context.Context, olderThan time.Duration) (int, error) {
+	result, err := s.pool.Exec(ctx, `
+		UPDATE agent_runs
+		SET status = 'failed',
+		    completed_at = NOW(),
+		    error_message = 'server restarted — run was orphaned',
+		    event_history = event_history || to_jsonb(array[json_build_object('status', 'failed', 'timestamp', to_char(NOW(), 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), 'detail', 'server restarted — run was orphaned')])
+		WHERE status = 'running'
+		  AND started_at < NOW() - ($1 || ' seconds')::interval
+	`, int(olderThan.Seconds()))
+
+	if err != nil {
+		return 0, fmt.Errorf("fail orphaned runs: %w", err)
+	}
+
+	return int(result.RowsAffected()), nil
+}

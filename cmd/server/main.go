@@ -436,15 +436,8 @@ func run(logger *slog.Logger) error {
 			// Agents (blueprints + installs)
 			if rt.DB.Pool != nil {
 				agentStore := agents.NewStore(rt.DB.Pool.Pool)
-				agentHandler := agents.NewHandler(agentStore, rt.AuthzChecker)
-				agentHandler.RegisterRoutes(r)
 
-				// Start background scheduler
-				agentScheduler := agents.NewScheduler(agentStore, 60*time.Second)
-				agentScheduler.Start(ctx)
-				defer agentScheduler.Stop()
-
-				// Start execution engine
+				// Start execution engine (before handler so we can wire cancelNotifier)
 				mcpStoreForEngine := mcpctrl.NewStore(rt.DB.Pool.Pool)
 				mcpSessionFactory := mcp.NewSessionFactory(vaultClient)
 				modelStore := admin.NewModelStore(rt.DB.Pool.Pool)
@@ -463,6 +456,16 @@ func run(logger *slog.Logger) error {
 				})
 				agentEngine.Start(ctx)
 				defer agentEngine.Stop()
+
+				// Create handler with engine as cancel notifier
+				agentHandler := agents.NewHandler(agentStore, rt.AuthzChecker).
+					WithCancelNotifier(agentEngine)
+				agentHandler.RegisterRoutes(r)
+
+				// Start background scheduler
+				agentScheduler := agents.NewScheduler(agentStore, 60*time.Second)
+				agentScheduler.Start(ctx)
+				defer agentScheduler.Stop()
 			}
 
 			// Prompts (available in all modes)
