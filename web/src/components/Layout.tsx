@@ -38,7 +38,7 @@ export function Layout({ sidebar, children }: LayoutProps) {
     <Masthead>
       <MastheadMain>
         <MastheadBrand>
-          <a href="/" style={{ textDecoration: 'none', color: 'var(--pf-t--global--text--color--on-brand--default)', fontSize: '1.1rem', fontWeight: 700, letterSpacing: '0.02em' }}>
+          <a href="/" style={{ textDecoration: 'none', color: 'inherit', fontSize: '1.1rem', fontWeight: 700, letterSpacing: '0.02em' }}>
             Chat Platform
           </a>
         </MastheadBrand>
@@ -81,7 +81,7 @@ export function Layout({ sidebar, children }: LayoutProps) {
             </ToolbarGroup>
             <ToolbarGroup align={{ default: 'alignEnd' }}>
               <ToolbarItem>
-                <span style={{ color: 'var(--pf-t--global--text--color--on-brand--default)', fontSize: '0.9rem' }}>
+                <span style={{ fontSize: '0.9rem' }}>
                   {user?.display_name || user?.email}
                 </span>
               </ToolbarItem>
