@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { screen, act, waitFor } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { renderWithAuth } from '../test/helpers';
 import { ChatInput } from './ChatInput';
@@ -131,32 +131,101 @@ describe('ChatInput', () => {
   });
 
   describe('Picker triggers', () => {
-    it('accepts trigger characters without crashing', async () => {
-      const user = userEvent.setup();
+    beforeEach(() => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('/ trigger shows slash command picker after debounce', async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
       renderWithAuth(<ChatInput {...defaultProps} />);
 
       const input = screen.getByRole('textbox', { name: 'Chat message' });
-      await user.type(input, '/test');
-      await user.clear(input);
-      await user.type(input, '#doc');
-      await user.clear(input);
-      await user.type(input, '@tool');
+      await user.type(input, '/te');
 
-      // If we get here without crash, trigger logic is wired
-      expect(input).toBeInTheDocument();
+      // Advance past 200ms debounce
+      await act(async () => { vi.advanceTimersByTime(250); });
+
+      // Slash picker should show loading or command list
+      await waitFor(() => {
+        expect(screen.getByText(/Loading commands|No.*commands/i)).toBeInTheDocument();
+      });
     });
 
-    it('workspace-gated triggers without workspace', async () => {
-      const user = userEvent.setup();
+    it('# with workspace shows document picker after debounce', async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      renderWithAuth(<ChatInput {...defaultProps} />);
+
+      const input = screen.getByRole('textbox', { name: 'Chat message' });
+      await user.type(input, 'hello #do');
+
+      await act(async () => { vi.advanceTimersByTime(250); });
+
+      // Picker shows loading, document list, or empty state
+      await waitFor(() => {
+        const hasPickerContent = screen.queryByText(/Loading documents|No documents|No matching|test\.pdf/i);
+        expect(hasPickerContent).toBeInTheDocument();
+      });
+    });
+
+    it('# without workspace does NOT show document picker', async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
       renderWithAuth(<ChatInput {...defaultProps} workspaceId={undefined} />);
 
       const input = screen.getByRole('textbox', { name: 'Chat message' });
-      await user.type(input, '#doc');
-      await user.clear(input);
-      await user.type(input, '@tool');
+      await user.type(input, 'hello #do');
 
-      // # and @ should not crash when workspaceId is missing
-      expect(input).toBeInTheDocument();
+      await act(async () => { vi.advanceTimersByTime(250); });
+
+      expect(screen.queryByText(/Loading documents/i)).not.toBeInTheDocument();
+    });
+
+    it('@ with workspace shows tool picker after debounce', async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      renderWithAuth(<ChatInput {...defaultProps} />);
+
+      const input = screen.getByRole('textbox', { name: 'Chat message' });
+      await user.type(input, 'hello @se');
+
+      await act(async () => { vi.advanceTimersByTime(250); });
+
+      await waitFor(() => {
+        expect(screen.getByText(/Loading tools|search_files|No.*tools/i)).toBeInTheDocument();
+      });
+    });
+
+    it('@ without workspace does NOT show tool picker', async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      renderWithAuth(<ChatInput {...defaultProps} workspaceId={undefined} />);
+
+      const input = screen.getByRole('textbox', { name: 'Chat message' });
+      await user.type(input, 'hello @se');
+
+      await act(async () => { vi.advanceTimersByTime(250); });
+
+      expect(screen.queryByText(/Loading tools/i)).not.toBeInTheDocument();
+    });
+
+    it('Escape closes active picker', async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      renderWithAuth(<ChatInput {...defaultProps} />);
+
+      const input = screen.getByRole('textbox', { name: 'Chat message' });
+      await user.type(input, '/te');
+
+      await act(async () => { vi.advanceTimersByTime(250); });
+
+      // Picker should be visible
+      await waitFor(() => {
+        expect(screen.getByText(/Loading commands|No.*commands/i)).toBeInTheDocument();
+      });
+
+      // Escape should close it
+      await user.keyboard('{Escape}');
+      expect(screen.queryByText(/Loading commands|No.*commands/i)).not.toBeInTheDocument();
     });
   });
 });

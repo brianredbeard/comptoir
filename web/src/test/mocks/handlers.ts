@@ -31,6 +31,15 @@ export const handlers = [
     return HttpResponse.json({ env_hosts: [], dynamic_hosts: [] });
   }),
 
+  http.get(`${BASE}/mcp/tools`, () => {
+    return HttpResponse.json({
+      tools: [
+        { name: 'search_files', description: 'Search repository files', server_name: 'forgejo' },
+        { name: 'create_issue', description: 'Create a new issue', server_name: 'forgejo' },
+      ],
+    });
+  }),
+
   // Admin moderation
   http.get(`${BASE}/admin/moderation/deleted`, () => {
     return HttpResponse.json({
