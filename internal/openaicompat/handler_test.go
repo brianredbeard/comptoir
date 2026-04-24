@@ -243,3 +243,153 @@ func TestHandleChatCompletions_ProviderError(t *testing.T) {
 		t.Errorf("expected 502, got %d: %s", w.Code, w.Body.String())
 	}
 }
+
+func TestHandleChatCompletions_Streaming(t *testing.T) {
+	mp := &mockProvider{
+		streamChunks: []providers.ChatCompletionChunk{
+			{
+				ID:     "chatcmpl-123",
+				Object: "chat.completion.chunk",
+				Model:  "test-model",
+				Choices: []providers.ChunkChoice{
+					{Index: 0, Delta: providers.ChunkDelta{Role: "assistant", Content: "Hello"}, FinishReason: ""},
+				},
+			},
+			{
+				ID:     "chatcmpl-123",
+				Object: "chat.completion.chunk",
+				Model:  "test-model",
+				Choices: []providers.ChunkChoice{
+					{Index: 0, Delta: providers.ChunkDelta{Content: " world"}, FinishReason: ""},
+				},
+			},
+			{
+				ID:     "chatcmpl-123",
+				Object: "chat.completion.chunk",
+				Model:  "test-model",
+				Choices: []providers.ChunkChoice{
+					{Index: 0, Delta: providers.ChunkDelta{}, FinishReason: "stop"},
+				},
+				Usage: &providers.Usage{PromptTokens: 5, CompletionTokens: 3, TotalTokens: 8},
+			},
+		},
+	}
+	mr := &mockRegistry{provider: mp, model: "test-model"}
+	us := &mockUsageStore{}
+	h := NewHandler(nil, nil, us)
+	h.providerGetter = mr
+
+	r := chi.NewRouter()
+	h.RegisterRoutes(r)
+
+	body := `{"model":"test/model","messages":[{"role":"user","content":"Hi"}],"stream":true,"stream_options":{"include_usage":true}}`
+	req := httptest.NewRequest(http.MethodPost, "/openai/v1/chat/completions", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req = withUser(req)
+	w := httptest.NewRecorder()
+
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// Verify SSE headers
+	if ct := w.Header().Get("Content-Type"); ct != "text/event-stream" {
+		t.Errorf("expected Content-Type text/event-stream, got %q", ct)
+	}
+	if cc := w.Header().Get("Cache-Control"); cc != "no-cache" {
+		t.Errorf("expected Cache-Control no-cache, got %q", cc)
+	}
+	if conn := w.Header().Get("Connection"); conn != "keep-alive" {
+		t.Errorf("expected Connection keep-alive, got %q", conn)
+	}
+
+	// Verify response body
+	body = w.Body.String()
+	lines := strings.Split(body, "\n")
+
+	// Check for data: prefix on each chunk
+	dataLineCount := 0
+	for _, line := range lines {
+		if strings.HasPrefix(line, "data: ") {
+			dataLineCount++
+			if strings.Contains(line, "data: [DONE]") {
+				continue
+			}
+			// Verify it's valid JSON
+			jsonStr := strings.TrimPrefix(line, "data: ")
+			var chunk providers.ChatCompletionChunk
+			if err := json.Unmarshal([]byte(jsonStr), &chunk); err != nil {
+				t.Errorf("invalid JSON in data line: %q: %v", line, err)
+			}
+		}
+	}
+
+	if dataLineCount < 3 {
+		t.Errorf("expected at least 3 data lines (chunks + usage + [DONE]), got %d", dataLineCount)
+	}
+
+	// Verify [DONE] terminator
+	if !strings.Contains(body, "data: [DONE]") {
+		t.Error("expected stream to end with data: [DONE]")
+	}
+
+	// Verify usage was recorded
+	if us.recordedCalls != 1 {
+		t.Errorf("expected 1 usage record call, got %d", us.recordedCalls)
+	}
+}
+
+func TestHandleChatCompletions_StreamError(t *testing.T) {
+	mp := &mockProvider{
+		streamChunks: []providers.ChatCompletionChunk{
+			{
+				ID:     "chatcmpl-123",
+				Object: "chat.completion.chunk",
+				Model:  "test-model",
+				Choices: []providers.ChunkChoice{
+					{Index: 0, Delta: providers.ChunkDelta{Role: "assistant", Content: "Hello"}, FinishReason: ""},
+				},
+			},
+		},
+		streamErr: fmt.Errorf("stream interrupted"),
+	}
+	mr := &mockRegistry{provider: mp, model: "test-model"}
+	us := &mockUsageStore{}
+	h := NewHandler(nil, nil, us)
+	h.providerGetter = mr
+
+	r := chi.NewRouter()
+	h.RegisterRoutes(r)
+
+	body := `{"model":"test/model","messages":[{"role":"user","content":"Hi"}],"stream":true}`
+	req := httptest.NewRequest(http.MethodPost, "/openai/v1/chat/completions", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req = withUser(req)
+	w := httptest.NewRecorder()
+
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// Verify response body contains partial stream, error, and [DONE]
+	body = w.Body.String()
+
+	// Should have at least one chunk
+	if !strings.Contains(body, "data: ") {
+		t.Error("expected at least one data line")
+	}
+
+	// Should still end with [DONE]
+	if !strings.Contains(body, "data: [DONE]") {
+		t.Error("expected stream to end with data: [DONE] even after error")
+	}
+
+	// Should contain error message
+	if !strings.Contains(body, "stream interrupted") || !strings.Contains(body, "error") {
+		t.Error("expected error message in stream")
+	}
+}

@@ -107,6 +107,12 @@ func (h *Handler) HandleChatCompletions(w http.ResponseWriter, r *http.Request) 
 	// Update params with resolved model
 	params.Model = resolvedModel
 
+	// Route to streaming or non-streaming handler
+	if params.Stream {
+		h.handleStreaming(w, r, ctx, provider, params, user.ID)
+		return
+	}
+
 	// Non-streaming completion
 	resp, err := provider.Completion(ctx, params)
 	if err != nil {
@@ -194,5 +200,86 @@ func recordUsage(ctx context.Context, store UsageRecorder, userID uuid.UUID, ful
 	nilUUID := uuid.Nil
 	if err := store.Record(ctx, userID, nil, providerName, modelID, nilUUID, nilUUID, promptTokens, completionTokens); err != nil {
 		slog.Warn("failed to record usage", "error", err, "provider", providerName, "model", modelID)
+	}
+}
+
+// handleStreaming handles streaming completions using OpenAI SSE format.
+// Writes data: {json}\n\n lines and terminates with data: [DONE]\n\n.
+func (h *Handler) handleStreaming(w http.ResponseWriter, r *http.Request, ctx context.Context, provider providers.Provider, params providers.CompletionParams, userID uuid.UUID) {
+	// Check for Flusher support
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		api.WriteError(w, http.StatusInternalServerError, "STREAMING_NOT_SUPPORTED", "streaming not supported by this server")
+		return
+	}
+
+	// Set SSE headers
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	// Enable streaming with usage tracking
+	params.Stream = true
+	if params.StreamOptions == nil {
+		params.StreamOptions = &providers.StreamOptions{}
+	}
+	params.StreamOptions.IncludeUsage = true
+
+	// Start the stream
+	chunks, errs := provider.CompletionStream(ctx, params)
+
+	// Accumulate usage from chunks
+	var promptTokens, completionTokens int
+
+	// Process chunks
+	for chunk := range chunks {
+		// Accumulate usage if present
+		if chunk.Usage != nil {
+			promptTokens += chunk.Usage.PromptTokens
+			completionTokens += chunk.Usage.CompletionTokens
+		}
+
+		// Marshal chunk to JSON
+		data, err := json.Marshal(chunk)
+		if err != nil {
+			slog.Warn("failed to marshal chunk", "error", err)
+			continue
+		}
+
+		// Write as SSE data event
+		if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
+			slog.Warn("failed to write chunk", "error", err)
+			return
+		}
+		flusher.Flush()
+	}
+
+	// Check for stream errors
+	select {
+	case err := <-errs:
+		if err != nil {
+			// Write error as a data event
+			errData := map[string]interface{}{
+				"error": map[string]string{
+					"message": err.Error(),
+					"type":    "provider_error",
+				},
+			}
+			if data, marshalErr := json.Marshal(errData); marshalErr == nil {
+				fmt.Fprintf(w, "data: %s\n\n", data)
+				flusher.Flush()
+			}
+		}
+	default:
+	}
+
+	// Write [DONE] terminator
+	fmt.Fprintf(w, "data: [DONE]\n\n")
+	flusher.Flush()
+
+	// Record usage after stream completes
+	if h.usageStore != nil && (promptTokens > 0 || completionTokens > 0) {
+		recordUsage(ctx, h.usageStore, userID, params.Model, promptTokens, completionTokens)
 	}
 }
