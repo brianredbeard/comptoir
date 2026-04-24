@@ -262,12 +262,21 @@ func StreamWithToolLoop(ctx context.Context, params StreamWithToolLoopParams) (s
 
 			// Audit log
 			if params.AuditLog != nil {
-				principal := auth.PrincipalFromContext(ctx)
-				actorType := "user"
-				actorID := params.UserID.String()
-				if principal != nil {
-					actorType = string(principal.PrincipalType)
-					actorID = principal.PrincipalID
+				var actorType, actorID string
+
+				// Use subject overrides if set (for workspace-scoped execution)
+				if params.SubjectType != "" {
+					actorType = params.SubjectType
+					actorID = params.SubjectID
+				} else {
+					// Derive from principal context (interactive execution)
+					principal := auth.PrincipalFromContext(ctx)
+					actorType = "user"
+					actorID = params.UserID.String()
+					if principal != nil {
+						actorType = string(principal.PrincipalType)
+						actorID = principal.PrincipalID
+					}
 				}
 
 				detail := map[string]interface{}{

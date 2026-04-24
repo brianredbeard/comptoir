@@ -64,8 +64,8 @@ func (e *LLMExecutor) Execute(ctx context.Context, run *models.AgentRun, execCtx
 		return fmt.Errorf("resolve model: %w", err)
 	}
 
-	// Get provider
-	provider, providerName, err := e.providerRegistry.GetProviderForModel(ctx, modelID)
+	// Get provider (registry returns the bare model name the provider expects)
+	provider, resolvedModel, err := e.providerRegistry.GetProviderForModel(ctx, modelID)
 	if err != nil {
 		return fmt.Errorf("get provider for model %s: %w", modelID, err)
 	}
@@ -113,7 +113,7 @@ func (e *LLMExecutor) Execute(ctx context.Context, run *models.AgentRun, execCtx
 	loopParams := mcpPkg.StreamWithToolLoopParams{
 		Provider: provider,
 		Params: providers.CompletionParams{
-			Model:    modelID,
+			Model:    resolvedModel, // Use provider's bare model ID
 			Messages: messages,
 			Tools:    providerTools,
 		},
@@ -134,7 +134,7 @@ func (e *LLMExecutor) Execute(ctx context.Context, run *models.AgentRun, execCtx
 	content, model, usage, err := mcpPkg.StreamWithToolLoop(ctx, loopParams)
 
 	// Handle post-execution state transitions
-	return e.handlePostExecution(ctx, run, recorder, content, model, usage, err, providerName)
+	return e.handlePostExecution(ctx, run, recorder, content, model, usage, err)
 }
 
 // resolveModel determines the model ID from install overrides → manifest → enabled models
@@ -257,7 +257,6 @@ func (e *LLMExecutor) handlePostExecution(
 	content, model string,
 	usage *providers.Usage,
 	loopErr error,
-	providerName string,
 ) error {
 	// Check for cancellation first
 	if errors.Is(ctx.Err(), context.Canceled) {
@@ -272,8 +271,10 @@ func (e *LLMExecutor) handlePostExecution(
 
 	// Handle timeout
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		recorder.FlushTo(context.Background(), e.agentStore, run.WorkspaceID, run.ID)
-		return e.agentStore.FailRun(ctx, run.WorkspaceID, run.ID, "execution timeout exceeded (5m0s)")
+		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		recorder.FlushTo(bgCtx, e.agentStore, run.WorkspaceID, run.ID)
+		return e.agentStore.FailRun(bgCtx, run.WorkspaceID, run.ID, "execution timeout exceeded (5m0s)")
 	}
 
 	// Handle other errors
@@ -288,7 +289,10 @@ func (e *LLMExecutor) handlePostExecution(
 		return err
 	}
 
-	// Success — flush final events and complete run
+	// Success — count iterations BEFORE flushing (FlushTo clears the buffer)
+	iterations := countToolIterations(recorder.Events())
+
+	// Flush final events
 	if err := recorder.FlushTo(ctx, e.agentStore, run.WorkspaceID, run.ID); err != nil {
 		return fmt.Errorf("flush final events: %w", err)
 	}
@@ -297,7 +301,7 @@ func (e *LLMExecutor) handlePostExecution(
 	artifacts := map[string]interface{}{
 		"content":    content,
 		"model":      model,
-		"iterations": countToolIterations(recorder.Events()),
+		"iterations": iterations,
 	}
 	if usage != nil {
 		artifacts["usage"] = map[string]interface{}{
