@@ -118,7 +118,22 @@ func TestHandleChatCompletions_EmptyBody(t *testing.T) {
 func TestHandleChatCompletions_Unauthenticated(t *testing.T) {
 	h := NewHandler(nil, nil, nil)
 
+	// Apply a fake auth middleware that enforces auth
+	fakeAuth := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Check if user is present
+			if auth.UserFromContext(r.Context()) == nil {
+				// Return internal format error (simulating auth middleware)
+				writeInternalError(w, http.StatusUnauthorized, "UNAUTHORIZED", "no session or token")
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+
 	r := chi.NewRouter()
+	r.Use(OpenAIErrorRewriterMiddleware) // FIRST - wraps auth errors
+	r.Use(fakeAuth)                       // THEN - auth
 	h.RegisterRoutes(r)
 
 	body := `{"model":"test/model","messages":[{"role":"user","content":"Hi"}]}`
@@ -131,6 +146,28 @@ func TestHandleChatCompletions_Unauthenticated(t *testing.T) {
 
 	if w.Code != http.StatusUnauthorized {
 		t.Errorf("expected 401, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// Debug: print actual response
+	t.Logf("Chat completions response body: %s", w.Body.String())
+
+	// Verify OpenAI error format (should be rewritten by middleware)
+	var errResp OpenAIError
+	if err := json.NewDecoder(w.Body).Decode(&errResp); err != nil {
+		t.Fatalf("failed to decode error response: %v", err)
+	}
+
+	if errResp.Error.Type != "authentication_error" {
+		t.Errorf("expected type=authentication_error, got %q", errResp.Error.Type)
+	}
+	if errResp.Error.Message == "" {
+		t.Error("expected non-empty error message")
+	}
+	if errResp.Error.Param != nil {
+		t.Errorf("expected param=null, got %v", *errResp.Error.Param)
+	}
+	if errResp.Error.Code != nil {
+		t.Errorf("expected code=null, got %v", *errResp.Error.Code)
 	}
 }
 
@@ -418,6 +455,7 @@ func TestHandleListModels(t *testing.T) {
 	h.RegisterRoutes(r)
 
 	req := httptest.NewRequest(http.MethodGet, "/openai/v1/models", nil)
+	req = withUser(req)
 	w := httptest.NewRecorder()
 
 	r.ServeHTTP(w, req)
@@ -480,6 +518,7 @@ func TestHandleListModels_NilLister(t *testing.T) {
 	h.RegisterRoutes(r)
 
 	req := httptest.NewRequest(http.MethodGet, "/openai/v1/models", nil)
+	req = withUser(req)
 	w := httptest.NewRecorder()
 
 	r.ServeHTTP(w, req)
@@ -506,4 +545,67 @@ func TestHandleListModels_NilLister(t *testing.T) {
 	if len(data) != 0 {
 		t.Errorf("expected empty array, got %d models", len(data))
 	}
+}
+
+func TestHandleListModels_Unauthenticated(t *testing.T) {
+	h := NewHandler(nil, nil, nil)
+
+	// Apply a fake auth middleware that enforces auth
+	fakeAuth := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Check if user is present
+			if auth.UserFromContext(r.Context()) == nil {
+				// Return internal format error (simulating auth middleware)
+				writeInternalError(w, http.StatusUnauthorized, "UNAUTHORIZED", "no session or token")
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+
+	r := chi.NewRouter()
+	r.Use(OpenAIErrorRewriterMiddleware) // FIRST - wraps auth errors
+	r.Use(fakeAuth)                       // THEN - auth
+	h.RegisterRoutes(r)
+
+	req := httptest.NewRequest(http.MethodGet, "/openai/v1/models", nil)
+	// No withUser() call - request is unauthenticated
+	w := httptest.NewRecorder()
+
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("expected 401, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// Verify OpenAI error format (should be rewritten by middleware)
+	var errResp OpenAIError
+	if err := json.NewDecoder(w.Body).Decode(&errResp); err != nil {
+		t.Fatalf("failed to decode error response: %v", err)
+	}
+
+	if errResp.Error.Type != "authentication_error" {
+		t.Errorf("expected type=authentication_error, got %q", errResp.Error.Type)
+	}
+	if errResp.Error.Message == "" {
+		t.Error("expected non-empty error message")
+	}
+	if errResp.Error.Param != nil {
+		t.Errorf("expected param=null, got %v", *errResp.Error.Param)
+	}
+	if errResp.Error.Code != nil {
+		t.Errorf("expected code=null, got %v", *errResp.Error.Code)
+	}
+}
+
+// writeInternalError is a test helper that writes internal error format
+func writeInternalError(w http.ResponseWriter, status int, code, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"error": map[string]string{
+			"code":    code,
+			"message": message,
+		},
+	})
 }

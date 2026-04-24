@@ -25,7 +25,8 @@ func TestRealAuthMiddleware_Unauthenticated(t *testing.T) {
 
 	// Build router with real middleware
 	r := chi.NewRouter()
-	r.Use(authMiddleware)
+	r.Use(OpenAIErrorRewriterMiddleware) // FIRST - wraps auth errors
+	r.Use(authMiddleware)                 // THEN - auth
 	h.RegisterRoutes(r)
 
 	body := `{"model":"gpt-4","messages":[{"role":"user","content":"Hello"}]}`
@@ -76,7 +77,8 @@ func TestRealAuthMiddleware_WithSession(t *testing.T) {
 	// Build router with real middleware
 	authMiddleware := auth.Middleware(sessionStore, nil, nil, nil)
 	r := chi.NewRouter()
-	r.Use(authMiddleware)
+	r.Use(OpenAIErrorRewriterMiddleware) // FIRST - wraps auth errors
+	r.Use(authMiddleware)                 // THEN - auth
 	h.RegisterRoutes(r)
 
 	// Make request with session cookie
@@ -118,7 +120,8 @@ func TestRealAuthMiddleware_NilProviderReturns503(t *testing.T) {
 
 	authMiddleware := auth.Middleware(sessionStore, nil, nil, nil)
 	r := chi.NewRouter()
-	r.Use(authMiddleware)
+	r.Use(OpenAIErrorRewriterMiddleware) // FIRST - wraps auth errors
+	r.Use(authMiddleware)                 // THEN - auth
 	h.RegisterRoutes(r)
 
 	body := `{"model":"gpt-4","messages":[{"role":"user","content":"Hello"}]}`

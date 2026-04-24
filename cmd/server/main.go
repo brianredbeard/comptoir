@@ -394,13 +394,17 @@ func run(logger *slog.Logger) error {
 			attHandler.RegisterAttachmentRoutes(r)
 
 			// OpenAI-compatible completions endpoint (STANDARD/SCALED only — requires pricing/budget/usage stores)
-			if rt.DB.Pool != nil {
-				openaiHandler := openaicompat.NewHandler(providerRegistry, modelLister, usageStore)
-				openaiHandler.RegisterRoutes(r)
-			} else {
-				// LOCAL mode: return 503 for OpenAI-compatible endpoints
-				openaicompat.RegisterUnavailableRoutes(r)
-			}
+			// Apply OpenAI error rewriter BEFORE registering routes to wrap auth errors
+			r.Group(func(r chi.Router) {
+				r.Use(openaicompat.OpenAIErrorRewriterMiddleware)
+				if rt.DB.Pool != nil {
+					openaiHandler := openaicompat.NewHandler(providerRegistry, modelLister, usageStore)
+					openaiHandler.RegisterRoutes(r)
+				} else {
+					// LOCAL mode: return 503 for OpenAI-compatible endpoints
+					openaicompat.RegisterUnavailableRoutes(r)
+				}
+			})
 			if patHandler != nil {
 				patHandler.RegisterPATRoutes(r)
 			}
