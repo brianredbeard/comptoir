@@ -95,6 +95,14 @@ These are pre-existing gaps that became more visible once the principal contract
 - `pkg/models/prompt.go` — possibly make WorkspaceID non-nullable (if D3.A)
 - Migration for non-nullable WorkspaceID (if D3.A)
 
+## Inherited Test Debt from Principal Normalization
+
+The following gaps were identified during the principal normalization spec but belong here because they require either design decisions (D1-D3) or real database infrastructure:
+
+- **Integration tests for 000044 migration**: Service-account create flows (workspace, blueprint, version, install, schedule) need to be verified against the migrated schema with real pgx, not just pgxmock. The unit tests prove handler acceptance with mock stores, but not that `INSERT ... (created_by) VALUES (NULL)` succeeds against the actual DDL. This requires a test database setup similar to `internal/rebac/client_integration_test.go`.
+- **Middleware bearer token propagation**: Current tests verify `WithAccessToken`/`AccessTokenFromContext` helpers in isolation. Full middleware-chain tests that prove the middleware writes tokens on all four live auth branches (session cookie, PAT, OIDC user, OIDC service account) would require mocking the session store, PAT store, and OIDC provider together.
+- **End-to-end authz flow**: No test currently drives an authenticated service-account request through middleware into a real handler and verifies both permission checks and actor attribution together. The coverage is unit-sliced (middleware tests, authz tests, handler tests each test their layer).
+
 ## Required Test Coverage
 
 ### MCP Admin Tests (`internal/mcpctrl/handler_test.go`)
