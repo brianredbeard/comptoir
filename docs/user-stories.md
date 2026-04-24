@@ -526,6 +526,37 @@ Complete set of user stories for functional testing. Each story is testable via 
 
 ---
 
+## 14. Workspace Execution Engine
+
+### US-14.1: Alice triggers a real installed automation and sees a completed run
+- Alice has a published blueprint installed in her workspace
+- She creates a manual run for that install
+- The execution engine claims and executes the run against a real configured LLM provider
+- The run transitions from `pending` to `running` to `completed`
+
+### US-14.2: Alice sees durable output artifacts for a completed run
+- A real run completes successfully
+- The final `agent_runs.artifacts` payload contains model metadata and generated content
+- The artifact schema is stable enough for automated assertions
+
+### US-14.3: Bob's workspace billing and isolation remain local during execution
+- Alice publishes a blueprint
+- Bob installs it in his own workspace
+- Bob triggers a run
+- The run is stored under Bob's workspace and billed to Bob's workspace, not Alice's
+
+### US-14.4: An orphaned install version still fails clearly at execution time
+- A run exists for an install whose pinned version or install linkage has become invalid
+- The engine fails the run gracefully
+- The failure is visible in the final run state and error message
+
+### US-14.5: Run execution is auditable after completion
+- Alice triggers a manual run
+- Audit evidence exists for the run mutation path and execution-side tool/provider activity that the system is designed to emit
+- An operator can reconstruct what happened from persisted records
+
+---
+
 ## Missing Features Identified
 
 Based on these user stories, the following features are **not yet implemented** but are referenced:

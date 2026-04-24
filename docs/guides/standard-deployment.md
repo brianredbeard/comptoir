@@ -271,3 +271,45 @@ podman volume export chatplatform-postgres-data --output postgres-data.tar
 | SpiceDB | 50051 | gRPC authorization |
 | SpiceDB | 8443 | HTTP health/metrics |
 | RAG Sidecar | 50052 | gRPC embeddings |
+
+---
+
+## Execution Verification (Integration Tests)
+
+The workspace execution engine has integration tests that validate real end-to-end run execution. These tests require a configured LLM provider and enabled models in the database.
+
+### Required Environment Variables
+
+| Variable | Purpose | Example |
+|----------|---------|---------|
+| `CHATPLATFORM_DB_HOST` | PostgreSQL host | `berstuk.lan` |
+| `CHATPLATFORM_SPICEDB_ENDPOINT` | SpiceDB gRPC endpoint | `berstuk.lan:50051` |
+| `CHATPLATFORM_SPICEDB_TOKEN` | SpiceDB preshared key | `chatplatform-dev-token` |
+| `CHATPLATFORM_SPICEDB_INSECURE` | Skip TLS for SpiceDB | `true` |
+| `CHATPLATFORM_TEST_MODEL_ID` | Fully-qualified model ID for tests | `gemini/gemini-2.5-flash` |
+| `CHATPLATFORM_TEST_PROVIDER_ENABLED` | Fallback: any enabled provider exists | `true` |
+
+### Provider Prerequisites
+
+At least one model provider must be configured and enabled in the `model_providers` table with at least one enabled model in `provider_models`. The `CHATPLATFORM_TEST_MODEL_ID` value must match a `provider_name/model_id` pair that is enabled.
+
+### Running Execution Tests
+
+```bash
+# All execution E2E tests (requires provider)
+go test -tags=integration ./test/integration/ -run TestAgentExecutionE2E -v -timeout 120s
+
+# Fixture preflight only (no provider needed)
+go test -tags=integration ./test/integration/ -run TestExecutionFixturePreflight -v
+
+# Invalid context test (no provider needed — tests failure paths)
+go test -tags=integration ./test/integration/ -run TestAgentExecutionE2E_InvalidContextFails -v
+```
+
+### CI Gating
+
+Tests that require a real provider (`TestAgentExecutionE2E_Success`, `TestAgentExecutionE2E_ConsumerWorkspaceAttribution`) skip automatically when `CHATPLATFORM_TEST_MODEL_ID` and provider API keys are absent. This allows CI to run the full integration suite without failing when provider secrets are not configured.
+
+### Cost and Latency
+
+Each provider-dependent test executes one LLM call with a short deterministic prompt. Expected latency: 5–30 seconds per test depending on provider. Token usage is minimal (~100 input tokens, ~50 output tokens per run).
