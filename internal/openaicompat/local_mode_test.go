@@ -88,7 +88,7 @@ func TestLocalMode_Returns503(t *testing.T) {
 
 			var resp struct {
 				Error struct {
-					Code    string `json:"code"`
+					Type    string `json:"type"`
 					Message string `json:"message"`
 				} `json:"error"`
 			}
@@ -96,8 +96,8 @@ func TestLocalMode_Returns503(t *testing.T) {
 				t.Fatalf("failed to decode response: %v", err)
 			}
 
-			if resp.Error.Code != tt.wantErr {
-				t.Errorf("expected error code %s, got %v", tt.wantErr, resp.Error.Code)
+			if resp.Error.Type != "server_error" {
+				t.Errorf("expected error type server_error, got %v", resp.Error.Type)
 			}
 
 			if resp.Error.Message != "OpenAI-compatible endpoint requires STANDARD or SCALED mode" {

@@ -82,7 +82,7 @@ func TestIntegration_Unauthenticated(t *testing.T) {
 
 	var resp struct {
 		Error struct {
-			Code    string `json:"code"`
+			Type    string `json:"type"`
 			Message string `json:"message"`
 		} `json:"error"`
 	}
@@ -90,8 +90,8 @@ func TestIntegration_Unauthenticated(t *testing.T) {
 		t.Fatalf("failed to decode response: %v", err)
 	}
 
-	if resp.Error.Code != "UNAUTHORIZED" {
-		t.Errorf("expected error code UNAUTHORIZED, got %v", resp.Error.Code)
+	if resp.Error.Type != "authentication_error" {
+		t.Errorf("expected error type authentication_error, got %v", resp.Error.Type)
 	}
 }
 

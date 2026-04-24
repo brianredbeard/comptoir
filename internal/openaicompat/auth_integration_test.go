@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -137,7 +138,7 @@ func TestRealAuthMiddleware_NilProviderReturns503(t *testing.T) {
 
 	var resp struct {
 		Error struct {
-			Code    string `json:"code"`
+			Type    string `json:"type"`
 			Message string `json:"message"`
 		} `json:"error"`
 	}
@@ -145,8 +146,11 @@ func TestRealAuthMiddleware_NilProviderReturns503(t *testing.T) {
 		t.Fatalf("failed to decode response: %v", err)
 	}
 
-	if resp.Error.Code != "MODE_REQUIRED" {
-		t.Errorf("expected error code MODE_REQUIRED, got %v", resp.Error.Code)
+	if resp.Error.Type != "server_error" {
+		t.Errorf("expected error type server_error, got %v", resp.Error.Type)
+	}
+	if !strings.Contains(resp.Error.Message, "STANDARD or SCALED mode") {
+		t.Errorf("expected message about mode requirement, got %v", resp.Error.Message)
 	}
 
 	_ = userID // Keep for potential future use

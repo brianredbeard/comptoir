@@ -51,20 +51,23 @@ func NewHandler(registry *llm.ProviderRegistry, modelLister chat.ModelLister, us
 }
 
 // HandleChatCompletions handles POST /openai/v1/chat/completions
+//
+// Scope enforcement note: Only enforced for Personal Access Tokens (PATs).
+// Session and OIDC tokens grant full access per auth/scopes.go:25.
 func (h *Handler) HandleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	var params providers.CompletionParams
 	if err := json.NewDecoder(r.Body).Decode(&params); err != nil {
-		api.WriteError(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid request body: "+err.Error())
+		writeOpenAIError(w, http.StatusBadRequest, "invalid request body: "+err.Error())
 		return
 	}
 
 	if params.Model == "" {
-		api.WriteError(w, http.StatusBadRequest, "INVALID_REQUEST", "model is required")
+		writeOpenAIError(w, http.StatusBadRequest, "model is required")
 		return
 	}
 
 	if len(params.Messages) == 0 {
-		api.WriteError(w, http.StatusBadRequest, "INVALID_REQUEST", "messages is required and must be non-empty")
+		writeOpenAIError(w, http.StatusBadRequest, "messages is required and must be non-empty")
 		return
 	}
 
@@ -73,20 +76,20 @@ func (h *Handler) HandleChatCompletions(w http.ResponseWriter, r *http.Request) 
 	// User authentication check
 	user := auth.UserFromContext(ctx)
 	if user == nil {
-		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
+		writeOpenAIError(w, http.StatusUnauthorized, "not authenticated")
 		return
 	}
 
 	// Provider registry check
 	if h.providerGetter == nil {
-		api.WriteError(w, http.StatusServiceUnavailable, "MODE_REQUIRED", "OpenAI-compatible endpoint requires STANDARD or SCALED mode")
+		writeOpenAIError(w, http.StatusServiceUnavailable, "OpenAI-compatible endpoint requires STANDARD or SCALED mode")
 		return
 	}
 
 	// Pricing validation
 	if h.usageStore != nil {
 		if err := h.usageStore.ValidatePricing(ctx, params.Model); err != nil {
-			api.WriteError(w, http.StatusFailedDependency, "MODEL_NOT_PRICED", fmt.Sprintf("model %s is not priced", params.Model))
+			writeOpenAIError(w, http.StatusFailedDependency, fmt.Sprintf("model %s is not priced", params.Model))
 			return
 		}
 	}
@@ -95,7 +98,7 @@ func (h *Handler) HandleChatCompletions(w http.ResponseWriter, r *http.Request) 
 	if h.usageStore != nil {
 		exceeded, warning := checkUserBudget(ctx, h.usageStore, user.ID)
 		if exceeded {
-			api.WriteError(w, http.StatusPaymentRequired, "BUDGET_EXCEEDED", "monthly budget exceeded")
+			writeOpenAIError(w, http.StatusPaymentRequired, "monthly budget exceeded")
 			return
 		}
 		if warning != "" {
@@ -106,7 +109,7 @@ func (h *Handler) HandleChatCompletions(w http.ResponseWriter, r *http.Request) 
 	// Provider dispatch
 	provider, resolvedModel, err := h.providerGetter.GetProviderForModel(ctx, params.Model)
 	if err != nil {
-		api.WriteError(w, http.StatusBadGateway, "PROVIDER_ERROR", fmt.Sprintf("failed to get provider: %v", err))
+		writeOpenAIError(w, http.StatusBadGateway, fmt.Sprintf("failed to get provider: %v", err))
 		return
 	}
 
@@ -122,7 +125,7 @@ func (h *Handler) HandleChatCompletions(w http.ResponseWriter, r *http.Request) 
 	// Non-streaming completion
 	resp, err := provider.Completion(ctx, params)
 	if err != nil {
-		api.WriteError(w, http.StatusBadGateway, "PROVIDER_ERROR", fmt.Sprintf("completion failed: %v", err))
+		writeOpenAIError(w, http.StatusBadGateway, fmt.Sprintf("completion failed: %v", err))
 		return
 	}
 
@@ -150,12 +153,8 @@ func (h *Handler) HandleListModels(w http.ResponseWriter, r *http.Request) {
 	if h.modelLister != nil {
 		enabled, err := h.modelLister.ListEnabledModels(r.Context())
 		if err != nil {
-			slog.Warn("failed to list models", "error", err)
-			// Return empty list on error
-			api.WriteJSON(w, http.StatusOK, map[string]interface{}{
-				"object": "list",
-				"data":   []openaiModel{},
-			})
+			slog.Error("failed to list models", "error", err)
+			writeOpenAIError(w, http.StatusInternalServerError, "failed to list models: "+err.Error())
 			return
 		}
 
@@ -248,7 +247,7 @@ func (h *Handler) handleStreaming(w http.ResponseWriter, r *http.Request, ctx co
 	// Check for Flusher support
 	flusher, ok := w.(http.Flusher)
 	if !ok {
-		api.WriteError(w, http.StatusInternalServerError, "STREAMING_NOT_SUPPORTED", "streaming not supported by this server")
+		writeOpenAIError(w, http.StatusInternalServerError, "streaming not supported by this server")
 		return
 	}
 
@@ -260,10 +259,11 @@ func (h *Handler) handleStreaming(w http.ResponseWriter, r *http.Request, ctx co
 
 	// Enable streaming with usage tracking
 	params.Stream = true
+	// Only set IncludeUsage if client didn't provide StreamOptions
 	if params.StreamOptions == nil {
-		params.StreamOptions = &providers.StreamOptions{}
+		params.StreamOptions = &providers.StreamOptions{IncludeUsage: true}
 	}
-	params.StreamOptions.IncludeUsage = true
+	// Respect client's choice if they provided StreamOptions
 
 	// Start the stream
 	chunks, errs := provider.CompletionStream(ctx, params)
