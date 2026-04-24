@@ -56,14 +56,36 @@ describe('App', () => {
     });
   });
 
-  it('renders AdminPage for /admin path', async () => {
+  it('renders AdminPage for /admin path when user is platform-admin', async () => {
     window.location.pathname = '/admin';
+
+    // Override useAuth for this test to return an admin user
+    const authMock = await import('./auth/AuthProvider');
+    const spy = vi.spyOn(authMock, 'useAuth').mockReturnValue({
+      user: { id: '1', email: 'admin@example.com', display_name: 'Admin', groups: ['platform-admins'] },
+      loading: false,
+      logout: vi.fn(),
+    } as any);
 
     render(<App />);
 
     await waitFor(() => {
       const content = document.body.textContent || '';
       expect(content.includes('Provider') || content.includes('Admin') || content.includes('User')).toBe(true);
+    });
+
+    spy.mockRestore();
+  });
+
+  it('does not render AdminPage for non-admin users at /admin', async () => {
+    window.location.pathname = '/admin';
+
+    const { container } = render(<App />);
+
+    // Non-admin user (engineering group) should not see admin content
+    await waitFor(() => {
+      const content = container.textContent || '';
+      expect(content.includes('Administration')).toBe(false);
     });
   });
 

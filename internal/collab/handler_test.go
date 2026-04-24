@@ -3,6 +3,7 @@ package collab
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -170,6 +171,22 @@ func TestHandleCreate(t *testing.T) {
 		h.HandleCreate(w, req)
 
 		assert.Equal(t, http.StatusCreated, w.Code)
+	})
+
+	t.Run("rolls back workspace when ReBAC write fails", func(t *testing.T) {
+		store := &mockWorkspaceStore{}
+		checker := &mockChecker{writeErr: errors.New("spicedb unavailable")}
+		h := NewHandler(store, checker, nil)
+
+		body := bytes.NewReader([]byte(`{"name":"Doomed Workspace"}`))
+		req := httptest.NewRequest("POST", "/workspaces", body)
+		req = req.WithContext(userContext())
+		w := httptest.NewRecorder()
+
+		h.HandleCreate(w, req)
+
+		assert.Equal(t, http.StatusInternalServerError, w.Code)
+		assert.Contains(t, w.Body.String(), "workspace ownership")
 	})
 }
 

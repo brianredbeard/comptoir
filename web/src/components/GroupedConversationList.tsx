@@ -19,6 +19,7 @@ import {
 import { PlusCircleIcon, CommentsIcon, EllipsisVIcon } from '@patternfly/react-icons';
 import { Conversation } from '../api/client';
 import { Workspace, workspacesApi } from '../api/workspaces';
+import { useAlerts } from '../contexts/AlertProvider';
 import { ConversationContextMenu } from './ConversationContextMenu';
 import { WorkspaceMemberModal } from './WorkspaceMemberModal';
 import { SavedQueriesList } from './SavedQueriesList';
@@ -53,6 +54,7 @@ export function GroupedConversationList({
   onUpdate,
   onFillInput,
 }: GroupedConversationListProps): React.JSX.Element {
+  const { addAlert } = useAlerts();
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [expandedSections, setExpandedSections] = useState<Set<string>>(new Set(['personal']));
   const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState<string | null>(null);
@@ -154,10 +156,14 @@ export function GroupedConversationList({
 
   const handleCreateWorkspace = async (): Promise<void> => {
     if (!newWsName.trim()) return;
-    await workspacesApi.create({ name: newWsName.trim() });
-    setNewWsName('');
-    setCreateWsOpen(false);
-    reloadWorkspaces();
+    try {
+      await workspacesApi.create({ name: newWsName.trim() });
+      setNewWsName('');
+      setCreateWsOpen(false);
+      reloadWorkspaces();
+    } catch (err) {
+      addAlert('danger', err instanceof Error ? err.message : 'Failed to create workspace');
+    }
   };
 
   // Show workspaces that have no conversations yet

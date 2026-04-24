@@ -26,12 +26,18 @@ export const workspacesApi = {
       .then(r => r.json())
       .then(r => (r.workspaces ?? []) as Workspace[]),
 
-  create: (data: { name: string; description?: string }) =>
-    fetch(`${BASE}/workspaces`, {
+  create: async (data: { name: string; description?: string }): Promise<Workspace> => {
+    const r = await fetch(`${BASE}/workspaces`, {
       method: 'POST', credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
-    }).then(r => r.json()),
+    });
+    if (!r.ok) {
+      const body = await r.json().catch(() => ({}));
+      throw new Error(body?.error?.message ?? `Failed to create workspace (${r.status})`);
+    }
+    return r.json();
+  },
 
   update: (id: string, data: { name: string; description?: string }) =>
     fetch(`${BASE}/workspaces/${id}`, {

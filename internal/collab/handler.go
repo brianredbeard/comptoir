@@ -69,9 +69,16 @@ func (h *Handler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 			subjectID = principal.UserID.String()
 		}
 
-		h.checker.WriteRelationships(r.Context(), []rebac.RelationshipUpdate{
+		if err := h.checker.WriteRelationships(r.Context(), []rebac.RelationshipUpdate{
 			{Operation: rebac.RelationshipCreate, ResourceType: "workspace", ResourceID: ws.ID.String(), Relation: "owner", SubjectType: subjectType, SubjectID: subjectID},
-		})
+		}); err != nil {
+			slog.Error("workspace owner relationship write failed, rolling back", "workspace_id", ws.ID, "error", err)
+			if delErr := h.store.Delete(r.Context(), ws.ID); delErr != nil {
+				slog.Error("failed to roll back workspace after relationship error", "workspace_id", ws.ID, "error", delErr)
+			}
+			api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to set workspace ownership")
+			return
+		}
 	}
 
 	api.WriteJSON(w, http.StatusCreated, ws)
