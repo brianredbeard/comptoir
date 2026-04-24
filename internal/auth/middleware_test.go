@@ -5,8 +5,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
+	"github.com/redhat/chatplatform/pkg/models"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestUserFromSession(t *testing.T) {
@@ -143,4 +147,338 @@ func TestBearerTokenPropagation_EmptyWithoutAuth(t *testing.T) {
 	ctx := context.Background()
 	retrieved := AccessTokenFromContext(ctx)
 	assert.Equal(t, "", retrieved, "AccessTokenFromContext should return empty string when no token set")
+}
+
+// Mock implementations for full-chain testing
+
+type mockUserStore struct {
+	users map[uuid.UUID]*models.User
+	subs  map[string]*models.User
+}
+
+func (m *mockUserStore) GetByID(ctx context.Context, id uuid.UUID) (*models.User, error) {
+	if user, ok := m.users[id]; ok {
+		return user, nil
+	}
+	return nil, nil
+}
+
+func (m *mockUserStore) GetBySub(ctx context.Context, sub string) (*models.User, error) {
+	if user, ok := m.subs[sub]; ok {
+		return user, nil
+	}
+	return nil, nil
+}
+
+func (m *mockUserStore) UpsertFromOIDC(ctx context.Context, sub, email, displayName string) (*models.User, error) {
+	user := &models.User{
+		ID:          uuid.New(),
+		Subject:     sub,
+		Email:       email,
+		DisplayName: displayName,
+	}
+	if m.users == nil {
+		m.users = make(map[uuid.UUID]*models.User)
+	}
+	if m.subs == nil {
+		m.subs = make(map[string]*models.User)
+	}
+	m.users[user.ID] = user
+	m.subs[sub] = user
+	return user, nil
+}
+
+type mockPATValidator struct {
+	tokens map[string]struct {
+		userID uuid.UUID
+		scopes []string
+	}
+}
+
+func (m *mockPATValidator) Create(ctx context.Context, userID uuid.UUID, name string, scopes []string, expiresAt *time.Time) (*PATWithToken, error) {
+	return nil, nil // Unused by middleware
+}
+
+func (m *mockPATValidator) ListByUser(ctx context.Context, userID uuid.UUID) ([]*PAT, error) {
+	return nil, nil // Unused by middleware
+}
+
+func (m *mockPATValidator) Delete(ctx context.Context, id, userID uuid.UUID) error {
+	return nil // Unused by middleware
+}
+
+func (m *mockPATValidator) ValidateToken(ctx context.Context, token string) (uuid.UUID, []string, error) {
+	if entry, ok := m.tokens[token]; ok {
+		return entry.userID, entry.scopes, nil
+	}
+	return uuid.Nil, nil, nil
+}
+
+type mockAuthProvider struct {
+	bearerIdentities map[string]*BearerIdentity
+	userInfos        map[string]*UserInfo
+}
+
+func (m *mockAuthProvider) GetLoginURL(ctx context.Context, state string) (string, error) {
+	return "", nil
+}
+
+func (m *mockAuthProvider) HandleCallback(ctx context.Context, r *http.Request) (*UserInfo, error) {
+	return nil, nil
+}
+
+func (m *mockAuthProvider) GetLogoutURL(ctx context.Context, r *http.Request) (string, error) {
+	return "", nil
+}
+
+func (m *mockAuthProvider) ValidateBearerToken(ctx context.Context, token string) (*UserInfo, error) {
+	if info, ok := m.userInfos[token]; ok {
+		return info, nil
+	}
+	return nil, assert.AnError
+}
+
+func (m *mockAuthProvider) ValidateBearerTokenExtended(ctx context.Context, token string) (*BearerIdentity, error) {
+	if identity, ok := m.bearerIdentities[token]; ok {
+		return identity, nil
+	}
+	// Token not found — return error (real OIDC would fail token validation)
+	return nil, assert.AnError
+}
+
+// Full-chain middleware tests
+
+func TestMiddlewareChain_PATPath(t *testing.T) {
+	userID := uuid.New()
+	user := &models.User{
+		ID:      userID,
+		Subject: "auth0|user123",
+		Email:   "user@example.com",
+	}
+
+	users := &mockUserStore{
+		users: map[uuid.UUID]*models.User{userID: user},
+	}
+
+	patToken := "cpat_abc123def456"
+	pats := &mockPATValidator{
+		tokens: map[string]struct {
+			userID uuid.UUID
+			scopes []string
+		}{
+			patToken: {userID: userID, scopes: []string{"chat:read", "workspace:write"}},
+		},
+	}
+
+	sessions := NewSessionStore()
+	mw := Middleware(sessions, users, nil, pats)
+
+	var capturedPrincipal *PrincipalContext
+	var capturedUser *models.User
+	var capturedToken string
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capturedPrincipal = PrincipalFromContext(r.Context())
+		capturedUser = UserFromContext(r.Context())
+		capturedToken = AccessTokenFromContext(r.Context())
+		w.WriteHeader(http.StatusOK)
+	})
+
+	wrapped := mw(handler)
+	req := httptest.NewRequest("GET", "/test", nil)
+	req.Header.Set("Authorization", "Bearer "+patToken)
+	w := httptest.NewRecorder()
+
+	wrapped.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	require.NotNil(t, capturedPrincipal)
+	assert.Equal(t, PrincipalUser, capturedPrincipal.PrincipalType)
+	assert.Equal(t, AuthMethodPAT, capturedPrincipal.AuthMethod)
+	assert.Equal(t, []string{"chat:read", "workspace:write"}, capturedPrincipal.Scopes)
+	require.NotNil(t, capturedUser)
+	assert.Equal(t, userID, capturedUser.ID)
+	assert.Equal(t, patToken, capturedToken)
+}
+
+func TestMiddlewareChain_OIDCUserPath(t *testing.T) {
+	users := &mockUserStore{}
+
+	bearerToken := "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.user-token"
+	authProvider := &mockAuthProvider{
+		bearerIdentities: map[string]*BearerIdentity{
+			bearerToken: {
+				Subject:         "oidc|user456",
+				Email:           "oidc@example.com",
+				DisplayName:     "OIDC User",
+				Groups:          []string{"engineering"},
+				IsServiceAccount: false,
+			},
+		},
+	}
+
+	sessions := NewSessionStore()
+	mw := Middleware(sessions, users, authProvider, nil)
+
+	var capturedPrincipal *PrincipalContext
+	var capturedUser *models.User
+	var capturedToken string
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capturedPrincipal = PrincipalFromContext(r.Context())
+		capturedUser = UserFromContext(r.Context())
+		capturedToken = AccessTokenFromContext(r.Context())
+		w.WriteHeader(http.StatusOK)
+	})
+
+	wrapped := mw(handler)
+	req := httptest.NewRequest("GET", "/test", nil)
+	req.Header.Set("Authorization", "Bearer "+bearerToken)
+	w := httptest.NewRecorder()
+
+	wrapped.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	require.NotNil(t, capturedPrincipal)
+	assert.Equal(t, PrincipalUser, capturedPrincipal.PrincipalType)
+	assert.Equal(t, AuthMethodOIDCBearer, capturedPrincipal.AuthMethod)
+	require.NotNil(t, capturedUser)
+	assert.Equal(t, "oidc|user456", capturedUser.Subject)
+	assert.Equal(t, "engineering", capturedUser.Groups[0])
+	assert.Equal(t, bearerToken, capturedToken)
+}
+
+func TestMiddlewareChain_OIDCServiceAccountPath(t *testing.T) {
+	users := &mockUserStore{}
+
+	bearerToken := "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.service-account-token"
+	clientID := "automation-bot"
+	authProvider := &mockAuthProvider{
+		bearerIdentities: map[string]*BearerIdentity{
+			bearerToken: {
+				Subject:         "sa|bot123",
+				ClientID:        clientID,
+				IsServiceAccount: true,
+			},
+		},
+	}
+
+	sessions := NewSessionStore()
+	mw := Middleware(sessions, users, authProvider, nil)
+
+	var capturedPrincipal *PrincipalContext
+	var capturedUser *models.User
+	var capturedToken string
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capturedPrincipal = PrincipalFromContext(r.Context())
+		capturedUser = UserFromContext(r.Context())
+		capturedToken = AccessTokenFromContext(r.Context())
+		w.WriteHeader(http.StatusOK)
+	})
+
+	wrapped := mw(handler)
+	req := httptest.NewRequest("GET", "/test", nil)
+	req.Header.Set("Authorization", "Bearer "+bearerToken)
+	w := httptest.NewRecorder()
+
+	wrapped.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	require.NotNil(t, capturedPrincipal)
+	assert.Equal(t, PrincipalServiceAccount, capturedPrincipal.PrincipalType)
+	assert.Equal(t, AuthMethodClientCredential, capturedPrincipal.AuthMethod)
+	assert.Equal(t, clientID, capturedPrincipal.PrincipalID)
+	assert.Nil(t, capturedUser, "UserFromContext should be nil for service accounts")
+	assert.Equal(t, bearerToken, capturedToken)
+}
+
+type mockFallbackProvider struct {
+	userInfos map[string]*UserInfo
+}
+
+func (m *mockFallbackProvider) GetLoginURL(ctx context.Context, state string) (string, error) {
+	return "", nil
+}
+
+func (m *mockFallbackProvider) HandleCallback(ctx context.Context, r *http.Request) (*UserInfo, error) {
+	return nil, nil
+}
+
+func (m *mockFallbackProvider) GetLogoutURL(ctx context.Context, r *http.Request) (string, error) {
+	return "", nil
+}
+
+func (m *mockFallbackProvider) ValidateBearerToken(ctx context.Context, token string) (*UserInfo, error) {
+	if info, ok := m.userInfos[token]; ok {
+		return info, nil
+	}
+	return nil, assert.AnError
+}
+
+// mockFallbackProvider does NOT implement ExtendedValidator — forces fallback path
+
+func TestMiddlewareChain_OIDCFallbackPath(t *testing.T) {
+	users := &mockUserStore{}
+
+	bearerToken := "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.fallback-token"
+	authProvider := &mockFallbackProvider{
+		userInfos: map[string]*UserInfo{
+			bearerToken: {
+				Subject:     "oidc|fallback789",
+				Email:       "fallback@example.com",
+				DisplayName: "Fallback User",
+				Groups:      []string{"qa"},
+			},
+		},
+	}
+
+	sessions := NewSessionStore()
+	mw := Middleware(sessions, users, authProvider, nil)
+
+	var capturedPrincipal *PrincipalContext
+	var capturedToken string
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capturedPrincipal = PrincipalFromContext(r.Context())
+		capturedToken = AccessTokenFromContext(r.Context())
+		w.WriteHeader(http.StatusOK)
+	})
+
+	wrapped := mw(handler)
+	req := httptest.NewRequest("GET", "/test", nil)
+	req.Header.Set("Authorization", "Bearer "+bearerToken)
+	w := httptest.NewRecorder()
+
+	wrapped.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	require.NotNil(t, capturedPrincipal)
+	assert.Equal(t, PrincipalUser, capturedPrincipal.PrincipalType)
+	assert.Equal(t, AuthMethodOIDCBearer, capturedPrincipal.AuthMethod)
+	assert.Equal(t, bearerToken, capturedToken)
+}
+
+func TestMiddlewareChain_InvalidBearer(t *testing.T) {
+	users := &mockUserStore{}
+	authProvider := &mockAuthProvider{
+		bearerIdentities: map[string]*BearerIdentity{},
+		userInfos:        map[string]*UserInfo{},
+	}
+
+	sessions := NewSessionStore()
+	mw := Middleware(sessions, users, authProvider, nil)
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	wrapped := mw(handler)
+	req := httptest.NewRequest("GET", "/test", nil)
+	req.Header.Set("Authorization", "Bearer invalid-token")
+	w := httptest.NewRecorder()
+
+	wrapped.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
 }

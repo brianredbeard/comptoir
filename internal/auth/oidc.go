@@ -146,6 +146,11 @@ func (p *OIDCAuthProvider) GetLogoutURL(ctx context.Context, r *http.Request) (s
 	return logoutURL + "?client_id=" + p.oidc.OAuth2Config.ClientID + "&post_logout_redirect_uri=" + redirectURI, nil
 }
 
+// ExtendedValidator defines providers that support service account detection
+type ExtendedValidator interface {
+	ValidateBearerTokenExtended(ctx context.Context, token string) (*BearerIdentity, error)
+}
+
 // BearerIdentity extends UserInfo with service account detection
 type BearerIdentity struct {
 	SubjectType     PrincipalType

@@ -214,7 +214,7 @@ func run(logger *slog.Logger) error {
 		patHandler = auth.NewPATHandler(patStore)
 	}
 
-	authMiddleware := auth.Middleware(sessions, userStore, oidcProvider, patStore)
+	authMiddleware := auth.Middleware(sessions, userStore, rt.AuthProvider, patStore)
 
 	// STANDARD/SCALED-only services (require Postgres)
 	var vaultClient *vault.Client

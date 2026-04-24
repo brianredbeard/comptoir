@@ -12,13 +12,8 @@ import (
 
 // Middleware returns HTTP middleware that validates sessions, PATs, or OIDC Bearer tokens
 // Order: session cookie → PAT (cpat_ prefix) → OIDC Bearer token
-func Middleware(sessions SessionStoreInterface, users *UserStore, oidc *OIDCProvider, patStore *PATStore) func(http.Handler) http.Handler {
+func Middleware(sessions SessionStoreInterface, users UserStoreInterface, authProvider Provider, patStore PATStoreInterface) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
-		// Wrap OIDC provider if available
-		var authProvider Provider
-		if oidc != nil {
-			authProvider = NewOIDCAuthProvider(oidc)
-		}
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// 1. Try session cookie first
 			if sessionID := GetSessionID(r); sessionID != "" {
@@ -93,8 +88,8 @@ func Middleware(sessions SessionStoreInterface, users *UserStore, oidc *OIDCProv
 				// 3. OIDC Bearer token (via provider interface)
 				if authProvider != nil {
 					// Try extended validation for service account detection
-					if oidcProvider, ok := authProvider.(*OIDCAuthProvider); ok {
-						identity, err := oidcProvider.ValidateBearerTokenExtended(r.Context(), tokenStr)
+					if extValidator, ok := authProvider.(ExtendedValidator); ok {
+						identity, err := extValidator.ValidateBearerTokenExtended(r.Context(), tokenStr)
 						if err != nil {
 							slog.Debug("bearer token validation failed", "error", err)
 							api.WriteError(w, http.StatusUnauthorized, "INVALID_TOKEN", "token validation failed")

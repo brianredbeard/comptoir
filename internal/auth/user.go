@@ -11,6 +11,13 @@ import (
 	"github.com/redhat/chatplatform/pkg/models"
 )
 
+// UserStoreInterface defines the contract for user operations used by middleware
+type UserStoreInterface interface {
+	GetByID(ctx context.Context, id uuid.UUID) (*models.User, error)
+	GetBySub(ctx context.Context, sub string) (*models.User, error)
+	UpsertFromOIDC(ctx context.Context, sub, email, displayName string) (*models.User, error)
+}
+
 // UserPoolInterface abstracts pgxpool for testing
 type UserPoolInterface interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
