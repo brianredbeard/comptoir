@@ -85,6 +85,7 @@ func Middleware(sessions SessionStoreInterface, users *UserStore, oidc *OIDCProv
 					ctx := WithPrincipal(r.Context(), principal)
 					ctx = WithUser(ctx, user)
 					ctx = WithScopes(ctx, scopes)
+					ctx = WithAccessToken(ctx, tokenStr)
 					next.ServeHTTP(w, r.WithContext(ctx))
 					return
 				}
@@ -111,6 +112,7 @@ func Middleware(sessions SessionStoreInterface, users *UserStore, oidc *OIDCProv
 							}
 
 							ctx := WithPrincipal(r.Context(), principal)
+							ctx = WithAccessToken(ctx, tokenStr)
 							// UserFromContext will be nil for service accounts
 							next.ServeHTTP(w, r.WithContext(ctx))
 							return
@@ -137,6 +139,7 @@ func Middleware(sessions SessionStoreInterface, users *UserStore, oidc *OIDCProv
 
 						ctx := WithPrincipal(r.Context(), principal)
 						ctx = WithUser(ctx, user)
+						ctx = WithAccessToken(ctx, tokenStr)
 						next.ServeHTTP(w, r.WithContext(ctx))
 						return
 					}
@@ -170,6 +173,7 @@ func Middleware(sessions SessionStoreInterface, users *UserStore, oidc *OIDCProv
 
 					ctx := WithPrincipal(r.Context(), principal)
 					ctx = WithUser(ctx, user)
+					ctx = WithAccessToken(ctx, tokenStr)
 					next.ServeHTTP(w, r.WithContext(ctx))
 					return
 				}

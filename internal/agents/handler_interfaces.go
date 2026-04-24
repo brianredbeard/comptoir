@@ -171,15 +171,13 @@ func (h *Handler) HandleListInterfaces(w http.ResponseWriter, r *http.Request) {
 
 	// Check view permission
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "workspace",
-			ResourceID:   wsID.String(),
-			Permission:   "view",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "view permission required")
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType:  "workspace",
+			ResourceID:    wsID.String(),
+			Permission:    "view",
+			RequiredScope: "agents:read",
+		}); err != nil {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "permission denied")
 			return
 		}
 	}
@@ -215,15 +213,13 @@ func (h *Handler) HandleGetInterface(w http.ResponseWriter, r *http.Request) {
 
 	// Check view permission
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "workspace",
-			ResourceID:   wsID.String(),
-			Permission:   "view",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "view permission required")
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType:  "workspace",
+			ResourceID:    wsID.String(),
+			Permission:    "view",
+			RequiredScope: "agents:read",
+		}); err != nil {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "permission denied")
 			return
 		}
 	}
@@ -410,20 +406,28 @@ func (h *Handler) HandleDeleteInterface(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *Handler) HandleCatalog(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	principal := auth.PrincipalFromContext(r.Context())
+	if principal == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
 
-	// Get all workspaces user has view access to
+	// Get all workspaces principal has view access to
 	var userWorkspaceIDs []uuid.UUID
 	if h.checker != nil {
+		subjectType := string(principal.PrincipalType)
+		subjectID := principal.PrincipalID
+		if principal.PrincipalType == auth.PrincipalUser && principal.UserID != nil {
+			subjectID = principal.UserID.String()
+		} else if principal.PrincipalType == auth.PrincipalServiceAccount && principal.KeycloakClientID != nil {
+			subjectID = *principal.KeycloakClientID
+		}
+
 		result, err := h.checker.LookupResources(r.Context(), rebac.LookupRequest{
 			ResourceType: "workspace",
 			Permission:   "view",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
+			SubjectType:  subjectType,
+			SubjectID:    subjectID,
 			Limit:        100,
 		})
 		if err == nil {

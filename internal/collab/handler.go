@@ -67,15 +67,24 @@ func (h *Handler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) HandleList(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	principal := auth.PrincipalFromContext(r.Context())
+	if principal == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
 
 	if h.checker != nil {
+		// Derive subject from principal for LookupResources
+		subjectType := string(principal.PrincipalType)
+		subjectID := principal.PrincipalID
+		if principal.PrincipalType == auth.PrincipalUser && principal.UserID != nil {
+			subjectID = principal.UserID.String()
+		} else if principal.PrincipalType == auth.PrincipalServiceAccount && principal.KeycloakClientID != nil {
+			subjectID = *principal.KeycloakClientID
+		}
+
 		result, err := h.checker.LookupResources(r.Context(), rebac.LookupRequest{
-			ResourceType: "workspace", Permission: "view", SubjectType: "user", SubjectID: user.ID.String(), Limit: 50,
+			ResourceType: "workspace", Permission: "view", SubjectType: subjectType, SubjectID: subjectID, Limit: 50,
 		})
 		if err != nil {
 			api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "permission lookup failed")

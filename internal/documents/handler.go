@@ -41,11 +41,12 @@ func NewHandler(store StoreInterface, checker rebac.Checker, ragClient RAGClient
 }
 
 func (h *Handler) HandleUpload(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	principal := auth.PrincipalFromContext(r.Context())
+	if principal == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
+	user := auth.UserFromContext(r.Context()) // may be nil for service accounts
 
 	r.ParseMultipartForm(32 << 20) // 32MB max
 
@@ -88,13 +89,16 @@ func (h *Handler) HandleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// UploadedBy is nil for service accounts (no local user row)
 	doc := &models.Document{
 		WorkspaceID: workspaceID,
 		Filename:    header.Filename,
 		MimeType:    header.Header.Get("Content-Type"),
 		SizeBytes:   header.Size,
 		Status:      "pending",
-		UploadedBy:  &user.ID,
+	}
+	if user != nil {
+		doc.UploadedBy = &user.ID
 	}
 
 	if err := h.store.Create(r.Context(), doc); err != nil {
@@ -103,26 +107,14 @@ func (h *Handler) HandleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Write ReBAC relationship - use principal for subject mapping
+	// Write ReBAC relationship - derive subject from principal
 	if h.checker != nil {
-		principal := auth.PrincipalFromContext(r.Context())
-		subjectType := "user"
-		subjectID := user.ID.String()
-		if principal != nil {
-			switch principal.PrincipalType {
-			case auth.PrincipalUser:
-				subjectType = "user"
-				if principal.UserID != nil {
-					subjectID = principal.UserID.String()
-				}
-			case auth.PrincipalServiceAccount:
-				subjectType = "service_account"
-				if principal.ServiceAccountID != nil {
-					subjectID = principal.ServiceAccountID.String()
-				} else if principal.KeycloakClientID != nil {
-					subjectID = *principal.KeycloakClientID
-				}
-			}
+		subjectType := string(principal.PrincipalType)
+		subjectID := principal.PrincipalID
+		if principal.PrincipalType == auth.PrincipalUser && principal.UserID != nil {
+			subjectID = principal.UserID.String()
+		} else if principal.PrincipalType == auth.PrincipalServiceAccount && principal.KeycloakClientID != nil {
+			subjectID = *principal.KeycloakClientID
 		}
 
 		h.checker.WriteRelationships(r.Context(), []rebac.RelationshipUpdate{
@@ -138,13 +130,7 @@ func (h *Handler) HandleUpload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Audit with principal metadata
-	principal := auth.PrincipalFromContext(r.Context())
-	actorType := "user"
-	actorID := user.ID.String()
-	if principal != nil {
-		actorType = string(principal.PrincipalType)
-		actorID = principal.PrincipalID
-	}
+	actorType, actorID := auth.ActorInfo(r.Context())
 	audit.LogEvent(r.Context(), actorID, actorType, "document.upload", "document", doc.ID.String())
 
 	// Trigger async ingest via sidecar gRPC
@@ -169,8 +155,7 @@ func (h *Handler) HandleUpload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) HandleGet(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	if auth.PrincipalFromContext(r.Context()) == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -204,8 +189,7 @@ func (h *Handler) HandleGet(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) HandleList(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	if auth.PrincipalFromContext(r.Context()) == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -245,8 +229,7 @@ func (h *Handler) HandleList(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) HandleDelete(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	if auth.PrincipalFromContext(r.Context()) == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -283,13 +266,7 @@ func (h *Handler) HandleDelete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Audit with principal metadata
-	principal := auth.PrincipalFromContext(r.Context())
-	actorType := "user"
-	actorID := user.ID.String()
-	if principal != nil {
-		actorType = string(principal.PrincipalType)
-		actorID = principal.PrincipalID
-	}
+	actorType, actorID := auth.ActorInfo(r.Context())
 	audit.LogEvent(r.Context(), actorID, actorType, "document.delete", "document", id.String())
 	w.WriteHeader(http.StatusNoContent)
 }

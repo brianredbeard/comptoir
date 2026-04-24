@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/redhat/chatplatform/internal/audit"
 	"github.com/redhat/chatplatform/internal/auth"
+	"github.com/redhat/chatplatform/internal/authz"
 	"github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/pkg/api"
 	"github.com/redhat/chatplatform/pkg/models"
@@ -102,15 +103,13 @@ func (h *Handler) HandleCreateBlueprint(w http.ResponseWriter, r *http.Request) 
 
 	// Check manage permission on workspace
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "workspace",
-			ResourceID:   wsID.String(),
-			Permission:   "manage",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "manage permission required on workspace")
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType:  "workspace",
+			ResourceID:    wsID.String(),
+			Permission:    "manage",
+			RequiredScope: "agents:write",
+		}); err != nil {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "permission denied")
 			return
 		}
 	}
@@ -172,15 +171,13 @@ func (h *Handler) HandleListBlueprints(w http.ResponseWriter, r *http.Request) {
 
 	// Check view permission on workspace
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "workspace",
-			ResourceID:   wsID.String(),
-			Permission:   "view",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "view permission required on workspace")
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType:  "workspace",
+			ResourceID:    wsID.String(),
+			Permission:    "view",
+			RequiredScope: "agents:read",
+		}); err != nil {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "permission denied")
 			return
 		}
 	}
@@ -216,15 +213,13 @@ func (h *Handler) HandleGetBlueprint(w http.ResponseWriter, r *http.Request) {
 
 	// Check view permission on workspace
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "workspace",
-			ResourceID:   wsID.String(),
-			Permission:   "view",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "view permission required on workspace")
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType:  "workspace",
+			ResourceID:    wsID.String(),
+			Permission:    "view",
+			RequiredScope: "agents:read",
+		}); err != nil {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "permission denied")
 			return
 		}
 	}
@@ -259,15 +254,13 @@ func (h *Handler) HandleUpdateBlueprint(w http.ResponseWriter, r *http.Request) 
 
 	// Check manage permission on workspace
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "workspace",
-			ResourceID:   wsID.String(),
-			Permission:   "manage",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "manage permission required on workspace")
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType:  "workspace",
+			ResourceID:    wsID.String(),
+			Permission:    "manage",
+			RequiredScope: "agents:write",
+		}); err != nil {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "permission denied")
 			return
 		}
 	}
@@ -329,15 +322,13 @@ func (h *Handler) HandleDeleteBlueprint(w http.ResponseWriter, r *http.Request) 
 
 	// Check manage permission on workspace
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "workspace",
-			ResourceID:   wsID.String(),
-			Permission:   "manage",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "manage permission required on workspace")
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType:  "workspace",
+			ResourceID:    wsID.String(),
+			Permission:    "manage",
+			RequiredScope: "agents:write",
+		}); err != nil {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "permission denied")
 			return
 		}
 	}
@@ -374,15 +365,13 @@ func (h *Handler) HandleCreateVersion(w http.ResponseWriter, r *http.Request) {
 
 	// Check manage permission on workspace
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "workspace",
-			ResourceID:   wsID.String(),
-			Permission:   "manage",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "manage permission required on workspace")
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType:  "workspace",
+			ResourceID:    wsID.String(),
+			Permission:    "manage",
+			RequiredScope: "agents:write",
+		}); err != nil {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "permission denied")
 			return
 		}
 	}
@@ -442,15 +431,13 @@ func (h *Handler) HandleListVersions(w http.ResponseWriter, r *http.Request) {
 
 	// Check view permission on workspace
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "workspace",
-			ResourceID:   wsID.String(),
-			Permission:   "view",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "view permission required on workspace")
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType:  "workspace",
+			ResourceID:    wsID.String(),
+			Permission:    "view",
+			RequiredScope: "agents:read",
+		}); err != nil {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "permission denied")
 			return
 		}
 	}
@@ -480,15 +467,13 @@ func (h *Handler) HandleCreateInstall(w http.ResponseWriter, r *http.Request) {
 
 	// Check manage permission on workspace
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "workspace",
-			ResourceID:   wsID.String(),
-			Permission:   "manage",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "manage permission required on workspace")
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType:  "workspace",
+			ResourceID:    wsID.String(),
+			Permission:    "manage",
+			RequiredScope: "agents:write",
+		}); err != nil {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "permission denied")
 			return
 		}
 	}
@@ -557,15 +542,13 @@ func (h *Handler) HandleListInstalls(w http.ResponseWriter, r *http.Request) {
 
 	// Check view permission on workspace
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "workspace",
-			ResourceID:   wsID.String(),
-			Permission:   "view",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "view permission required on workspace")
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType:  "workspace",
+			ResourceID:    wsID.String(),
+			Permission:    "view",
+			RequiredScope: "agents:read",
+		}); err != nil {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "permission denied")
 			return
 		}
 	}
@@ -601,15 +584,13 @@ func (h *Handler) HandleGetInstall(w http.ResponseWriter, r *http.Request) {
 
 	// Check view permission on workspace
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "workspace",
-			ResourceID:   wsID.String(),
-			Permission:   "view",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "view permission required on workspace")
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType:  "workspace",
+			ResourceID:    wsID.String(),
+			Permission:    "view",
+			RequiredScope: "agents:read",
+		}); err != nil {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "permission denied")
 			return
 		}
 	}
@@ -644,15 +625,13 @@ func (h *Handler) HandleUpdateInstall(w http.ResponseWriter, r *http.Request) {
 
 	// Check manage permission on workspace
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "workspace",
-			ResourceID:   wsID.String(),
-			Permission:   "manage",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "manage permission required on workspace")
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType:  "workspace",
+			ResourceID:    wsID.String(),
+			Permission:    "manage",
+			RequiredScope: "agents:write",
+		}); err != nil {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "permission denied")
 			return
 		}
 	}
@@ -723,15 +702,13 @@ func (h *Handler) HandleDeleteInstall(w http.ResponseWriter, r *http.Request) {
 
 	// Check manage permission on workspace
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "workspace",
-			ResourceID:   wsID.String(),
-			Permission:   "manage",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "manage permission required on workspace")
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType:  "workspace",
+			ResourceID:    wsID.String(),
+			Permission:    "manage",
+			RequiredScope: "agents:write",
+		}); err != nil {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "permission denied")
 			return
 		}
 	}
@@ -768,15 +745,13 @@ func (h *Handler) HandleUpdateInstallVersion(w http.ResponseWriter, r *http.Requ
 
 	// Check manage permission on workspace
 	if h.checker != nil {
-		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-			ResourceType: "workspace",
-			ResourceID:   wsID.String(),
-			Permission:   "manage",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		})
-		if err != nil || !allowed {
-			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "manage permission required on workspace")
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType:  "workspace",
+			ResourceID:    wsID.String(),
+			Permission:    "manage",
+			RequiredScope: "agents:write",
+		}); err != nil {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "permission denied")
 			return
 		}
 	}
