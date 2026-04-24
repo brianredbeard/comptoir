@@ -205,6 +205,22 @@ func (e *LLMExecutor) buildPrompt(ctx context.Context, run *models.AgentRun, exe
 		}
 	}
 
+	// Ensure at least one user message exists — some providers (e.g., Gemini)
+	// require user content and reject system-only prompts.
+	hasUserMessage := false
+	for _, m := range messages {
+		if m.Role == "user" {
+			hasUserMessage = true
+			break
+		}
+	}
+	if !hasUserMessage {
+		messages = append(messages, providers.Message{
+			Role:    "user",
+			Content: "Execute the automation instructions above.",
+		})
+	}
+
 	return messages, nil
 }
 

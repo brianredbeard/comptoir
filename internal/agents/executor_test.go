@@ -101,9 +101,10 @@ func TestLLMExecutor_BuildPrompt_SystemMessage(t *testing.T) {
 
 	messages, err := executor.buildPrompt(context.Background(), run, execCtx)
 	require.NoError(t, err)
-	require.Len(t, messages, 1)
+	require.Len(t, messages, 2)
 	assert.Equal(t, "system", messages[0].Role)
 	assert.Equal(t, "You are a helpful assistant", messages[0].Content)
+	assert.Equal(t, "user", messages[1].Role, "manual runs should have a fallback user message")
 }
 
 func TestLLMExecutor_CountToolIterations(t *testing.T) {
