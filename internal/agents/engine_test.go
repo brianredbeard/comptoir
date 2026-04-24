@@ -46,9 +46,12 @@ func TestEngine_StartStop(t *testing.T) {
 		WithArgs(pgxmock.AnyArg()). // olderThan duration
 		WillReturnResult(pgxmock.NewResult("UPDATE", 0)) // No orphaned runs
 
-	// Expect claims during polling — return empty
+	// Expect polling cycles: startup immediate + one ticker poll at 100ms
 	mock.ExpectQuery("WITH claimed AS").
-		WithArgs(pgxmock.AnyArg()). // limit argument
+		WithArgs(pgxmock.AnyArg()).
+		WillReturnRows(pgxmock.NewRows([]string{"id"}))
+	mock.ExpectQuery("WITH claimed AS").
+		WithArgs(pgxmock.AnyArg()).
 		WillReturnRows(pgxmock.NewRows([]string{"id"}))
 
 	cfg := EngineConfig{
@@ -113,7 +116,10 @@ func TestEngine_PollingClaimsRuns(t *testing.T) {
 			now, nil, now,
 		))
 
-	// Second poll onwards: no more runs
+	// Subsequent polls: no more runs (test runs for 250ms with 100ms interval = ~2 more polls)
+	mock.ExpectQuery("WITH claimed AS").
+		WithArgs(pgxmock.AnyArg()).
+		WillReturnRows(pgxmock.NewRows([]string{"id"}))
 	mock.ExpectQuery("WITH claimed AS").
 		WithArgs(pgxmock.AnyArg()).
 		WillReturnRows(pgxmock.NewRows([]string{"id"}))
@@ -158,12 +164,10 @@ func TestEngine_SubmitRunWakeup(t *testing.T) {
 		WithArgs(pgxmock.AnyArg()).
 		WillReturnResult(pgxmock.NewResult("UPDATE", 0))
 
-	// Expect immediate claim after SubmitRun (before first poll interval)
+	// Expect polling cycles: startup immediate + SubmitRun wake-up (no ticker poll before Stop)
 	mock.ExpectQuery("WITH claimed AS").
 		WithArgs(pgxmock.AnyArg()).
 		WillReturnRows(pgxmock.NewRows([]string{"id"}))
-
-	// Subsequent polls
 	mock.ExpectQuery("WITH claimed AS").
 		WithArgs(pgxmock.AnyArg()).
 		WillReturnRows(pgxmock.NewRows([]string{"id"}))
