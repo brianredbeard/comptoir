@@ -56,6 +56,8 @@ func TestSpec(t *testing.T) {
 			"/admin/users",
 			"/admin/audit",
 			"/admin/system/{key}",
+			"/openai/v1/chat/completions",
+			"/openai/v1/models",
 		}
 
 		for _, path := range expectedPaths {

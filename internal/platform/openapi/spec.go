@@ -57,6 +57,9 @@ func Spec() map[string]interface{} {
 			"/admin/users":          pathItem("GET", "List all users", "admin", 200),
 			"/admin/audit":          pathItem("GET", "Query audit log", "admin", 200),
 			"/admin/system/{key}":   pathItems("GET", "Get config value", "PUT", "Set config value", "admin"),
+
+			"/openai/v1/chat/completions": pathItem("POST", "OpenAI-compatible chat completion (stateless, streaming supported)", "openai-compat", 200),
+			"/openai/v1/models":           pathItem("GET", "List available models in OpenAI format", "openai-compat", 200),
 		},
 	}
 }
