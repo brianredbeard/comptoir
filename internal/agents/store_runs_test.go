@@ -321,8 +321,8 @@ func TestStore_ClaimPendingRuns_Success(t *testing.T) {
 
 	// Expect CTE query with FOR UPDATE SKIP LOCKED
 	rows := pgxmock.NewRows([]string{"id", "workspace_id", "install_id", "status", "trigger_type", "trigger_ref", "initiated_by", "started_at", "completed_at", "error_message", "artifacts", "event_history", "billing_workspace_id", "created_at"}).
-		AddRow(runID1, wsID, &installID, "running", "manual", nil, nil, &now, nil, nil, nil, json.RawMessage(`[{"status":"pending","timestamp":"2026-04-23T00:00:00Z"},{"status":"running","timestamp":"` + now.Format(time.RFC3339) + `"}]`), wsID, now).
-		AddRow(runID2, wsID, &installID, "running", "schedule", nil, nil, &now, nil, nil, nil, json.RawMessage(`[{"status":"pending","timestamp":"2026-04-23T00:00:00Z"},{"status":"running","timestamp":"` + now.Format(time.RFC3339) + `"}]`), wsID, now)
+		AddRow(runID1, wsID, &installID, "running", "manual", nil, nil, &now, nil, nil, nil, json.RawMessage(`[{"status":"pending","timestamp":"2026-04-23T00:00:00Z"},{"status":"running","timestamp":"`+now.Format(time.RFC3339)+`"}]`), wsID, now).
+		AddRow(runID2, wsID, &installID, "running", "schedule", nil, nil, &now, nil, nil, nil, json.RawMessage(`[{"status":"pending","timestamp":"2026-04-23T00:00:00Z"},{"status":"running","timestamp":"`+now.Format(time.RFC3339)+`"}]`), wsID, now)
 
 	mock.ExpectQuery("WITH claimed AS").
 		WithArgs(2).

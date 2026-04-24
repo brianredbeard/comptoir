@@ -12,8 +12,8 @@ import (
 	"github.com/mozilla-ai/any-llm-go/providers"
 	"github.com/redhat/chatplatform/internal/admin"
 	"github.com/redhat/chatplatform/internal/audit"
-	"github.com/redhat/chatplatform/internal/mcpctrl"
 	mcpPkg "github.com/redhat/chatplatform/internal/mcp"
+	"github.com/redhat/chatplatform/internal/mcpctrl"
 	"github.com/redhat/chatplatform/internal/platform/llm"
 	"github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/pkg/models"
@@ -111,7 +111,7 @@ func (e *LLMExecutor) Execute(ctx context.Context, run *models.AgentRun, execCtx
 
 	// Call tool loop with workspace-scoped auth
 	loopParams := mcpPkg.StreamWithToolLoopParams{
-		Provider:         provider,
+		Provider: provider,
 		Params: providers.CompletionParams{
 			Model:    modelID,
 			Messages: messages,
@@ -295,8 +295,8 @@ func (e *LLMExecutor) handlePostExecution(
 
 	// Build artifacts
 	artifacts := map[string]interface{}{
-		"content": content,
-		"model":   model,
+		"content":    content,
+		"model":      model,
 		"iterations": countToolIterations(recorder.Events()),
 	}
 	if usage != nil {

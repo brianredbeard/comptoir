@@ -8,9 +8,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/redhat/chatplatform/internal/audit"
 	"github.com/redhat/chatplatform/internal/auth"
 	"github.com/redhat/chatplatform/internal/authz"
-	"github.com/redhat/chatplatform/internal/audit"
 	"github.com/redhat/chatplatform/pkg/api"
 	"github.com/redhat/chatplatform/pkg/models"
 )

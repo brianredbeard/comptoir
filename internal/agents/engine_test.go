@@ -9,10 +9,30 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/pashagolub/pgxmock/v3"
+	"github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/pkg/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// mockCheckerEngine for testing
+type mockCheckerEngine struct{}
+
+func (m *mockCheckerEngine) Check(ctx context.Context, req rebac.CheckRequest) (bool, error) {
+	return true, nil
+}
+func (m *mockCheckerEngine) LookupResources(ctx context.Context, req rebac.LookupRequest) (*rebac.LookupResult, error) {
+	return nil, nil
+}
+func (m *mockCheckerEngine) LookupSubjects(ctx context.Context, req rebac.LookupRequest) ([]string, error) {
+	return nil, nil
+}
+func (m *mockCheckerEngine) WriteRelationships(ctx context.Context, updates []rebac.RelationshipUpdate) error {
+	return nil
+}
+func (m *mockCheckerEngine) ReadRelationships(ctx context.Context, req rebac.ReadRelationshipsRequest) ([]rebac.Relationship, error) {
+	return nil, nil
+}
 
 func TestEngine_StartStop(t *testing.T) {
 	mock, err := pgxmock.NewPool()
@@ -28,6 +48,7 @@ func TestEngine_StartStop(t *testing.T) {
 
 	cfg := EngineConfig{
 		Store:          store,
+		Checker:        &mockCheckerEngine{},
 		MaxWorkers:     2,
 		PollInterval:   100 * time.Millisecond,
 		ClaimBatchSize: 5,
@@ -89,6 +110,7 @@ func TestEngine_PollingClaimsRuns(t *testing.T) {
 
 	cfg := EngineConfig{
 		Store:          store,
+		Checker:        &mockCheckerEngine{},
 		MaxWorkers:     2,
 		PollInterval:   100 * time.Millisecond,
 		ClaimBatchSize: 5,
@@ -133,6 +155,7 @@ func TestEngine_SubmitRunWakeup(t *testing.T) {
 
 	cfg := EngineConfig{
 		Store:          store,
+		Checker:        &mockCheckerEngine{},
 		MaxWorkers:     2,
 		PollInterval:   1 * time.Second, // Long interval
 		ClaimBatchSize: 5,

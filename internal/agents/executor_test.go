@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/pashagolub/pgxmock/v3"
@@ -104,3 +105,17 @@ func TestLLMExecutor_BuildPrompt_SystemMessage(t *testing.T) {
 	assert.Equal(t, "system", messages[0].Role)
 	assert.Equal(t, "You are a helpful assistant", messages[0].Content)
 }
+
+func TestLLMExecutor_CountToolIterations(t *testing.T) {
+	events := []models.RunEventEntry{
+		{Status: "tool_call", Timestamp: time.Now()},
+		{Status: "tool_result", Timestamp: time.Now()},
+		{Status: "tool_call", Timestamp: time.Now()},
+		{Status: "tool_result", Timestamp: time.Now()},
+		{Status: "warning", Timestamp: time.Now()},
+	}
+
+	count := countToolIterations(events)
+	assert.Equal(t, 2, count, "Should count only tool_call events")
+}
+

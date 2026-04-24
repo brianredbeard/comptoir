@@ -51,18 +51,18 @@ type AuditEvent struct {
 
 // StreamWithToolLoopParams holds parameters for the tool loop
 type StreamWithToolLoopParams struct {
-	Provider         providers.Provider
-	Params           providers.CompletionParams
-	SSE              SSEWriter
-	SessionFactory   ToolLoopSessionFactory
-	ToolRouting      map[string]mcpctrl.ToolRouting
-	ServerDefs       map[uuid.UUID]interface{} // map[serverID]→ServerDef
-	UserAccessToken  string
-	MaxIterations    int
-	MaxToolTokens    int
-	Checker          rebac.Checker
-	UserID           uuid.UUID
-	AuditLog         AuditLogger
+	Provider        providers.Provider
+	Params          providers.CompletionParams
+	SSE             SSEWriter
+	SessionFactory  ToolLoopSessionFactory
+	ToolRouting     map[string]mcpctrl.ToolRouting
+	ServerDefs      map[uuid.UUID]interface{} // map[serverID]→ServerDef
+	UserAccessToken string
+	MaxIterations   int
+	MaxToolTokens   int
+	Checker         rebac.Checker
+	UserID          uuid.UUID
+	AuditLog        AuditLogger
 	// Optional overrides for automated execution (workspace-scoped auth)
 	SubjectType string // if set, use instead of deriving from PrincipalContext
 	SubjectID   string // if set, use instead of deriving from PrincipalContext

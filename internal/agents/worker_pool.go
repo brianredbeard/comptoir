@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"sync"
+	"time"
 
 	"github.com/redhat/chatplatform/pkg/models"
 )
@@ -45,7 +46,10 @@ func (p *WorkerPool) worker(id int) {
 			defer func() {
 				if r := recover(); r != nil {
 					slog.Error("worker panic recovered", "worker_id", id, "run_id", run.ID, "panic", r)
-					p.store.FailRun(context.Background(), run.WorkspaceID, run.ID, "worker panic")
+					// Use timeout context for panic recovery (not indefinite Background)
+					recoveryCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+					defer cancel()
+					p.store.FailRun(recoveryCtx, run.WorkspaceID, run.ID, "worker panic")
 				}
 			}()
 

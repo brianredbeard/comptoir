@@ -147,43 +147,19 @@ func (r *RunEventRecorder) FlushTo(ctx context.Context, store *Store, workspaceI
 		return nil
 	}
 
-	// Fetch current event history
-	var currentHistory json.RawMessage
-	err := store.pool.QueryRow(ctx, `
-		SELECT event_history FROM agent_runs WHERE id = $1 AND workspace_id = $2
-	`, runID, workspaceID).Scan(&currentHistory)
+	// Marshal new events to JSON
+	newEventsJSON, err := json.Marshal(r.events)
 	if err != nil {
-		return fmt.Errorf("fetch event history: %w", err)
+		return fmt.Errorf("marshal new events: %w", err)
 	}
 
-	// Unmarshal existing history
-	var existingEvents []models.RunEventEntry
-	if len(currentHistory) > 0 {
-		if err := json.Unmarshal(currentHistory, &existingEvents); err != nil {
-			return fmt.Errorf("unmarshal event history: %w", err)
-		}
-	}
-
-	// Append new events
-	allEvents := append(existingEvents, r.events...)
-
-	// Truncate if exceeded max
-	if len(allEvents) > maxEventHistoryEntries {
-		allEvents = allEvents[len(allEvents)-maxEventHistoryEntries:]
-	}
-
-	// Marshal back to JSON
-	newHistory, err := json.Marshal(allEvents)
-	if err != nil {
-		return fmt.Errorf("marshal event history: %w", err)
-	}
-
-	// Update run's event history
+	// Server-side append using JSONB concatenation
+	// This avoids round-tripping the full array (O(new events) instead of O(all events))
 	_, err = store.pool.Exec(ctx, `
 		UPDATE agent_runs
-		SET event_history = $3
+		SET event_history = event_history || $3::jsonb
 		WHERE id = $1 AND workspace_id = $2
-	`, runID, workspaceID, newHistory)
+	`, runID, workspaceID, newEventsJSON)
 	if err != nil {
 		return fmt.Errorf("update event history: %w", err)
 	}

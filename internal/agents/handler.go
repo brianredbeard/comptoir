@@ -393,8 +393,8 @@ func (h *Handler) HandleCreateVersion(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Version  string                    `json:"version"`
-		Manifest models.BlueprintManifest  `json:"manifest"`
+		Version  string                   `json:"version"`
+		Manifest models.BlueprintManifest `json:"manifest"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		api.WriteError(w, http.StatusBadRequest, "INVALID_BODY", "invalid request body")

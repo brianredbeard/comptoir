@@ -9,8 +9,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/redhat/chatplatform/internal/admin"
 	"github.com/redhat/chatplatform/internal/audit"
-	"github.com/redhat/chatplatform/internal/mcpctrl"
 	mcpPkg "github.com/redhat/chatplatform/internal/mcp"
+	"github.com/redhat/chatplatform/internal/mcpctrl"
 	"github.com/redhat/chatplatform/internal/platform/llm"
 	"github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/pkg/models"
@@ -25,9 +25,9 @@ type EngineConfig struct {
 	ModelStore       *admin.ModelStore
 	Checker          rebac.Checker
 	AuditLogger      *audit.Logger // optional, nil = no audit trail
-	MaxWorkers       int            // default: 5
-	PollInterval     time.Duration  // default: 10s
-	ClaimBatchSize   int            // default: 5
+	MaxWorkers       int           // default: 5
+	PollInterval     time.Duration // default: 10s
+	ClaimBatchSize   int           // default: 5
 }
 
 // CancelNotifier notifies the engine of run cancellations
@@ -51,6 +51,11 @@ type Engine struct {
 
 // NewEngine creates a new execution engine
 func NewEngine(cfg EngineConfig) *Engine {
+	// Validate required dependencies
+	if cfg.Checker == nil {
+		panic("EngineConfig.Checker is required for workspace-scoped authorization - cannot be nil")
+	}
+
 	// Set defaults
 	if cfg.MaxWorkers == 0 {
 		cfg.MaxWorkers = 5

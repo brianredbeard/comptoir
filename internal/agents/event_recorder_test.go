@@ -2,7 +2,6 @@ package agents
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 
 	"github.com/google/uuid"
@@ -114,15 +113,9 @@ func TestRunEventRecorder_FlushTo(t *testing.T) {
 	recorder.WriteToolCall(map[string]interface{}{"id": "call_1", "name": "tool_a", "arguments": "{}"})
 	recorder.WriteToolResult(map[string]interface{}{"tool_call_id": "call_1", "name": "tool_a", "content": "result"})
 
-	// Expect fetch of current event history
-	currentHistory := json.RawMessage(`[{"status":"pending","timestamp":"2026-04-24T00:00:00Z"}]`)
-	mock.ExpectQuery("SELECT event_history FROM agent_runs").
-		WithArgs(runID, wsID).
-		WillReturnRows(pgxmock.NewRows([]string{"event_history"}).AddRow(currentHistory))
-
-	// Expect update with appended events
-	mock.ExpectExec("UPDATE agent_runs SET event_history").
-		WithArgs(runID, wsID, pgxmock.AnyArg()).
+	// Expect update with server-side JSONB concatenation (no SELECT needed)
+	mock.ExpectExec("UPDATE agent_runs SET event_history = event_history").
+		WithArgs(runID, wsID, pgxmock.AnyArg()). // new events as JSONB
 		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 
 	err = recorder.FlushTo(context.Background(), store, wsID, runID)
