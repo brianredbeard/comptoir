@@ -89,8 +89,8 @@ func NewHandler(store StoreInterface, checker rebac.Checker) *Handler {
 }
 
 func (h *Handler) HandleCreateBlueprint(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	principal := auth.PrincipalFromContext(r.Context())
+	if principal == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -130,6 +130,12 @@ func (h *Handler) HandleCreateBlueprint(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	// Derive creator ID from principal (user ID for users, uuid.Nil for service accounts)
+	creatorID := uuid.Nil
+	if user := auth.UserFromContext(r.Context()); user != nil {
+		creatorID = user.ID
+	}
+
 	bp := &models.AgentBlueprint{
 		WorkspaceID: wsID,
 		Slug:        req.Slug,
@@ -137,7 +143,7 @@ func (h *Handler) HandleCreateBlueprint(w http.ResponseWriter, r *http.Request) 
 		Description: req.Description,
 		Status:      "draft",
 		Visibility:  "private",
-		CreatedBy:   user.ID,
+		CreatedBy:   creatorID,
 	}
 
 	if err := h.store.CreateBlueprint(r.Context(), bp); err != nil {
@@ -151,14 +157,15 @@ func (h *Handler) HandleCreateBlueprint(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	audit.LogEvent(r.Context(), user.ID.String(), "user", "agent_blueprint.create", "agent_blueprint", bp.ID.String())
+	actorType, actorID := auth.ActorInfo(r.Context())
+	audit.LogEvent(r.Context(), actorID, actorType, "agent_blueprint.create", "agent_blueprint", bp.ID.String())
 
 	api.WriteJSON(w, http.StatusCreated, bp)
 }
 
 func (h *Handler) HandleListBlueprints(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	principal := auth.PrincipalFromContext(r.Context())
+	if principal == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -193,8 +200,8 @@ func (h *Handler) HandleListBlueprints(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) HandleGetBlueprint(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	principal := auth.PrincipalFromContext(r.Context())
+	if principal == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -234,8 +241,8 @@ func (h *Handler) HandleGetBlueprint(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) HandleUpdateBlueprint(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	principal := auth.PrincipalFromContext(r.Context())
+	if principal == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -295,15 +302,16 @@ func (h *Handler) HandleUpdateBlueprint(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	audit.LogEvent(r.Context(), user.ID.String(), "user", "agent_blueprint.update", "agent_blueprint", bpID.String())
+	actorType, actorID := auth.ActorInfo(r.Context())
+	audit.LogEvent(r.Context(), actorID, actorType, "agent_blueprint.update", "agent_blueprint", bpID.String())
 
 	bp, _ := h.store.GetBlueprint(r.Context(), wsID, bpID)
 	api.WriteJSON(w, http.StatusOK, bp)
 }
 
 func (h *Handler) HandleDeleteBlueprint(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	principal := auth.PrincipalFromContext(r.Context())
+	if principal == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -339,14 +347,15 @@ func (h *Handler) HandleDeleteBlueprint(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	audit.LogEvent(r.Context(), user.ID.String(), "user", "agent_blueprint.delete", "agent_blueprint", bpID.String())
+	actorType, actorID := auth.ActorInfo(r.Context())
+	audit.LogEvent(r.Context(), actorID, actorType, "agent_blueprint.delete", "agent_blueprint", bpID.String())
 
 	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) HandleCreateVersion(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	principal := auth.PrincipalFromContext(r.Context())
+	if principal == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -392,11 +401,16 @@ func (h *Handler) HandleCreateVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	versionCreatorID := uuid.Nil
+	if user := auth.UserFromContext(r.Context()); user != nil {
+		versionCreatorID = user.ID
+	}
+
 	version := &models.AgentBlueprintVersion{
 		BlueprintID: bpID,
 		Version:     req.Version,
 		Manifest:    manifestJSON,
-		CreatedBy:   user.ID,
+		CreatedBy:   versionCreatorID,
 	}
 
 	if err := h.store.CreateVersion(r.Context(), wsID, version); err != nil {
@@ -405,14 +419,15 @@ func (h *Handler) HandleCreateVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	audit.LogEvent(r.Context(), user.ID.String(), "user", "agent_blueprint.publish", "agent_blueprint", bpID.String())
+	actorType, actorID := auth.ActorInfo(r.Context())
+	audit.LogEvent(r.Context(), actorID, actorType, "agent_blueprint.publish", "agent_blueprint", bpID.String())
 
 	api.WriteJSON(w, http.StatusCreated, version)
 }
 
 func (h *Handler) HandleListVersions(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	principal := auth.PrincipalFromContext(r.Context())
+	if principal == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -453,8 +468,8 @@ func (h *Handler) HandleListVersions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) HandleCreateInstall(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	principal := auth.PrincipalFromContext(r.Context())
+	if principal == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -500,6 +515,11 @@ func (h *Handler) HandleCreateInstall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	installCreatorID := uuid.Nil
+	if user := auth.UserFromContext(r.Context()); user != nil {
+		installCreatorID = user.ID
+	}
+
 	install := &models.AgentInstall{
 		WorkspaceID:        wsID,
 		BlueprintID:        &bpID,
@@ -507,7 +527,7 @@ func (h *Handler) HandleCreateInstall(w http.ResponseWriter, r *http.Request) {
 		DisplayName:        req.DisplayName,
 		Status:             "active",
 		UpdateChannel:      "pinned",
-		CreatedBy:          user.ID,
+		CreatedBy:          installCreatorID,
 	}
 
 	if err := h.store.CreateInstall(r.Context(), install); err != nil {
@@ -516,7 +536,8 @@ func (h *Handler) HandleCreateInstall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	audit.LogEvent(r.Context(), user.ID.String(), "user", "agent_install.create", "agent_install", install.ID.String())
+	actorType, actorID := auth.ActorInfo(r.Context())
+	audit.LogEvent(r.Context(), actorID, actorType, "agent_install.create", "agent_install", install.ID.String())
 
 	// Re-read to get blueprint_name and version_string via JOIN
 	fullInstall, _ := h.store.GetInstall(r.Context(), wsID, install.ID)
@@ -528,8 +549,8 @@ func (h *Handler) HandleCreateInstall(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) HandleListInstalls(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	principal := auth.PrincipalFromContext(r.Context())
+	if principal == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -564,8 +585,8 @@ func (h *Handler) HandleListInstalls(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) HandleGetInstall(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	principal := auth.PrincipalFromContext(r.Context())
+	if principal == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -605,8 +626,8 @@ func (h *Handler) HandleGetInstall(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) HandleUpdateInstall(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	principal := auth.PrincipalFromContext(r.Context())
+	if principal == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -675,15 +696,16 @@ func (h *Handler) HandleUpdateInstall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	audit.LogEvent(r.Context(), user.ID.String(), "user", "agent_install.update", "agent_install", installID.String())
+	actorType, actorID := auth.ActorInfo(r.Context())
+	audit.LogEvent(r.Context(), actorID, actorType, "agent_install.update", "agent_install", installID.String())
 
 	install, _ := h.store.GetInstall(r.Context(), wsID, installID)
 	api.WriteJSON(w, http.StatusOK, install)
 }
 
 func (h *Handler) HandleDeleteInstall(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	principal := auth.PrincipalFromContext(r.Context())
+	if principal == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -719,14 +741,15 @@ func (h *Handler) HandleDeleteInstall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	audit.LogEvent(r.Context(), user.ID.String(), "user", "agent_install.delete", "agent_install", installID.String())
+	actorType, actorID := auth.ActorInfo(r.Context())
+	audit.LogEvent(r.Context(), actorID, actorType, "agent_install.delete", "agent_install", installID.String())
 
 	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) HandleUpdateInstallVersion(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
+	principal := auth.PrincipalFromContext(r.Context())
+	if principal == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
 		return
 	}
@@ -776,7 +799,8 @@ func (h *Handler) HandleUpdateInstallVersion(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	audit.LogEvent(r.Context(), user.ID.String(), "user", "agent_install.repin", "agent_install", installID.String())
+	actorType, actorID := auth.ActorInfo(r.Context())
+	audit.LogEvent(r.Context(), actorID, actorType, "agent_install.repin", "agent_install", installID.String())
 
 	install, _ := h.store.GetInstall(r.Context(), wsID, installID)
 	api.WriteJSON(w, http.StatusOK, install)
