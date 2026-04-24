@@ -94,3 +94,41 @@ These are pre-existing gaps that became more visible once the principal contract
 - `internal/prompts/handler_test.go` — negative permission tests
 - `pkg/models/prompt.go` — possibly make WorkspaceID non-nullable (if D3.A)
 - Migration for non-nullable WorkspaceID (if D3.A)
+
+## Required Test Coverage
+
+### MCP Admin Tests (`internal/mcpctrl/handler_test.go`)
+
+Existing coverage at handler_test.go:114 has create/delete/tool-list tests. Add:
+
+- `POST /mcp/servers` denied without `workspace:manage_integrations` (negative)
+- `POST /mcp/servers` success with manage_integrations (positive)
+- If D1.A: missing `workspace_id` in create body returns 400
+- If D1.A: invalid `workspace_id` returns 400
+- If D1.A: forbidden workspace returns 403
+- If D1.A: success path writes both `mcp_server_definitions` and `mcp_workspace_servers` rows
+- If D1.A: rollback behavior if one write succeeds and the other fails
+- `GET /mcp/config/allowed-hosts` unauthenticated returns 401
+- `GET /mcp/config/allowed-hosts` authenticated succeeds
+- `PUT /mcp/config/allowed-hosts` non-admin returns 403
+- `PUT /mcp/config/allowed-hosts` admin succeeds
+- Service-account principal behavior on all MCP admin endpoints
+- Contract test for global-vs-workspace MCP design decision (lock in the chosen behavior)
+
+### Prompt CRUD Auth Tests (`internal/prompts/handler_test.go`)
+
+Existing coverage at handler_test.go:110 is mostly syntax and happy-path CRUD. Add:
+
+- `POST /prompts` forbidden without `use_prompts` on target workspace (negative)
+- `POST /prompts` success with `use_prompts` (positive)
+- `GET /prompts/{id}` forbidden when caller lacks workspace access (negative)
+- `GET /prompts/{id}` not-found when prompt doesn't exist (existing but verify with authz)
+- `PUT /prompts/{id}` forbidden without edit permission (negative)
+- `DELETE /prompts/{id}` forbidden without edit permission (negative)
+- `GET /prompts` without `workspace_id`: behavior matches D3 decision
+- `GET /prompts/commands`: behavior matches D3 decision
+- Service-account principal access to workspace-scoped prompts
+- Once D3 is resolved:
+  - Global prompt creation: allowed or forbidden (depends on decision)
+  - Global prompt read/update/delete rules
+  - Whether `/prompts/commands` includes global-only, workspace-only, or both depending on caller context
