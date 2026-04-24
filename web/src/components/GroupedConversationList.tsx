@@ -217,8 +217,8 @@ export function GroupedConversationList({
                     justifyContent: 'space-between',
                     padding: '0.5rem 0.75rem',
                     cursor: 'pointer',
-                    backgroundColor: conv.id === activeId ? 'var(--pf-t--global--background--color--primary--default)' : 'transparent',
-                    color: conv.id === activeId ? 'white' : 'inherit',
+                    backgroundColor: conv.id === activeId ? 'var(--pf-t--global--background--color--brand--default)' : 'transparent',
+                    color: conv.id === activeId ? 'var(--pf-t--global--text--color--inverse)' : 'inherit',
                     borderRadius: '4px',
                     margin: '2px 4px',
                   }}

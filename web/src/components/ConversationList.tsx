@@ -52,8 +52,8 @@ export function ConversationList({ conversations, activeId, onSelect, onCreate, 
               justifyContent: 'space-between',
               padding: 'var(--pf-t--global--spacer--sm) var(--pf-t--global--spacer--md)',
               cursor: 'pointer',
-              backgroundColor: conv.id === activeId ? 'var(--pf-t--global--background--color--primary--default)' : 'transparent',
-              color: conv.id === activeId ? 'var(--pf-t--global--text--color--on-brand--default)' : 'inherit',
+              backgroundColor: conv.id === activeId ? 'var(--pf-t--global--background--color--brand--default)' : 'transparent',
+              color: conv.id === activeId ? 'var(--pf-t--global--text--color--inverse)' : 'inherit',
               borderRadius: 'var(--pf-t--global--border--radius--small)',
               margin: '2px 4px',
             }}
@@ -66,7 +66,7 @@ export function ConversationList({ conversations, activeId, onSelect, onCreate, 
               size="sm"
               onClick={(e) => { e.stopPropagation(); onDelete(conv.id); }}
               style={{
-                color: conv.id === activeId ? 'var(--pf-t--global--text--color--on-brand--default)' : 'var(--pf-t--global--icon--color--subtle)',
+                color: conv.id === activeId ? 'var(--pf-t--global--text--color--inverse)' : 'var(--pf-t--global--icon--color--subtle)',
               }}
               aria-label={`Delete ${conv.title || 'conversation'}`}
             >
