@@ -392,6 +392,75 @@ Complete set of user stories for functional testing. Each story is testable via 
 - The spec lists all API endpoints
 - External tools can import the spec for API exploration
 
+### US-12.2: Alice sends a stateless completion via PAT
+- Alice has a PAT with `chat:write` scope
+- She sends `POST /api/v1/openai/v1/chat/completions` with `Authorization: Bearer cpat_...`
+- Request body: `{"model": "anthropic/claude-sonnet-4-20250514", "messages": [{"role": "user", "content": "Hello"}]}`
+- She receives a standard OpenAI ChatCompletion JSON response with the model's reply
+- No conversation is created in the database
+
+### US-12.3: Alice streams a completion via PAT
+- Alice sends the same request with `"stream": true`
+- She receives SSE chunks in OpenAI format (`data: {"id":"...","choices":[...]}\n\n`)
+- The stream ends with `data: [DONE]\n\n`
+- Each chunk contains a `delta.content` field with incremental text
+
+### US-12.4: Alice lists available models via the OpenAI models endpoint
+- Alice sends `GET /api/v1/openai/v1/models` with her PAT
+- She receives an OpenAI-format models list: `{"object": "list", "data": [{"id": "anthropic/claude-sonnet-4-20250514", "object": "model", ...}]}`
+- Only enabled models from configured providers are returned
+
+### US-12.5: Goose connects to chatplatform as a custom provider
+- Alice configures Goose with a custom provider JSON pointing at `https://server/api/v1/openai`
+- She sets `CHATPLATFORM_API_KEY=cpat_...` in her environment
+- Goose sends completions through chatplatform and receives responses
+- Alice can use Goose for coding tasks backed by chatplatform's managed LLM providers
+
+### US-12.6: Unauthenticated request is rejected
+- A client sends `POST /api/v1/openai/v1/chat/completions` without an Authorization header
+- The server returns 401 Unauthorized
+- A client sends the request with an expired or invalid PAT
+- The server returns 401 Unauthorized
+
+### US-12.7: PAT without chat:write scope is rejected
+- Alice has a PAT with only `chat:read` scope
+- She sends `POST /api/v1/openai/v1/chat/completions`
+- The server returns 403 Forbidden (missing `chat:write` scope)
+- `GET /api/v1/openai/v1/models` with `chat:read` succeeds (read-only)
+
+### US-12.8: Alice's budget and pricing policies still apply to stateless completions
+- Alice has a PAT with `chat:write` scope
+- Her organization has configured model pricing and a monthly budget
+- She sends `POST /api/v1/openai/v1/chat/completions`
+- If the requested model has no pricing configured, the server rejects the request
+- If Alice has exceeded her monthly budget, the server rejects the request
+- If the request succeeds, token usage is recorded for reporting and chargeback
+- The stateless endpoint does not bypass the same governance controls used by the conversation API
+
+### US-12.9: Local-mode user sees correct behavior for OpenAI-compatible endpoints
+- Bob runs chatplatform in LOCAL mode with SQLite-backed configuration
+- He sends `GET /api/v1/openai/v1/models`
+- He receives 503 with an explicit message: "OpenAI-compatible endpoint requires STANDARD or SCALED mode"
+- He sends `POST /api/v1/openai/v1/chat/completions`
+- He receives 503 with the same explicit message
+- LOCAL mode behavior is intentional and does not silently degrade
+
+### US-12.10: Unauthenticated and insufficient-scope clients are rejected end-to-end
+- A client sends `POST /api/v1/openai/v1/chat/completions` without a session or bearer token
+- The real server middleware returns 401 Unauthorized
+- A client sends the same request with an invalid or expired bearer token
+- The server returns 401 Unauthorized
+- A client sends the request with a PAT lacking `chat:write`
+- The server returns 403 Forbidden
+- These behaviors are verified through tests that include the real auth middleware path, not just handler-only unit tests
+
+### US-12.11: OpenAI-compatible endpoints appear in the published API spec
+- Carol opens `/api/v1/openapi.json`
+- She sees `/openai/v1/chat/completions` documented in the API spec
+- She sees `/openai/v1/models` documented in the API spec
+- The documented request and response shapes match the implemented endpoint behavior closely enough for client integration
+- External integrators can discover the new API surface without reading source code
+
 ---
 
 ## 13. Agent Blueprints & Installs
