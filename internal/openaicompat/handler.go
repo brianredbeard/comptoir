@@ -3,10 +3,14 @@ package openaicompat
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/mozilla-ai/any-llm-go/providers"
+	"github.com/redhat/chatplatform/internal/auth"
 	"github.com/redhat/chatplatform/internal/chat"
 	"github.com/redhat/chatplatform/internal/platform/llm"
 	"github.com/redhat/chatplatform/pkg/api"
@@ -64,8 +68,59 @@ func (h *Handler) HandleChatCompletions(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	// TODO: provider dispatch, pricing, budget, usage (Task 2)
-	api.WriteError(w, http.StatusNotImplemented, "NOT_IMPLEMENTED", "not yet implemented")
+	ctx := r.Context()
+
+	// User authentication check
+	user := auth.UserFromContext(ctx)
+	if user == nil {
+		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
+		return
+	}
+
+	// Pricing validation
+	if h.usageStore != nil {
+		if err := h.usageStore.ValidatePricing(ctx, params.Model); err != nil {
+			api.WriteError(w, http.StatusFailedDependency, "MODEL_NOT_PRICED", fmt.Sprintf("model %s is not priced", params.Model))
+			return
+		}
+	}
+
+	// Budget check
+	if h.usageStore != nil {
+		exceeded, warning := checkUserBudget(ctx, h.usageStore, user.ID)
+		if exceeded {
+			api.WriteError(w, http.StatusPaymentRequired, "BUDGET_EXCEEDED", "monthly budget exceeded")
+			return
+		}
+		if warning != "" {
+			w.Header().Set("X-Budget-Warning", warning)
+		}
+	}
+
+	// Provider dispatch
+	provider, resolvedModel, err := h.providerGetter.GetProviderForModel(ctx, params.Model)
+	if err != nil {
+		api.WriteError(w, http.StatusBadGateway, "PROVIDER_ERROR", fmt.Sprintf("failed to get provider: %v", err))
+		return
+	}
+
+	// Update params with resolved model
+	params.Model = resolvedModel
+
+	// Non-streaming completion
+	resp, err := provider.Completion(ctx, params)
+	if err != nil {
+		api.WriteError(w, http.StatusBadGateway, "PROVIDER_ERROR", fmt.Sprintf("completion failed: %v", err))
+		return
+	}
+
+	// Record usage
+	if h.usageStore != nil && resp.Usage != nil {
+		recordUsage(ctx, h.usageStore, user.ID, params.Model, resp.Usage.PromptTokens, resp.Usage.CompletionTokens)
+	}
+
+	// Return completion
+	api.WriteJSON(w, http.StatusOK, resp)
 }
 
 // HandleListModels handles GET /openai/v1/models
@@ -74,4 +129,70 @@ func (h *Handler) HandleListModels(w http.ResponseWriter, r *http.Request) {
 		"object": "list",
 		"data":   []interface{}{},
 	})
+}
+
+// checkUserBudget checks if the user has exceeded their monthly budget.
+// Returns (exceeded, warning).
+func checkUserBudget(ctx context.Context, store UsageRecorder, userID uuid.UUID) (exceeded bool, warning string) {
+	// Check for active override first
+	overrideAmount, err := store.GetActiveOverrideAmount(ctx, userID)
+	if err != nil {
+		slog.Warn("failed to check budget override", "user_id", userID, "error", err)
+		// Continue with base budget check on error
+	}
+
+	budget, _, currentSpend, err := store.GetUserBudget(ctx, userID)
+	if err != nil {
+		slog.Warn("failed to check user budget", "user_id", userID, "error", err)
+		return false, ""
+	}
+
+	// Use override if active, else use base budget
+	effectiveBudget := budget
+	if overrideAmount != nil {
+		effectiveBudget = overrideAmount
+	}
+
+	if effectiveBudget == nil {
+		return false, ""
+	}
+	if *effectiveBudget <= 0.0 {
+		return false, ""
+	}
+
+	threshold := currentSpend / *effectiveBudget
+
+	if threshold >= 1.0 {
+		return true, ""
+	}
+	if threshold >= 0.8 {
+		return false, fmt.Sprintf("Approaching monthly budget limit (%.0f%% used)", threshold*100)
+	}
+	return false, ""
+}
+
+// recordUsage records token usage for a stateless completion.
+// Handles provider/model splitting and passes nil for conversation/message IDs.
+func recordUsage(ctx context.Context, store UsageRecorder, userID uuid.UUID, fullModelID string, promptTokens, completionTokens int) {
+	// The model ID may be in different formats:
+	// - "provider_name/model_id" (from our model picker, e.g. "gemini/models/gemini-2.5-flash")
+	// - "models/gemini-2.5-flash" (raw from Gemini API — "models" is NOT a provider name)
+	// - "tinyllama:latest" (raw from ramalama/vLLM — no "/" at all)
+	// Strategy: pass empty provider and the raw model ID; let Record() look up by model_id alone
+	providerName := ""
+	modelID := fullModelID
+
+	// If format is "real_provider/model_id", try splitting
+	parts := strings.SplitN(fullModelID, "/", 2)
+	if len(parts) == 2 && parts[0] != "models" {
+		// First part is a real provider name (not the Gemini "models" prefix)
+		providerName = parts[0]
+		modelID = parts[1]
+	}
+
+	// Record usage with nil workspace, conversation, and message IDs (stateless completions)
+	nilUUID := uuid.Nil
+	if err := store.Record(ctx, userID, nil, providerName, modelID, nilUUID, nilUUID, promptTokens, completionTokens); err != nil {
+		slog.Warn("failed to record usage", "error", err, "provider", providerName, "model", modelID)
+	}
 }
