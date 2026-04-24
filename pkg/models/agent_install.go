@@ -17,7 +17,7 @@ type AgentInstall struct {
 	Status             string          `json:"status" db:"status"`
 	UpdateChannel      string          `json:"update_channel" db:"update_channel"`
 	Overrides          json.RawMessage `json:"overrides,omitempty" db:"overrides"`
-	CreatedBy          uuid.UUID       `json:"created_by" db:"created_by"`
+	CreatedBy          *uuid.UUID      `json:"created_by,omitempty" db:"created_by"`
 	CreatedAt          time.Time       `json:"created_at" db:"created_at"`
 	UpdatedAt          time.Time       `json:"updated_at" db:"updated_at"`
 	// Fields populated via JOIN queries (not in DB)

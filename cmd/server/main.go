@@ -187,7 +187,7 @@ func run(logger *slog.Logger) error {
 
 		ws := &models.Workspace{
 			Name:    displayName + "'s Workspace",
-			OwnerID: userID,
+			OwnerID: &userID,
 		}
 		if err := collabStoreForHook.Create(ctx, ws); err != nil {
 			slog.Warn("auto-create personal workspace failed", "user_id", userID, "error", err)

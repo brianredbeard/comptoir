@@ -50,9 +50,9 @@ func (h *Handler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// OwnerID uses user ID when available, uuid.Nil for service accounts
+	// OwnerID is nil for service accounts (no local user row)
 	if user := auth.UserFromContext(r.Context()); user != nil {
-		ws.OwnerID = user.ID
+		ws.OwnerID = &user.ID
 	}
 
 	if err := h.store.Create(r.Context(), &ws); err != nil {

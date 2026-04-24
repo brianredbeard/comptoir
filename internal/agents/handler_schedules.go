@@ -57,9 +57,9 @@ func (h *Handler) HandleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 		req.Timezone = "UTC"
 	}
 
-	schedCreatorID := uuid.Nil
+	var schedCreatorID *uuid.UUID
 	if user := auth.UserFromContext(r.Context()); user != nil {
-		schedCreatorID = user.ID
+		schedCreatorID = &user.ID
 	}
 
 	schedule := &models.AgentSchedule{

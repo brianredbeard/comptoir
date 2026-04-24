@@ -52,9 +52,9 @@ func (h *Handler) HandleListMembers(w http.ResponseWriter, r *http.Request) {
 			api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "workspace not found")
 			return
 		}
-		if h.userStore != nil {
-			users, _ := h.userStore.GetByIDs(r.Context(), []uuid.UUID{ws.OwnerID})
-			if u, ok := users[ws.OwnerID]; ok {
+		if h.userStore != nil && ws.OwnerID != nil {
+			users, _ := h.userStore.GetByIDs(r.Context(), []uuid.UUID{*ws.OwnerID})
+			if u, ok := users[*ws.OwnerID]; ok {
 				members := []WorkspaceMember{{
 					UserID:      ws.OwnerID.String(),
 					Email:       u.Email,
@@ -87,9 +87,9 @@ func (h *Handler) HandleListMembers(w http.ResponseWriter, r *http.Request) {
 			api.WriteJSON(w, http.StatusOK, map[string]interface{}{"members": []WorkspaceMember{}})
 			return
 		}
-		if h.userStore != nil {
-			users, _ := h.userStore.GetByIDs(r.Context(), []uuid.UUID{ws.OwnerID})
-			if u, ok := users[ws.OwnerID]; ok {
+		if h.userStore != nil && ws.OwnerID != nil {
+			users, _ := h.userStore.GetByIDs(r.Context(), []uuid.UUID{*ws.OwnerID})
+			if u, ok := users[*ws.OwnerID]; ok {
 				members := []WorkspaceMember{{
 					UserID:      ws.OwnerID.String(),
 					Email:       u.Email,

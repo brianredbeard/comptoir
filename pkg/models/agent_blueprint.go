@@ -17,7 +17,7 @@ type AgentBlueprint struct {
 	Status           string     `json:"status" db:"status"`
 	Visibility       string     `json:"visibility" db:"visibility"`
 	CurrentVersionID *uuid.UUID `json:"current_version_id,omitempty" db:"current_version_id"`
-	CreatedBy        uuid.UUID  `json:"created_by" db:"created_by"`
+	CreatedBy        *uuid.UUID `json:"created_by,omitempty" db:"created_by"`
 	CreatedAt        time.Time  `json:"created_at" db:"created_at"`
 	UpdatedAt        time.Time  `json:"updated_at" db:"updated_at"`
 }
@@ -29,7 +29,7 @@ type AgentBlueprintVersion struct {
 	Version     string          `json:"version" db:"version"`
 	Manifest    json.RawMessage `json:"manifest" db:"manifest"`
 	PublishedAt time.Time       `json:"published_at" db:"published_at"`
-	CreatedBy   uuid.UUID       `json:"created_by" db:"created_by"`
+	CreatedBy   *uuid.UUID      `json:"created_by,omitempty" db:"created_by"`
 	CreatedAt   time.Time       `json:"created_at" db:"created_at"`
 }
 

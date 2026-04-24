@@ -20,7 +20,7 @@ type AgentSchedule struct {
 	LastRunAt   *time.Time      `json:"last_run_at,omitempty" db:"last_run_at"`
 	LastRunID   *uuid.UUID      `json:"last_run_id,omitempty" db:"last_run_id"`
 	InputParams json.RawMessage `json:"input_params,omitempty" db:"input_params"`
-	CreatedBy   uuid.UUID       `json:"created_by" db:"created_by"`
+	CreatedBy   *uuid.UUID      `json:"created_by,omitempty" db:"created_by"`
 	CreatedAt   time.Time       `json:"created_at" db:"created_at"`
 	UpdatedAt   time.Time       `json:"updated_at" db:"updated_at"`
 }

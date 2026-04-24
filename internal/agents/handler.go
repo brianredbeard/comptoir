@@ -131,9 +131,9 @@ func (h *Handler) HandleCreateBlueprint(w http.ResponseWriter, r *http.Request) 
 	}
 
 	// Derive creator ID from principal (user ID for users, uuid.Nil for service accounts)
-	creatorID := uuid.Nil
+	var creatorID *uuid.UUID
 	if user := auth.UserFromContext(r.Context()); user != nil {
-		creatorID = user.ID
+		creatorID = &user.ID
 	}
 
 	bp := &models.AgentBlueprint{
@@ -401,9 +401,9 @@ func (h *Handler) HandleCreateVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	versionCreatorID := uuid.Nil
+	var versionCreatorID *uuid.UUID
 	if user := auth.UserFromContext(r.Context()); user != nil {
-		versionCreatorID = user.ID
+		versionCreatorID = &user.ID
 	}
 
 	version := &models.AgentBlueprintVersion{
@@ -515,9 +515,9 @@ func (h *Handler) HandleCreateInstall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	installCreatorID := uuid.Nil
+	var installCreatorID *uuid.UUID
 	if user := auth.UserFromContext(r.Context()); user != nil {
-		installCreatorID = user.ID
+		installCreatorID = &user.ID
 	}
 
 	install := &models.AgentInstall{
