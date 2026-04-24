@@ -386,30 +386,34 @@ func run(logger *slog.Logger) error {
 		// Public auth routes
 		authHandler.RegisterRoutes(r)
 
-		// Protected routes
+		// Protected routes (non-OpenAI)
 		r.Group(func(r chi.Router) {
 			r.Use(authMiddleware)
 			chatHandler.RegisterRoutes(r)
 			msgHandler.RegisterMessageRoutes(r)
 			attHandler.RegisterAttachmentRoutes(r)
-
-			// OpenAI-compatible completions endpoint (STANDARD/SCALED only — requires pricing/budget/usage stores)
-			// Apply OpenAI error rewriter BEFORE registering routes to wrap auth errors
-			r.Group(func(r chi.Router) {
-				r.Use(openaicompat.OpenAIErrorRewriterMiddleware)
-				if rt.DB.Pool != nil {
-					openaiHandler := openaicompat.NewHandler(providerRegistry, modelLister, usageStore)
-					openaiHandler.RegisterRoutes(r)
-				} else {
-					// LOCAL mode: return 503 for OpenAI-compatible endpoints
-					openaicompat.RegisterUnavailableRoutes(r)
-				}
-			})
 			if patHandler != nil {
 				patHandler.RegisterPATRoutes(r)
 			}
+		})
 
-			// MCP server management (STANDARD/SCALED only)
+		// OpenAI-compatible routes with error rewriter BEFORE auth
+		// This ensures auth errors are rewritten to OpenAI format
+		r.Group(func(r chi.Router) {
+			r.Use(openaicompat.OpenAIErrorRewriterMiddleware)
+			r.Use(authMiddleware)
+			if rt.DB.Pool != nil {
+				openaiHandler := openaicompat.NewHandler(providerRegistry, modelLister, usageStore)
+				openaiHandler.RegisterRoutes(r)
+			} else {
+				// LOCAL mode: return 503 for OpenAI-compatible endpoints
+				openaicompat.RegisterUnavailableRoutes(r)
+			}
+		})
+
+		// MCP server management (STANDARD/SCALED only) - protected routes
+		r.Group(func(r chi.Router) {
+			r.Use(authMiddleware)
 			if capabilities.MCPGovernance && rt.DB.Pool != nil {
 				mcpStore := mcpctrl.NewStore(rt.DB.Pool.Pool)
 				mcpConfigStore := admin.NewConfigStore(rt.DB.Pool.Pool)
