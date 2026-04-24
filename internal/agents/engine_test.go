@@ -41,6 +41,11 @@ func TestEngine_StartStop(t *testing.T) {
 
 	store := &Store{pool: mock}
 
+	// Expect orphaned run recovery on startup
+	mock.ExpectExec("UPDATE agent_runs SET status = 'failed'").
+		WithArgs(pgxmock.AnyArg()). // olderThan duration
+		WillReturnResult(pgxmock.NewResult("UPDATE", 0)) // No orphaned runs
+
 	// Expect claims during polling — return empty
 	mock.ExpectQuery("WITH claimed AS").
 		WithArgs(pgxmock.AnyArg()). // limit argument
@@ -75,6 +80,11 @@ func TestEngine_PollingClaimsRuns(t *testing.T) {
 	now := time.Now()
 
 	store := &Store{pool: mock}
+
+	// Expect orphaned run recovery on startup
+	mock.ExpectExec("UPDATE agent_runs SET status = 'failed'").
+		WithArgs(pgxmock.AnyArg()).
+		WillReturnResult(pgxmock.NewResult("UPDATE", 0))
 
 	// First poll: claim 1 run
 	mock.ExpectQuery("WITH claimed AS").
@@ -142,6 +152,11 @@ func TestEngine_SubmitRunWakeup(t *testing.T) {
 	defer mock.Close()
 
 	store := &Store{pool: mock}
+
+	// Expect orphaned run recovery on startup
+	mock.ExpectExec("UPDATE agent_runs SET status = 'failed'").
+		WithArgs(pgxmock.AnyArg()).
+		WillReturnResult(pgxmock.NewResult("UPDATE", 0))
 
 	// Expect immediate claim after SubmitRun (before first poll interval)
 	mock.ExpectQuery("WITH claimed AS").
