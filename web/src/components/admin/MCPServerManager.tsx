@@ -124,14 +124,14 @@ export function MCPServerManager() {
 
   return (
     <div>
-      <div style={{ marginBottom: '1rem' }}>
+      <div style={{ marginBottom: 'var(--pf-t--global--spacer--lg)' }}>
         <Button onClick={() => setIsAdding(!isAdding)}>
           {isAdding ? 'Cancel' : 'Add Server'}
         </Button>
       </div>
 
       {isAdding && (
-        <Form style={{ marginBottom: '1rem', padding: '1rem', border: '1px solid #ddd' }}>
+        <Form style={{ marginBottom: 'var(--pf-t--global--spacer--lg)', padding: 'var(--pf-t--global--spacer--lg)', border: '1px solid var(--pf-t--global--border--color--default)' }}>
           <FormGroup label="Name" isRequired>
             <TextInput value={newServer.name} onChange={(_, val) => setNewServer({ ...newServer, name: val })} />
           </FormGroup>
@@ -168,7 +168,7 @@ export function MCPServerManager() {
                 dataListCells={[
                   <DataListCell key="name">
                     <strong>{server.name}</strong>
-                    {server.description && <div style={{ fontSize: '0.9em', color: '#666' }}>{server.description}</div>}
+                    {server.description && <div style={{ fontSize: '0.9em', color: 'var(--pf-t--global--text--color--subtle)' }}>{server.description}</div>}
                   </DataListCell>,
                   <DataListCell key="endpoint">{server.endpoint_url}</DataListCell>,
                   <DataListCell key="transport">
@@ -193,9 +193,9 @@ export function MCPServerManager() {
             </DataListItemRow>
             <DataListContent aria-label="Tools" isHidden={!expandedServers.has(server.id)}>
               {tools.get(server.id)?.map((tool) => (
-                <div key={tool.tool_name} style={{ padding: '0.5rem', borderBottom: '1px solid #eee' }}>
+                <div key={tool.tool_name} style={{ padding: '0.5rem', borderBottom: '1px solid var(--pf-t--global--border--color--default)' }}>
                   <strong>{tool.tool_name}</strong>
-                  {tool.description && <div style={{ fontSize: '0.9em', color: '#666' }}>{tool.description}</div>}
+                  {tool.description && <div style={{ fontSize: '0.9em', color: 'var(--pf-t--global--text--color--subtle)' }}>{tool.description}</div>}
                 </div>
               )) || <div>No tools cached</div>}
             </DataListContent>
@@ -203,17 +203,17 @@ export function MCPServerManager() {
         ))}
       </DataList>
 
-      {servers.length === 0 && <div style={{ textAlign: 'center', padding: '2rem', color: '#999' }}>No MCP servers configured</div>}
+      {servers.length === 0 && <div style={{ textAlign: 'center', padding: 'var(--pf-t--global--spacer--2xl)', color: 'var(--pf-t--global--text--color--subtle)' }}>No MCP servers configured</div>}
 
-      <div style={{ marginTop: '2rem', padding: '1rem', border: '1px solid #ddd', borderRadius: '4px' }}>
+      <div style={{ marginTop: 'var(--pf-t--global--spacer--2xl)', padding: 'var(--pf-t--global--spacer--lg)', border: '1px solid var(--pf-t--global--border--color--default)', borderRadius: 'var(--pf-t--global--border--radius--small)' }}>
         <h4 style={{ marginBottom: '0.5rem' }}>Allowed Internal Hosts</h4>
-        <p style={{ fontSize: '0.85em', color: '#6a6e73', marginBottom: '0.75rem' }}>
+        <p style={{ fontSize: '0.85em', color: 'var(--pf-t--global--text--color--subtle)', marginBottom: '0.75rem' }}>
           MCP servers on private networks (RFC 1918) are blocked by default. Add hostnames here to allow connections.
         </p>
 
         {envHosts.length > 0 && (
           <div style={{ marginBottom: '0.5rem' }}>
-            <span style={{ fontSize: '0.85em', color: '#6a6e73' }}>From environment: </span>
+            <span style={{ fontSize: '0.85em', color: 'var(--pf-t--global--text--color--subtle)' }}>From environment: </span>
             {envHosts.map(h => <Label key={h} style={{ marginRight: '0.25rem' }}>{h}</Label>)}
           </div>
         )}

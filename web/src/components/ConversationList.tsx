@@ -17,7 +17,7 @@ interface ConversationListProps {
 export function ConversationList({ conversations, activeId, onSelect, onCreate, onDelete }: ConversationListProps) {
   if (conversations.length === 0) {
     return (
-      <div style={{ padding: '1rem' }}>
+      <div style={{ padding: 'var(--pf-t--global--spacer--lg)' }}>
         <EmptyState titleText="No conversations yet" icon={CommentsIcon}>
           <EmptyStateBody>Start a new chat to begin.</EmptyStateBody>
         </EmptyState>
@@ -26,7 +26,7 @@ export function ConversationList({ conversations, activeId, onSelect, onCreate, 
           icon={<PlusCircleIcon />}
           onClick={onCreate}
           isBlock
-          style={{ marginTop: '1rem' }}
+          style={{ marginTop: 'var(--pf-t--global--spacer--lg)' }}
         >
           New Chat
         </Button>
@@ -36,7 +36,7 @@ export function ConversationList({ conversations, activeId, onSelect, onCreate, 
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      <div style={{ padding: '0.5rem' }}>
+      <div style={{ padding: 'var(--pf-t--global--spacer--sm)' }}>
         <Button variant="primary" icon={<PlusCircleIcon />} onClick={onCreate} isBlock size="sm">
           New Chat
         </Button>
@@ -50,29 +50,28 @@ export function ConversationList({ conversations, activeId, onSelect, onCreate, 
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
-              padding: '0.5rem 0.75rem',
+              padding: 'var(--pf-t--global--spacer--sm) var(--pf-t--global--spacer--md)',
               cursor: 'pointer',
               backgroundColor: conv.id === activeId ? 'var(--pf-t--global--background--color--primary--default)' : 'transparent',
-              color: conv.id === activeId ? 'white' : 'inherit',
-              borderRadius: '4px',
+              color: conv.id === activeId ? 'var(--pf-t--global--text--color--on-brand--default)' : 'inherit',
+              borderRadius: 'var(--pf-t--global--border--radius--small)',
               margin: '2px 4px',
             }}
           >
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
               {conv.title || 'Untitled'}
             </span>
-            <button
+            <Button
+              variant="plain"
+              size="sm"
               onClick={(e) => { e.stopPropagation(); onDelete(conv.id); }}
               style={{
-                background: 'none', border: 'none', cursor: 'pointer', padding: '2px',
-                color: conv.id === activeId ? 'rgba(255,255,255,0.7)' : '#6a6e73',
-                visibility: 'visible',
+                color: conv.id === activeId ? 'var(--pf-t--global--text--color--on-brand--default)' : 'var(--pf-t--global--icon--color--subtle)',
               }}
-              title="Delete conversation"
               aria-label={`Delete ${conv.title || 'conversation'}`}
             >
               <TrashIcon />
-            </button>
+            </Button>
           </div>
         ))}
       </div>

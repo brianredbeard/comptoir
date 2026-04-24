@@ -136,7 +136,7 @@ export function CredentialsStep({ providerType, credentials, onChange }: Credent
               onChange={handleFileUpload}
               style={{ padding: '0.5rem 0' }}
             />
-            {filename && <div style={{ marginTop: '0.25rem', fontSize: '0.85rem', color: '#6a6e73' }}>{filename}</div>}
+            {filename && <div style={{ marginTop: 'var(--pf-t--global--spacer--xs)', fontSize: '0.85rem', color: 'var(--pf-t--global--text--color--subtle)' }}>{filename}</div>}
           </FormGroup>
         </>
       )}

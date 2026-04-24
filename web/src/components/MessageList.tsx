@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Label, Button, Checkbox, Tooltip } from '@patternfly/react-core';
-import { UserIcon, RobotIcon, TimesIcon, CopyIcon, BookmarkIcon } from '@patternfly/react-icons';
+import { Label, Button, Checkbox, Tooltip, EmptyState, EmptyStateBody } from '@patternfly/react-core';
+import { UserIcon, RobotIcon, TimesIcon, CopyIcon, BookmarkIcon, CommentsIcon } from '@patternfly/react-icons';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Message, api } from '../api/client';
@@ -27,9 +27,9 @@ export function MessageList({ messages, conversationId, onUpdate, onRefreshUsage
 
   if (messages.length === 0) {
     return (
-      <div style={{ padding: '2rem', textAlign: 'center', color: '#6a6e73' }}>
-        No messages yet. Send a message to start the conversation.
-      </div>
+      <EmptyState titleText="No messages yet" icon={CommentsIcon}>
+        <EmptyStateBody>Send a message to start the conversation.</EmptyStateBody>
+      </EmptyState>
     );
   }
 
@@ -84,8 +84,8 @@ export function MessageList({ messages, conversationId, onUpdate, onRefreshUsage
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', padding: '1rem' }}>
-      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--pf-t--global--spacer--lg)', padding: 'var(--pf-t--global--spacer--lg)' }}>
+      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--pf-t--global--spacer--sm)' }}>
         <Button variant="link" size="sm" onClick={() => setSelectMode(!selectMode)}>
           {selectMode ? 'Cancel' : 'Select'}
         </Button>
@@ -109,11 +109,11 @@ export function MessageList({ messages, conversationId, onUpdate, onRefreshUsage
             key={msg.id}
             style={{
               display: 'flex',
-              gap: '0.75rem',
+              gap: 'var(--pf-t--global--spacer--md)',
               alignItems: 'flex-start',
-              padding: '0.75rem',
-              backgroundColor: msg.role === 'assistant' ? '#f0f0f0' : 'transparent',
-              borderRadius: '8px',
+              padding: 'var(--pf-t--global--spacer--md)',
+              backgroundColor: msg.role === 'assistant' ? 'var(--pf-t--global--background--color--secondary--default)' : 'transparent',
+              borderRadius: 'var(--pf-t--global--border--radius--medium)',
               position: 'relative',
             }}
             onMouseEnter={(e) => {
@@ -138,7 +138,7 @@ export function MessageList({ messages, conversationId, onUpdate, onRefreshUsage
               {roleInfo.text}
             </Label>
             {msg.role === 'assistant' && msg.model_id && (
-              <Label color="grey" style={{ fontSize: '0.75rem', marginLeft: '0.5rem' }}>
+              <Label color="grey" style={{ fontSize: '0.75rem', marginLeft: 'var(--pf-t--global--spacer--sm)' }}>
                 {msg.model_id}
               </Label>
             )}
@@ -183,14 +183,17 @@ export function MessageList({ messages, conversationId, onUpdate, onRefreshUsage
                 style={{
                   display: 'none',
                   position: 'absolute',
-                  top: '0.5rem',
-                  right: '0.5rem',
-                  gap: '0.25rem',
+                  top: 'var(--pf-t--global--spacer--sm)',
+                  right: 'var(--pf-t--global--spacer--sm)',
+                  gap: 'var(--pf-t--global--spacer--xs)',
                   alignItems: 'center',
                 }}
               >
                 <Tooltip content="Copy message">
-                  <button
+                  <Button
+                    variant="plain"
+                    size="sm"
+                    aria-label="Copy message"
                     onClick={async () => {
                       try {
                         const htmlContent = `<div>${msg.content}</div>`;
@@ -205,15 +208,16 @@ export function MessageList({ messages, conversationId, onUpdate, onRefreshUsage
                         addAlert('success', 'Copied to clipboard');
                       }
                     }}
-                    style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '4px', color: '#6a6e73' }}
-                    aria-label="Copy message"
                   >
                     <CopyIcon />
-                  </button>
+                  </Button>
                 </Tooltip>
                 {onSaveAsShortcut && (
                   <Tooltip content="Save as shortcut">
-                    <button
+                    <Button
+                      variant="plain"
+                      size="sm"
+                      aria-label="Save as shortcut"
                       onClick={() => {
                         const name = prompt('Name for this shortcut:');
                         if (name) {
@@ -225,20 +229,19 @@ export function MessageList({ messages, conversationId, onUpdate, onRefreshUsage
                             .catch(() => addAlert('danger', 'Failed to save shortcut'));
                         }
                       }}
-                      style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '4px', color: '#6a6e73' }}
-                      aria-label="Save as shortcut"
                     >
                       <BookmarkIcon />
-                    </button>
+                    </Button>
                   </Tooltip>
                 )}
-                <button
-                  onClick={() => handleDelete(msg.id)}
-                  style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '4px', color: '#6a6e73' }}
+                <Button
+                  variant="plain"
+                  size="sm"
                   aria-label="Delete message"
+                  onClick={() => handleDelete(msg.id)}
                 >
                   <TimesIcon />
-                </button>
+                </Button>
               </div>
             )}
           </div>

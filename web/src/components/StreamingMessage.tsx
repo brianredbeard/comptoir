@@ -1,4 +1,4 @@
-import { Label, Spinner } from '@patternfly/react-core';
+import { Flex, FlexItem, Label, Spinner } from '@patternfly/react-core';
 import { RobotIcon } from '@patternfly/react-icons';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -12,20 +12,21 @@ export function StreamingMessage({ content, isStreaming }: StreamingMessageProps
   if (!content && !isStreaming) return null;
 
   return (
-    <div
+    <Flex
+      gap={{ default: 'gapMd' }}
+      alignItems={{ default: 'alignItemsFlexStart' }}
       style={{
-        display: 'flex',
-        gap: '0.75rem',
-        alignItems: 'flex-start',
-        padding: '0.75rem',
-        backgroundColor: '#f0f0f0',
-        borderRadius: '8px',
+        padding: 'var(--pf-t--global--spacer--md)',
+        backgroundColor: 'var(--pf-t--global--background--color--secondary--default)',
+        borderRadius: 'var(--pf-t--global--border--radius--medium)',
       }}
     >
-      <Label color="green" icon={<RobotIcon />}>
-        AI
-      </Label>
-      <div style={{ flex: 1, lineHeight: 1.6 }}>
+      <FlexItem>
+        <Label color="green" icon={<RobotIcon />}>
+          AI
+        </Label>
+      </FlexItem>
+      <FlexItem grow={{ default: 'grow' }} style={{ lineHeight: 1.6 }}>
         {content ? (
           <Markdown remarkPlugins={[remarkGfm]}>{content}</Markdown>
         ) : (
@@ -34,7 +35,7 @@ export function StreamingMessage({ content, isStreaming }: StreamingMessageProps
         {isStreaming && content && (
           <span style={{ display: 'inline-block', animation: 'blink 1s infinite' }}>|</span>
         )}
-      </div>
-    </div>
+      </FlexItem>
+    </Flex>
   );
 }

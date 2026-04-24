@@ -1,4 +1,6 @@
 import { createContext, useContext, useEffect, useState, ReactNode } from 'react';
+import { Bullseye, EmptyState, EmptyStateBody, EmptyStateHeader, EmptyStateIcon, Alert } from '@patternfly/react-core';
+import { ExclamationCircleIcon } from '@patternfly/react-icons';
 
 export interface Capabilities {
   Conversations: boolean;
@@ -82,11 +84,21 @@ export function CapabilitiesProvider({ children }: { children: ReactNode }) {
   // Show error banner if capabilities failed to load after retries
   if (error && !loading) {
     return (
-      <div style={{ padding: '2rem', textAlign: 'center' }}>
-        <h2>Unable to connect to server</h2>
-        <p>Please check that the server is running and try refreshing the page.</p>
-        <p style={{ color: '#c9190b', fontSize: '0.875rem' }}>{error}</p>
-      </div>
+      <Bullseye>
+        <EmptyState>
+          <EmptyStateHeader
+            titleText="Unable to connect to server"
+            headingLevel="h2"
+            icon={<EmptyStateIcon icon={ExclamationCircleIcon} color="var(--pf-t--global--icon--color--status--danger--default)" />}
+          />
+          <EmptyStateBody>
+            Please check that the server is running and try refreshing the page.
+          </EmptyStateBody>
+          <EmptyStateBody>
+            <Alert variant="danger" isInline isPlain title={error} />
+          </EmptyStateBody>
+        </EmptyState>
+      </Bullseye>
     );
   }
 
