@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -150,4 +151,161 @@ func CreateExecutionFixture(t *testing.T, ctx context.Context, pool *pgxpool.Poo
 		Install:              install,
 		Run:                  run,
 	}
+}
+
+// CreateMultipleRuns creates N pending runs for the given fixture's install.
+// Returns slice of run IDs in creation order.
+func CreateMultipleRuns(t *testing.T, ctx context.Context, pool *pgxpool.Pool, fixture *MCPHarnessFixture, count int) []uuid.UUID {
+	t.Helper()
+
+	store := agents.NewStore(pool)
+	runIDs := make([]uuid.UUID, count)
+
+	for i := 0; i < count; i++ {
+		run := &models.AgentRun{
+			ID:                 uuid.New(),
+			WorkspaceID:        fixture.ConsumerWorkspaceID,
+			InstallID:          &fixture.InstallID,
+			Status:             "pending",
+			TriggerType:        "manual",
+			InitiatedBy:        &fixture.UserID,
+			BillingWorkspaceID: fixture.ConsumerWorkspaceID,
+			EventHistory:       json.RawMessage("[]"),
+		}
+		err := store.CreateRun(ctx, run)
+		require.NoError(t, err, "failed to create run %d", i)
+		runIDs[i] = run.ID
+	}
+
+	return runIDs
+}
+
+// StartTestEngine creates and starts an execution engine with configurable worker count.
+// Uses NoOpExecutor that immediately completes runs for fast deterministic testing.
+// Caller must call engine.Stop() when done (typically via defer).
+func StartTestEngine(t *testing.T, ctx context.Context, pool *pgxpool.Pool, maxWorkers int) *agents.Engine {
+	t.Helper()
+
+	store := agents.NewStore(pool)
+
+	// Create a no-op executor that immediately succeeds
+	executor := &noOpExecutor{store: store}
+
+	cfg := agents.EngineConfig{
+		Store:          store,
+		MaxWorkers:     maxWorkers,
+		PollInterval:   100 * time.Millisecond, // Fast polling for tests
+		ClaimBatchSize: maxWorkers,
+	}
+
+	engine := agents.NewEngineWithExecutor(cfg, executor)
+	engine.Start(ctx)
+
+	return engine
+}
+
+// noOpExecutor is a test executor that immediately completes runs successfully
+type noOpExecutor struct {
+	store *agents.Store
+}
+
+func (e *noOpExecutor) Execute(ctx context.Context, run *models.AgentRun, execCtx *agents.ExecutionContext) error {
+	// Simulate minimal work to allow cancellation tests to catch running state
+	select {
+	case <-ctx.Done():
+		// Context cancelled — fail the run
+		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		e.store.FailRun(bgCtx, run.WorkspaceID, run.ID, ctx.Err().Error())
+		return ctx.Err()
+	case <-time.After(50 * time.Millisecond):
+		// Success — complete the run
+		e.store.CompleteRun(ctx, run.WorkspaceID, run.ID, json.RawMessage("{}"))
+		return nil
+	}
+}
+
+// StartSlowEngine creates and starts an execution engine with a slow executor.
+// The slow executor sleeps for the given duration, respecting cancellation.
+// Useful for testing cancellation and timeout scenarios.
+func StartSlowEngine(t *testing.T, ctx context.Context, pool *pgxpool.Pool, executionDelay time.Duration) *agents.Engine {
+	t.Helper()
+
+	store := agents.NewStore(pool)
+	executor := &slowExecutor{delay: executionDelay, store: store}
+
+	cfg := agents.EngineConfig{
+		Store:          store,
+		MaxWorkers:     2,
+		PollInterval:   100 * time.Millisecond,
+		ClaimBatchSize: 2,
+	}
+
+	engine := agents.NewEngineWithExecutor(cfg, executor)
+	engine.Start(ctx)
+
+	return engine
+}
+
+// slowExecutor is a test executor that sleeps for a configurable duration
+type slowExecutor struct {
+	delay time.Duration
+	store *agents.Store
+}
+
+func (e *slowExecutor) Execute(ctx context.Context, run *models.AgentRun, execCtx *agents.ExecutionContext) error {
+	select {
+	case <-ctx.Done():
+		// Context cancelled — fail the run
+		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		e.store.FailRun(bgCtx, run.WorkspaceID, run.ID, ctx.Err().Error())
+		return ctx.Err()
+	case <-time.After(e.delay):
+		// Success — complete the run
+		e.store.CompleteRun(ctx, run.WorkspaceID, run.ID, json.RawMessage("{}"))
+		return nil
+	}
+}
+
+// StartEngineWithTimeout creates an engine with configurable timeout and execution delay.
+// The engine will fail runs that exceed the timeout duration.
+// executionDelay should be > timeout to trigger timeout behavior.
+func StartEngineWithTimeout(t *testing.T, ctx context.Context, pool *pgxpool.Pool, timeout, executionDelay time.Duration) *agents.Engine {
+	t.Helper()
+
+	store := agents.NewStore(pool)
+	baseExecutor := &slowExecutor{delay: executionDelay, store: store}
+	executor := &timeoutExecutor{
+		inner:   baseExecutor,
+		timeout: timeout,
+		store:   store,
+	}
+
+	cfg := agents.EngineConfig{
+		Store:          store,
+		MaxWorkers:     2,
+		PollInterval:   100 * time.Millisecond,
+		ClaimBatchSize: 2,
+	}
+
+	engine := agents.NewEngineWithExecutor(cfg, executor)
+	engine.Start(ctx)
+
+	return engine
+}
+
+// timeoutExecutor wraps an executor with configurable timeout
+type timeoutExecutor struct {
+	inner   agents.Executor
+	timeout time.Duration
+	store   *agents.Store
+}
+
+func (e *timeoutExecutor) Execute(ctx context.Context, run *models.AgentRun, execCtx *agents.ExecutionContext) error {
+	timeoutCtx, cancel := context.WithTimeout(ctx, e.timeout)
+	defer cancel()
+	err := e.inner.Execute(timeoutCtx, run, execCtx)
+	// If timeout, the inner executor already called FailRun via context cancellation path
+	return err
 }

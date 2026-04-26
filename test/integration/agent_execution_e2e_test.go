@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redhat/chatplatform/internal/admin"
 	"github.com/redhat/chatplatform/internal/agents"
+	"github.com/redhat/chatplatform/internal/audit"
 	"github.com/redhat/chatplatform/internal/mcp"
 	"github.com/redhat/chatplatform/internal/mcpctrl"
 	"github.com/redhat/chatplatform/internal/platform/llm"
@@ -43,6 +44,10 @@ func startTestEngine(t *testing.T, ctx context.Context, pool *pgxpool.Pool) (*ag
 	checker, err := rebac.NewClient(cfg.SpiceDBEndpoint, cfg.SpiceDBToken, cfg.SpiceDBInsecure)
 	require.NoError(t, err, "failed to create SpiceDB client for engine")
 
+	// Create audit logger for test engine
+	auditStore := audit.NewStore(pool)
+	auditLogger := audit.NewLogger(auditStore, 1000)
+
 	engine := agents.NewEngine(agents.EngineConfig{
 		Store:            agentStore,
 		MCPStore:         mcpStore,
@@ -50,7 +55,7 @@ func startTestEngine(t *testing.T, ctx context.Context, pool *pgxpool.Pool) (*ag
 		SessionFactory:   sessionFactory,
 		ModelStore:       modelStore,
 		Checker:          checker,
-		AuditLogger:      nil,
+		AuditLogger:      auditLogger,
 		MaxWorkers:       2,
 		PollInterval:     1 * time.Second,
 		ClaimBatchSize:   5,
