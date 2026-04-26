@@ -2,7 +2,6 @@ package aigateway
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"github.com/google/uuid"
@@ -11,18 +10,6 @@ import (
 	"github.com/redhat/chatplatform/internal/usage"
 	"github.com/redhat/chatplatform/pkg/aigateway/core"
 )
-
-// Mock ProviderGetter for router tests
-type mockProviderGetter struct {
-	provider     providers.Provider
-	providerName string
-	model        string
-	err          error
-}
-
-func (m *mockProviderGetter) GetProviderForModel(_ context.Context, _ string) (providers.Provider, string, string, error) {
-	return m.provider, m.providerName, m.model, m.err
-}
 
 // Mock Provider for executor tests
 type mockProvider struct {
@@ -41,47 +28,6 @@ func (m *mockProvider) CompletionStream(_ context.Context, _ providers.Completio
 	close(chunks)
 	close(errs)
 	return chunks, errs
-}
-
-// Test: ProviderRouter returns correct RouteDecision
-func TestProviderRouter_Route(t *testing.T) {
-	mockProv := &mockProvider{name: "test-provider"}
-	getter := &mockProviderGetter{
-		provider:     mockProv,
-		providerName: "gemini",
-		model:        "models/gemini-2.5-flash",
-	}
-
-	router := NewProviderRouter(getter)
-	decision, err := router.Route(context.Background(), "gemini/models/gemini-2.5-flash")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	if decision.ProviderName != "gemini" {
-		t.Errorf("expected provider gemini, got %q", decision.ProviderName)
-	}
-	if decision.ResolvedModel != "models/gemini-2.5-flash" {
-		t.Errorf("expected model models/gemini-2.5-flash, got %q", decision.ResolvedModel)
-	}
-	if decision.Executor == nil {
-		t.Fatal("expected executor, got nil")
-	}
-}
-
-// Test: ProviderRouter propagates getter errors
-func TestProviderRouter_RouteError(t *testing.T) {
-	getterErr := errors.New("provider not found")
-	getter := &mockProviderGetter{err: getterErr}
-
-	router := NewProviderRouter(getter)
-	_, err := router.Route(context.Background(), "missing/model")
-	if err == nil {
-		t.Fatal("expected error, got nil")
-	}
-	if err.Error() != getterErr.Error() {
-		t.Errorf("expected error %v, got %v", getterErr, err)
-	}
 }
 
 // Test: ProviderExecutor delegates Completion

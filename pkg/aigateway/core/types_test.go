@@ -153,3 +153,130 @@ func TestSentinelErrors_Wrapping(t *testing.T) {
 		t.Error("errors.Join should preserve errors.Is matching")
 	}
 }
+
+func TestSplitModelID(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		provider string
+		model    string
+	}{
+		{
+			name:     "gemini with internal slashes",
+			input:    "gemini/models/gemini-2.5-flash",
+			provider: "gemini",
+			model:    "models/gemini-2.5-flash",
+		},
+		{
+			name:     "openai simple",
+			input:    "openai/gpt-4o",
+			provider: "openai",
+			model:    "gpt-4o",
+		},
+		{
+			name:     "unqualified model",
+			input:    "gpt-4",
+			provider: "",
+			model:    "gpt-4",
+		},
+		{
+			name:     "empty string",
+			input:    "",
+			provider: "",
+			model:    "",
+		},
+		{
+			name:     "multiple slashes",
+			input:    "a/b/c/d",
+			provider: "a",
+			model:    "b/c/d",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			provider, model := SplitModelID(tt.input)
+			if provider != tt.provider {
+				t.Errorf("provider: expected %q, got %q", tt.provider, provider)
+			}
+			if model != tt.model {
+				t.Errorf("model: expected %q, got %q", tt.model, model)
+			}
+		})
+	}
+}
+
+func TestDeployment_Fields(t *testing.T) {
+	deployment := Deployment{
+		ID:                 uuid.New(),
+		ProviderName:       "gemini",
+		ProviderType:       "gemini",
+		ModelID:            "models/gemini-2.5-flash",
+		DisplayName:        "Gemini 2.5 Flash",
+		Enabled:            true,
+		CostPerInputToken:  0.00001,
+		CostPerOutputToken: 0.00003,
+		SupportsTools:      true,
+	}
+
+	if deployment.ID == uuid.Nil {
+		t.Error("expected non-nil ID")
+	}
+	if deployment.ProviderName != "gemini" {
+		t.Errorf("expected gemini, got %q", deployment.ProviderName)
+	}
+	if deployment.ModelID != "models/gemini-2.5-flash" {
+		t.Errorf("expected models/gemini-2.5-flash, got %q", deployment.ModelID)
+	}
+	if !deployment.Enabled {
+		t.Error("expected Enabled to be true")
+	}
+	if !deployment.SupportsTools {
+		t.Error("expected SupportsTools to be true")
+	}
+}
+
+func TestRouteRequest_Fields(t *testing.T) {
+	workspaceID := uuid.New()
+	req := RouteRequest{
+		Principal: Principal{
+			ID:          uuid.New(),
+			SubjectType: SubjectTypeUser,
+			AuthMethod:  AuthMethodSession,
+		},
+		WorkspaceID: &workspaceID,
+		Model:       "gemini/models/gemini-2.5-flash",
+	}
+
+	if req.Principal.ID == uuid.Nil {
+		t.Error("expected non-nil Principal.ID")
+	}
+	if req.WorkspaceID == nil {
+		t.Error("expected non-nil WorkspaceID")
+	}
+	if *req.WorkspaceID != workspaceID {
+		t.Errorf("WorkspaceID mismatch")
+	}
+	if req.Model != "gemini/models/gemini-2.5-flash" {
+		t.Errorf("expected model, got %q", req.Model)
+	}
+}
+
+func TestRouteRequest_NilWorkspaceID(t *testing.T) {
+	req := RouteRequest{
+		Principal: Principal{
+			ID:          uuid.New(),
+			SubjectType: SubjectTypeServiceAccount,
+			AuthMethod:  AuthMethodClientCredential,
+		},
+		WorkspaceID: nil,
+		Model:       "openai/gpt-4o",
+	}
+
+	if req.WorkspaceID != nil {
+		t.Errorf("expected nil WorkspaceID, got %v", req.WorkspaceID)
+	}
+	if req.Principal.SubjectType != SubjectTypeServiceAccount {
+		t.Errorf("expected service_account, got %v", req.Principal.SubjectType)
+	}
+}

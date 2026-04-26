@@ -108,9 +108,14 @@ func (rt *Runtime) Execute(ctx context.Context, principal core.Principal, worksp
 	}
 
 	// Route
-	decision, err := rt.router.Route(ctx, params.Model)
+	routeReq := &core.RouteRequest{
+		Principal:   principal,
+		WorkspaceID: workspaceID,
+		Model:       params.Model,
+	}
+	decision, err := rt.router.Route(ctx, routeReq)
 	if err != nil {
-		return nil, fmt.Errorf("route: %w", core.ErrRouteNotFound)
+		return nil, fmt.Errorf("route: %w", err)
 	}
 
 	// Post-route policy
@@ -204,9 +209,14 @@ func (rt *Runtime) ExecuteStream(ctx context.Context, principal core.Principal, 
 	}
 
 	// Route
-	decision, err := rt.router.Route(ctx, params.Model)
+	routeReq := &core.RouteRequest{
+		Principal:   principal,
+		WorkspaceID: workspaceID,
+		Model:       params.Model,
+	}
+	decision, err := rt.router.Route(ctx, routeReq)
 	if err != nil {
-		return nil, fmt.Errorf("route: %w", core.ErrRouteNotFound)
+		return nil, fmt.Errorf("route: %w", err)
 	}
 
 	// Post-route policy

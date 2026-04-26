@@ -27,7 +27,7 @@ type mockRouter struct {
 	err      error
 }
 
-func (m *mockRouter) Route(_ context.Context, _ string) (*runtime.RouteDecision, error) {
+func (m *mockRouter) Route(_ context.Context, _ *core.RouteRequest) (*runtime.RouteDecision, error) {
 	return m.decision, m.err
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -50,11 +51,15 @@ func (m *mockBudgetChecker) CheckBudget(_ context.Context, _ core.Principal) (co
 }
 
 type mockRouter struct {
-	decision *RouteDecision
-	err      error
+	decision    *RouteDecision
+	err         error
+	capturedReq *core.RouteRequest
 }
 
-func (m *mockRouter) Route(_ context.Context, _ string) (*RouteDecision, error) {
+func (m *mockRouter) Route(_ context.Context, req *core.RouteRequest) (*RouteDecision, error) {
+	if m.capturedReq != nil {
+		*m.capturedReq = *req
+	}
 	return m.decision, m.err
 }
 
@@ -218,9 +223,9 @@ func TestExecute_BudgetWarning(t *testing.T) {
 	}
 }
 
-// Test: Router failure
+// Test: Router failure (error preserved, not replaced with sentinel)
 func TestExecute_RouterFailure(t *testing.T) {
-	routeErr := errors.New("no provider found")
+	routeErr := fmt.Errorf("no provider found: %w", core.ErrRouteNotFound)
 	rt := New(
 		WithRouter(&mockRouter{err: routeErr}),
 	)
@@ -231,6 +236,9 @@ func TestExecute_RouterFailure(t *testing.T) {
 	}
 	if !errors.Is(err, core.ErrRouteNotFound) {
 		t.Errorf("expected ErrRouteNotFound, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "no provider found") {
+		t.Errorf("expected original error message, got %q", err.Error())
 	}
 }
 
@@ -985,6 +993,59 @@ func TestExecute_FullPipelineCheckerError(t *testing.T) {
 	}
 	if !errors.Is(err, checkerErr) {
 		t.Errorf("expected wrapped checker error, got %v", err)
+	}
+}
+
+// Test: RouteRequest fields flow through to router
+func TestExecute_RouteRequestFieldsFlowThrough(t *testing.T) {
+	executor := &mockExecutor{completion: &providers.ChatCompletion{ID: "test"}}
+	decision := &RouteDecision{Executor: executor, ResolvedModel: "test", ProviderName: "test"}
+
+	capturedReq := &core.RouteRequest{}
+	rt := New(
+		WithRouter(&mockRouter{decision: decision, capturedReq: capturedReq}),
+	)
+
+	principal := testPrincipal()
+	workspaceID := uuid.New()
+	params := testParams()
+	params.Model = "gemini/models/gemini-2.5-flash"
+
+	_, err := rt.Execute(context.Background(), principal, &workspaceID, params)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if capturedReq.Principal.ID != principal.ID {
+		t.Errorf("Principal.ID mismatch: expected %s, got %s", principal.ID, capturedReq.Principal.ID)
+	}
+	if capturedReq.WorkspaceID == nil {
+		t.Fatal("expected non-nil WorkspaceID")
+	}
+	if *capturedReq.WorkspaceID != workspaceID {
+		t.Errorf("WorkspaceID mismatch: expected %s, got %s", workspaceID, *capturedReq.WorkspaceID)
+	}
+	if capturedReq.Model != "gemini/models/gemini-2.5-flash" {
+		t.Errorf("Model mismatch: expected gemini/models/gemini-2.5-flash, got %q", capturedReq.Model)
+	}
+}
+
+// Test: Router error is preserved (not replaced with sentinel)
+func TestExecute_RouterErrorPreserved(t *testing.T) {
+	routerErr := fmt.Errorf("no candidates for model openai/gpt-4o: %w", core.ErrRouteNotFound)
+	rt := New(
+		WithRouter(&mockRouter{err: routerErr}),
+	)
+
+	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams())
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+	if !errors.Is(err, core.ErrRouteNotFound) {
+		t.Errorf("expected ErrRouteNotFound to be matchable, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "no candidates for model openai/gpt-4o") {
+		t.Errorf("expected router's detailed error message, got %q", err.Error())
 	}
 }
 

@@ -53,3 +53,37 @@ type ModelInfo struct {
 	Name     string // display name
 	Provider string // provider name
 }
+
+// Deployment represents a specific model served by a specific provider.
+// Maps to provider_models table rows and SpiceDB model_deployment resources.
+type Deployment struct {
+	ID                 uuid.UUID // provider_models.id — maps to SpiceDB model_deployment resource
+	ProviderName       string    // provider name (from model_providers.name)
+	ProviderType       string    // provider type (from model_providers.type)
+	ModelID            string    // upstream model name (e.g., "models/gemini-2.5-flash"), NOT composite provider/model format
+	DisplayName        string    // display name for UI
+	Enabled            bool      // is_enabled flag
+	CostPerInputToken  float64   // cost per input token
+	CostPerOutputToken float64   // cost per output token
+	SupportsTools      bool      // supports tool/function calling
+}
+
+// RouteRequest carries routing context through the Router interface.
+// Includes identity fields so routers can delegate authorization filtering.
+type RouteRequest struct {
+	Principal   Principal  // authenticated principal
+	WorkspaceID *uuid.UUID // workspace context (nil for stateless)
+	Model       string     // logical model in provider/model format
+}
+
+// SplitModelID parses a composite model ID into provider and model parts.
+// Splits on the FIRST slash only (Gemini IDs contain internal slashes).
+// Returns ("", model) for unqualified IDs.
+func SplitModelID(modelID string) (provider, model string) {
+	for i := 0; i < len(modelID); i++ {
+		if modelID[i] == '/' {
+			return modelID[:i], modelID[i+1:]
+		}
+	}
+	return "", modelID
+}

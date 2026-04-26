@@ -21,7 +21,7 @@ type BudgetChecker interface {
 type Router interface {
 	// Route selects an executor for the given model.
 	// Returns a RouteDecision containing the executor, resolved model, and provider name.
-	Route(ctx context.Context, model string) (*RouteDecision, error)
+	Route(ctx context.Context, req *core.RouteRequest) (*RouteDecision, error)
 }
 
 // Executor executes completion requests against a provider.
@@ -54,11 +54,7 @@ type RouteDecision struct {
 	Executor      Executor // the provider executor to use
 	ResolvedModel string   // the model ID as the provider sees it
 	ProviderName  string   // the provider name for usage recording
-
-	// Extensible fields for future phases (AGW-R10, AGW-R11):
-	// DeploymentID     string
-	// RoutingMetadata  map[string]string
-	// FallbackState    *FallbackState
+	DeploymentID  string   // provider_models.id UUID string — stable deployment identifier
 }
 
 // ExecuteResult contains the result of a non-streaming completion.

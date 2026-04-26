@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 
@@ -14,7 +15,11 @@ import (
 	"github.com/mozilla-ai/any-llm-go/providers/gemini"
 	"github.com/mozilla-ai/any-llm-go/providers/openai"
 	"github.com/redhat/chatplatform/internal/platform/vault"
+	"github.com/redhat/chatplatform/pkg/aigateway/core"
 )
+
+// ErrUnqualifiedModel indicates a model ID without a provider prefix was passed.
+var ErrUnqualifiedModel = errors.New("unqualified model ID")
 
 // ProviderRegistry manages lazy-loaded any-llm-go provider instances
 type ProviderRegistry struct {
@@ -37,29 +42,16 @@ func NewRegistry(pool *pgxpool.Pool, vaultReader VaultReader) *ProviderRegistry 
 }
 
 // GetProviderForModel retrieves or creates a provider for a model ID (format: "provider/model").
-// Falls back to the first enabled provider if modelID has no provider prefix (e.g., "default").
+// Returns an error for unqualified model IDs (no provider prefix).
 // Returns (provider, providerName, resolvedModel, error).
 func (r *ProviderRegistry) GetProviderForModel(ctx context.Context, modelID string) (providers.Provider, string, string, error) {
 	if r.pool == nil {
 		return nil, "", "", fmt.Errorf("no LLM providers configured — add a provider in Admin settings")
 	}
 
-	providerName, model := splitModelID(modelID)
+	providerName, model := core.SplitModelID(modelID)
 	if providerName == "" {
-		// No provider prefix — try to resolve from first enabled provider+model in DB
-		var resolvedProviderName, resolvedModelID string
-		err := r.pool.QueryRow(ctx, `
-			SELECT mp.name, pm.model_id
-			FROM provider_models pm
-			JOIN model_providers mp ON pm.provider_id = mp.id
-			WHERE pm.is_enabled = true AND mp.is_enabled = true
-			ORDER BY mp.name, pm.model_id LIMIT 1
-		`).Scan(&resolvedProviderName, &resolvedModelID)
-		if err != nil {
-			return nil, "", "", fmt.Errorf("no enabled provider found for model %q: %w", modelID, err)
-		}
-		providerName = resolvedProviderName
-		model = resolvedModelID
+		return nil, "", "", fmt.Errorf("unqualified model ID %q — expected \"provider/model\": %w", modelID, ErrUnqualifiedModel)
 	}
 
 	provider, err := r.GetProvider(ctx, providerName)
@@ -138,16 +130,6 @@ func (r *ProviderRegistry) getCredentials(vaultPath string, encryptedCreds []byt
 // InvalidateProvider removes a provider from the cache
 func (r *ProviderRegistry) InvalidateProvider(providerName string) {
 	r.providers.Delete(providerName)
-}
-
-// splitModelID parses "provider/model" into its parts
-func splitModelID(modelID string) (provider, model string) {
-	for i := 0; i < len(modelID); i++ {
-		if modelID[i] == '/' {
-			return modelID[:i], modelID[i+1:]
-		}
-	}
-	return "", modelID
 }
 
 // TestProviderCredentials validates credentials by calling ListModels (method on registry for interface satisfaction)

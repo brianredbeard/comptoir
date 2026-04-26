@@ -39,6 +39,7 @@ import (
 	"github.com/redhat/chatplatform/internal/platform/runtime"
 	"github.com/redhat/chatplatform/internal/platform/vault"
 	"github.com/redhat/chatplatform/pkg/aigateway/policy"
+	gwRouter "github.com/redhat/chatplatform/pkg/aigateway/router"
 	gwRuntime "github.com/redhat/chatplatform/pkg/aigateway/runtime"
 	"github.com/redhat/chatplatform/internal/prompts"
 	appRebac "github.com/redhat/chatplatform/internal/rebac"
@@ -382,6 +383,13 @@ func run(logger *slog.Logger) error {
 			}
 		})
 
+		// Bootstrap gateway resource tuples (model, provider, model_deployment) for ReBAC authorization
+		if rt.AuthzChecker != nil && rt.DB.Pool != nil {
+			if err := aigateway.EnsureGatewayTuples(ctx, rt.AuthzChecker, rt.DB.Pool.Pool); err != nil {
+				slog.Error("failed to bootstrap gateway tuples — ReBAC authorization will fail or fail-open", "error", err)
+			}
+		}
+
 		// OpenAI-compatible routes with error rewriter BEFORE auth
 		// This ensures auth errors are rewritten to OpenAI format
 		r.Group(func(r chi.Router) {
@@ -389,12 +397,22 @@ func run(logger *slog.Logger) error {
 			r.Use(authMiddleware)
 			if rt.DB.Pool != nil {
 				// Create runtime adapters
-				var gwRouter gwRuntime.Router
+				var modelRouter gwRuntime.Router
 				var gwBudgetChecker gwRuntime.BudgetChecker
 				var gwUsageRecorder gwRuntime.UsageRecorder
 				var gwCatalog gwRuntime.Catalog
-				if providerRegistry != nil {
-					gwRouter = aigateway.NewProviderRouter(providerRegistry)
+				if providerRegistry != nil && rt.DB.Pool != nil {
+					deploymentSource := aigateway.NewDBDeploymentSource(rt.DB.Pool.Pool)
+					executorFactory := aigateway.NewRegistryExecutorFactory(providerRegistry)
+					var authFilter gwRouter.AuthorizationFilter
+					if rt.AuthzChecker != nil {
+						authFilter = aigateway.NewReBACSAuthFilter(rt.AuthzChecker, false)
+					}
+					modelRouter = gwRouter.New(
+						gwRouter.WithDeploymentSource(deploymentSource),
+						gwRouter.WithAuthorizationFilter(authFilter),
+						gwRouter.WithExecutorFactory(executorFactory),
+					)
 				}
 				if usageStore != nil {
 					adapter := aigateway.NewUsageAdapter(usageStore)
@@ -423,7 +441,7 @@ func run(logger *slog.Logger) error {
 
 				// Create gateway runtime
 				gatewayRuntime := gwRuntime.New(
-					gwRuntime.WithRouter(gwRouter),
+					gwRuntime.WithRouter(modelRouter),
 					gwRuntime.WithBudgetChecker(gwBudgetChecker),
 					gwRuntime.WithUsageRecorder(gwUsageRecorder),
 					gwRuntime.WithCatalog(gwCatalog),
