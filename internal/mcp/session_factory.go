@@ -48,7 +48,7 @@ func (t *headerInjectingTransport) RoundTrip(req *http.Request) (*http.Response,
 
 // CreateSession creates a per-user MCP client session with OIDC token forwarding
 func (sf *SessionFactory) CreateSession(ctx context.Context, serverDef *models.MCPServerDefinition, userAccessToken string) (*SessionAdapter, error) {
-	if serverDef.EndpointURL == "" {
+	if serverDef.EndpointURL == nil || *serverDef.EndpointURL == "" {
 		return nil, fmt.Errorf("server has no endpoint URL")
 	}
 
@@ -59,8 +59,8 @@ func (sf *SessionFactory) CreateSession(ctx context.Context, serverDef *models.M
 	}
 
 	// Load server-level API key from Vault if configured
-	if serverDef.VaultPath != "" && sf.vault != nil {
-		secrets, err := sf.vault.GetSecret(serverDef.VaultPath)
+	if serverDef.VaultPath != nil && *serverDef.VaultPath != "" && sf.vault != nil {
+		secrets, err := sf.vault.GetSecret(*serverDef.VaultPath)
 		if err == nil && secrets != nil {
 			if apiKey, ok := secrets["api_key"].(string); ok && apiKey != "" {
 				headers.Set("X-API-Key", apiKey)
@@ -77,13 +77,16 @@ func (sf *SessionFactory) CreateSession(ctx context.Context, serverDef *models.M
 		Timeout: 40 * time.Second, // Overall request timeout (10s connect + 30s tool call)
 	}
 
+	// Get endpoint URL
+	endpointURL := *serverDef.EndpointURL
+
 	// Select transport based on server definition
 	var transport sdkmcp.Transport
 	switch serverDef.Transport {
 	case "sse":
 		// Legacy SSE transport (MCP spec 2024-11-05)
 		// Auto-append /sse if the URL doesn't already end with it
-		sseEndpoint := strings.TrimRight(serverDef.EndpointURL, "/")
+		sseEndpoint := strings.TrimRight(endpointURL, "/")
 		if !strings.HasSuffix(sseEndpoint, "/sse") {
 			sseEndpoint += "/sse"
 		}
@@ -94,7 +97,7 @@ func (sf *SessionFactory) CreateSession(ctx context.Context, serverDef *models.M
 	default:
 		// Streamable HTTP transport (MCP spec 2025-03-26+)
 		transport = &sdkmcp.StreamableClientTransport{
-			Endpoint:   serverDef.EndpointURL,
+			Endpoint:   endpointURL,
 			HTTPClient: httpClient,
 			MaxRetries: 2,
 		}

@@ -316,6 +316,698 @@ func (m *mockAuditLogger) Log(ctx context.Context, event *AuditEvent) {
 	m.events = append(m.events, event)
 }
 
+func TestStreamWithToolLoop_FragmentedToolCallName(t *testing.T) {
+	// Test that tool call name arriving in fragments is assembled correctly
+	ctx := context.Background()
+
+	// Create a streaming provider that sends tool call in fragments
+	provider := &fragmentedMockProvider{
+		chunks: []providers.ChatCompletionChunk{
+			// Chunk 1: ID and partial name
+			{
+				Model: "test-model",
+				Choices: []providers.ChunkChoice{
+					{
+						Delta: providers.ChunkDelta{
+							ToolCalls: []providers.ToolCall{
+								{
+									ID:   "call_789",
+									Type: "function",
+									Function: providers.FunctionCall{
+										Name: "get_wea", // Partial name
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			// Chunk 2: Rest of name (same ID, name continues)
+			{
+				Choices: []providers.ChunkChoice{
+					{
+						Delta: providers.ChunkDelta{
+							ToolCalls: []providers.ToolCall{
+								{
+									ID: "call_789",
+									Function: providers.FunctionCall{
+										Name: "ther", // Name continues
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			// Chunk 3: Complete arguments (same ID)
+			{
+				Choices: []providers.ChunkChoice{
+					{
+						Delta: providers.ChunkDelta{
+							ToolCalls: []providers.ToolCall{
+								{
+									ID: "call_789",
+									Function: providers.FunctionCall{
+										Arguments: `{"city":"Paris"}`,
+									},
+								},
+							},
+						},
+						FinishReason: providers.FinishReasonToolCalls,
+					},
+				},
+			},
+			// Chunk 4: Final text response after tool call
+			{
+				Model: "test-model",
+				Choices: []providers.ChunkChoice{
+					{Delta: providers.ChunkDelta{Content: "Weather result"}},
+				},
+			},
+			// Chunk 5: Usage
+			{
+				Model: "test-model",
+				Usage: &providers.Usage{PromptTokens: 20, CompletionTokens: 10, TotalTokens: 30},
+			},
+		},
+		finalResponses: []providers.ChatCompletion{
+			{
+				Model: "test-model",
+				Choices: []providers.Choice{
+					{Message: providers.Message{Content: "The weather in Paris is 18°C"}},
+				},
+			},
+		},
+	}
+
+	mockSession := &mockMCPSessionToolLoop{
+		results: map[string]string{
+			"get_weather": `18°C, cloudy`,
+		},
+	}
+
+	serverID := uuid.New()
+	routing := map[string]mcpctrl.ToolRouting{
+		"get_weather": {
+			ServerID:   serverID,
+			ToolName:   "get_weather",
+			ServerName: "Weather API",
+		},
+	}
+
+	serverDefs := map[uuid.UUID]interface{}{
+		serverID: &MockServerDef{ID: serverID, Name: "Weather API"},
+	}
+
+	mockFactory := &mockSessionFactoryToolLoop{session: mockSession}
+	sse := &mockSSEWriter{}
+	checker := &mockCheckerTool{allowed: true}
+
+	params := StreamWithToolLoopParams{
+		Provider:        provider,
+		Params:          providers.CompletionParams{Model: "test-model", Messages: []providers.Message{}},
+		SSE:             sse,
+		SessionFactory:  mockFactory,
+		ToolRouting:     routing,
+		ServerDefs:      serverDefs,
+		MaxIterations:   10,
+		MaxToolTokens:   4000,
+		Checker:         checker,
+		UserID:          uuid.New(),
+	}
+
+	content, _, _, err := StreamWithToolLoop(ctx, params)
+	require.NoError(t, err)
+	assert.Contains(t, content, "18°C")
+
+	// Should have assembled the fragmented tool call into one invocation
+	assert.Len(t, sse.toolCalls, 1)
+	assert.Equal(t, "get_weather", sse.toolCalls[0]["name"])
+	assert.Len(t, sse.toolResults, 1)
+}
+
+func TestStreamWithToolLoop_FragmentedArguments(t *testing.T) {
+	// Test that tool call arguments arriving in fragments are concatenated correctly
+	ctx := context.Background()
+
+	provider := &fragmentedMockProvider{
+		chunks: []providers.ChatCompletionChunk{
+			// Chunk 1: ID and name
+			{
+				Choices: []providers.ChunkChoice{
+					{
+						Delta: providers.ChunkDelta{
+							ToolCalls: []providers.ToolCall{
+								{
+									ID:   "call_abc",
+									Type: "function",
+									Function: providers.FunctionCall{
+										Name: "echo_text",
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			// Chunk 2: First part of arguments (same ID)
+			{
+				Choices: []providers.ChunkChoice{
+					{
+						Delta: providers.ChunkDelta{
+							ToolCalls: []providers.ToolCall{
+								{
+									ID: "call_abc",
+									Function: providers.FunctionCall{
+										Arguments: `{"te`,
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			// Chunk 3: Middle part of arguments (same ID)
+			{
+				Choices: []providers.ChunkChoice{
+					{
+						Delta: providers.ChunkDelta{
+							ToolCalls: []providers.ToolCall{
+								{
+									ID: "call_abc",
+									Function: providers.FunctionCall{
+										Arguments: `xt":"hel`,
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			// Chunk 4: Final part of arguments (same ID)
+			{
+				Choices: []providers.ChunkChoice{
+					{
+						Delta: providers.ChunkDelta{
+							ToolCalls: []providers.ToolCall{
+								{
+									ID: "call_abc",
+									Function: providers.FunctionCall{
+										Arguments: `lo"}`,
+									},
+								},
+							},
+						},
+						FinishReason: providers.FinishReasonToolCalls,
+					},
+				},
+			},
+			// Final response
+			{
+				Model: "test-model",
+				Choices: []providers.ChunkChoice{
+					{Delta: providers.ChunkDelta{Content: "Done"}},
+				},
+			},
+		},
+		finalResponses: []providers.ChatCompletion{
+			{
+				Model: "test-model",
+				Choices: []providers.Choice{
+					{Message: providers.Message{Content: "Echo complete"}},
+				},
+			},
+		},
+	}
+
+	mockSession := &mockMCPSessionToolLoop{
+		results: map[string]string{
+			"echo_text": `hello`,
+		},
+	}
+
+	serverID := uuid.New()
+	routing := map[string]mcpctrl.ToolRouting{
+		"echo_text": {
+			ServerID: serverID,
+			ToolName: "echo_text",
+		},
+	}
+
+	serverDefs := map[uuid.UUID]interface{}{
+		serverID: &MockServerDef{ID: serverID},
+	}
+
+	mockFactory := &mockSessionFactoryToolLoop{session: mockSession}
+	sse := &mockSSEWriter{}
+	checker := &mockCheckerTool{allowed: true}
+
+	params := StreamWithToolLoopParams{
+		Provider:        provider,
+		Params:          providers.CompletionParams{Model: "test-model", Messages: []providers.Message{}},
+		SSE:             sse,
+		SessionFactory:  mockFactory,
+		ToolRouting:     routing,
+		ServerDefs:      serverDefs,
+		MaxIterations:   10,
+		MaxToolTokens:   4000,
+		Checker:         checker,
+		UserID:          uuid.New(),
+	}
+
+	_, _, _, err := StreamWithToolLoop(ctx, params)
+	require.NoError(t, err)
+
+	// Should have assembled fragmented arguments correctly
+	assert.Len(t, sse.toolCalls, 1)
+	assert.Equal(t, "echo_text", sse.toolCalls[0]["name"])
+	// Arguments should be complete JSON after assembly
+	assert.Equal(t, `{"text":"hello"}`, sse.toolCalls[0]["arguments"])
+}
+
+func TestStreamWithToolLoop_InterleavedToolCalls(t *testing.T) {
+	// Test multiple tool calls with interleaved deltas
+	ctx := context.Background()
+
+	provider := &fragmentedMockProvider{
+		chunks: []providers.ChatCompletionChunk{
+			// Chunk 1: Start both tool calls
+			{
+				Choices: []providers.ChunkChoice{
+					{
+						Delta: providers.ChunkDelta{
+							ToolCalls: []providers.ToolCall{
+								{
+									ID:   "call_001",
+									Type: "function",
+									Function: providers.FunctionCall{
+										Name: "tool_a",
+									},
+								},
+								{
+									ID:   "call_002",
+									Type: "function",
+									Function: providers.FunctionCall{
+										Name: "tool_b",
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			// Chunk 2: Arguments for tool_a
+			{
+				Choices: []providers.ChunkChoice{
+					{
+						Delta: providers.ChunkDelta{
+							ToolCalls: []providers.ToolCall{
+								{
+									ID: "call_001",
+									Function: providers.FunctionCall{
+										Arguments: `{"x":1}`,
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			// Chunk 3: Arguments for tool_b
+			{
+				Choices: []providers.ChunkChoice{
+					{
+						Delta: providers.ChunkDelta{
+							ToolCalls: []providers.ToolCall{
+								{
+									ID: "call_002",
+									Function: providers.FunctionCall{
+										Arguments: `{"y":2}`,
+									},
+								},
+							},
+						},
+						FinishReason: providers.FinishReasonToolCalls,
+					},
+				},
+			},
+			// Final response
+			{
+				Model: "test-model",
+				Choices: []providers.ChunkChoice{
+					{Delta: providers.ChunkDelta{Content: "Both tools executed"}},
+				},
+			},
+		},
+		finalResponses: []providers.ChatCompletion{
+			{
+				Model: "test-model",
+				Choices: []providers.Choice{
+					{Message: providers.Message{Content: "Complete"}},
+				},
+			},
+		},
+	}
+
+	mockSession := &mockMCPSessionToolLoop{
+		results: map[string]string{
+			"tool_a": `result_a`,
+			"tool_b": `result_b`,
+		},
+	}
+
+	serverID := uuid.New()
+	routing := map[string]mcpctrl.ToolRouting{
+		"tool_a": {ServerID: serverID, ToolName: "tool_a"},
+		"tool_b": {ServerID: serverID, ToolName: "tool_b"},
+	}
+
+	serverDefs := map[uuid.UUID]interface{}{
+		serverID: &MockServerDef{ID: serverID},
+	}
+
+	mockFactory := &mockSessionFactoryToolLoop{session: mockSession}
+	sse := &mockSSEWriter{}
+	checker := &mockCheckerTool{allowed: true}
+
+	params := StreamWithToolLoopParams{
+		Provider:        provider,
+		Params:          providers.CompletionParams{Model: "test-model", Messages: []providers.Message{}},
+		SSE:             sse,
+		SessionFactory:  mockFactory,
+		ToolRouting:     routing,
+		ServerDefs:      serverDefs,
+		MaxIterations:   10,
+		MaxToolTokens:   4000,
+		Checker:         checker,
+		UserID:          uuid.New(),
+	}
+
+	_, _, _, err := StreamWithToolLoop(ctx, params)
+	require.NoError(t, err)
+
+	// Should have invoked both tools correctly
+	assert.Len(t, sse.toolCalls, 2)
+	assert.Len(t, sse.toolResults, 2)
+
+	// Verify both tool calls have correct data
+	names := []string{sse.toolCalls[0]["name"].(string), sse.toolCalls[1]["name"].(string)}
+	assert.Contains(t, names, "tool_a")
+	assert.Contains(t, names, "tool_b")
+}
+
+// fragmentedMockProvider for testing fragmented streaming
+type fragmentedMockProvider struct {
+	chunks         []providers.ChatCompletionChunk
+	finalResponses []providers.ChatCompletion
+	chunkIndex     int
+	respIndex      int
+}
+
+func (f *fragmentedMockProvider) Name() string {
+	return "fragmented-mock"
+}
+
+func (f *fragmentedMockProvider) Completion(ctx context.Context, params providers.CompletionParams) (*providers.ChatCompletion, error) {
+	if f.respIndex >= len(f.finalResponses) {
+		return &providers.ChatCompletion{}, nil
+	}
+	resp := f.finalResponses[f.respIndex]
+	f.respIndex++
+	return &resp, nil
+}
+
+func (f *fragmentedMockProvider) CompletionStream(ctx context.Context, params providers.CompletionParams) (<-chan providers.ChatCompletionChunk, <-chan error) {
+	chunkChan := make(chan providers.ChatCompletionChunk, 20)
+	errChan := make(chan error, 1)
+
+	go func() {
+		defer close(chunkChan)
+		defer close(errChan)
+
+		// First call: send fragmented tool-call chunks
+		// Subsequent calls: send final response chunks
+		if f.chunkIndex == 0 {
+			// Send all predefined chunks (tool calls)
+			for _, chunk := range f.chunks {
+				chunkChan <- chunk
+			}
+			f.chunkIndex++
+		} else {
+			// Send final response after tool execution
+			if f.respIndex < len(f.finalResponses) {
+				resp := f.finalResponses[f.respIndex]
+				f.respIndex++
+
+				// Convert response to chunks
+				if len(resp.Choices) > 0 {
+					content := resp.Choices[0].Message.Content
+					if strContent, ok := content.(string); ok {
+						chunkChan <- providers.ChatCompletionChunk{
+							Model: resp.Model,
+							Choices: []providers.ChunkChoice{
+								{Delta: providers.ChunkDelta{Content: strContent}},
+							},
+						}
+					}
+				}
+
+				// Send usage
+				if resp.Usage != nil {
+					chunkChan <- providers.ChatCompletionChunk{
+						Model: resp.Model,
+						Usage: resp.Usage,
+					}
+				}
+			}
+		}
+
+		errChan <- nil
+	}()
+
+	return chunkChan, errChan
+}
+
+func TestStreamWithToolLoop_ContinuationWithoutID(t *testing.T) {
+	// Test that continuation chunks without an ID are merged correctly
+	// (common in OpenAI-compatible streaming where only first chunk has ID)
+	ctx := context.Background()
+
+	provider := &fragmentedMockProvider{
+		chunks: []providers.ChatCompletionChunk{
+			// Chunk 1: ID, type, and partial name
+			{
+				Choices: []providers.ChunkChoice{
+					{
+						Delta: providers.ChunkDelta{
+							ToolCalls: []providers.ToolCall{
+								{
+									ID:   "call_xyz",
+									Type: "function",
+									Function: providers.FunctionCall{
+										Name: "echo_",
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			// Chunk 2: Continuation of name WITHOUT ID
+			{
+				Choices: []providers.ChunkChoice{
+					{
+						Delta: providers.ChunkDelta{
+							ToolCalls: []providers.ToolCall{
+								{
+									Function: providers.FunctionCall{
+										Name: "text",
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			// Chunk 3: Arguments WITHOUT ID
+			{
+				Choices: []providers.ChunkChoice{
+					{
+						Delta: providers.ChunkDelta{
+							ToolCalls: []providers.ToolCall{
+								{
+									Function: providers.FunctionCall{
+										Arguments: `{"input":"test"}`,
+									},
+								},
+							},
+						},
+						FinishReason: providers.FinishReasonToolCalls,
+					},
+				},
+			},
+			// Final response
+			{
+				Model: "test-model",
+				Choices: []providers.ChunkChoice{
+					{Delta: providers.ChunkDelta{Content: "Result"}},
+				},
+			},
+		},
+		finalResponses: []providers.ChatCompletion{
+			{
+				Model: "test-model",
+				Choices: []providers.Choice{
+					{Message: providers.Message{Content: "Done"}},
+				},
+			},
+		},
+	}
+
+	mockSession := &mockMCPSessionToolLoop{
+		results: map[string]string{
+			"echo_text": `test`,
+		},
+	}
+
+	serverID := uuid.New()
+	routing := map[string]mcpctrl.ToolRouting{
+		"echo_text": {ServerID: serverID, ToolName: "echo_text"},
+	}
+
+	serverDefs := map[uuid.UUID]interface{}{
+		serverID: &MockServerDef{ID: serverID},
+	}
+
+	mockFactory := &mockSessionFactoryToolLoop{session: mockSession}
+	sse := &mockSSEWriter{}
+	checker := &mockCheckerTool{allowed: true}
+
+	params := StreamWithToolLoopParams{
+		Provider:        provider,
+		Params:          providers.CompletionParams{Model: "test-model", Messages: []providers.Message{}},
+		SSE:             sse,
+		SessionFactory:  mockFactory,
+		ToolRouting:     routing,
+		ServerDefs:      serverDefs,
+		MaxIterations:   10,
+		MaxToolTokens:   4000,
+		Checker:         checker,
+		UserID:          uuid.New(),
+	}
+
+	_, _, _, err := StreamWithToolLoop(ctx, params)
+	require.NoError(t, err)
+
+	// Should have assembled the continuation chunks correctly
+	assert.Len(t, sse.toolCalls, 1)
+	assert.Equal(t, "echo_text", sse.toolCalls[0]["name"], "tool name should be fully assembled from chunks with and without ID")
+	assert.Equal(t, `{"input":"test"}`, sse.toolCalls[0]["arguments"], "arguments should be assembled from ID-less chunk")
+}
+
+func TestStreamWithToolLoop_PermissionDeniedAudit(t *testing.T) {
+	// Test that permission-denied tool attempts emit audit events
+	ctx := context.Background()
+
+	provider := &mockProvider{
+		responses: []providers.ChatCompletion{
+			{
+				Model: "test-model",
+				Choices: []providers.Choice{
+					{
+						Message: providers.Message{
+							ToolCalls: []providers.ToolCall{
+								{
+									ID:   "call_denied",
+									Type: "function",
+									Function: providers.FunctionCall{
+										Name:      "denied_tool",
+										Arguments: `{"param":"value"}`,
+									},
+								},
+							},
+						},
+						FinishReason: providers.FinishReasonToolCalls,
+					},
+				},
+			},
+			{
+				Model: "test-model",
+				Choices: []providers.Choice{
+					{Message: providers.Message{Content: "Tool was denied"}},
+				},
+				Usage: &providers.Usage{PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15},
+			},
+		},
+	}
+
+	mockSession := &mockMCPSessionToolLoop{results: map[string]string{}}
+	mockFactory := &mockSessionFactoryToolLoop{session: mockSession}
+	sse := &mockSSEWriter{}
+
+	// Checker denies access
+	checker := &mockCheckerTool{allowed: false}
+
+	serverID := uuid.New()
+	routing := map[string]mcpctrl.ToolRouting{
+		"denied_tool": {
+			ServerID:   serverID,
+			ToolName:   "denied_tool",
+			ServerName: "Denied Server",
+		},
+	}
+
+	serverDefs := map[uuid.UUID]interface{}{
+		serverID: &MockServerDef{ID: serverID, Name: "Denied Server"},
+	}
+
+	mockAudit := &mockAuditLogger{}
+	userID := uuid.New()
+
+	params := StreamWithToolLoopParams{
+		Provider:        provider,
+		Params:          providers.CompletionParams{Model: "test-model", Messages: []providers.Message{}},
+		SSE:             sse,
+		SessionFactory:  mockFactory,
+		ToolRouting:     routing,
+		ServerDefs:      serverDefs,
+		MaxIterations:   10,
+		MaxToolTokens:   4000,
+		Checker:         checker,
+		UserID:          userID,
+		AuditLog:        mockAudit,
+		SubjectType:     "user",
+		SubjectID:       userID.String(),
+	}
+
+	content, _, _, err := StreamWithToolLoop(ctx, params)
+	require.NoError(t, err)
+	assert.Contains(t, content, "denied")
+
+	// Should have one denied tool attempt
+	assert.Len(t, sse.toolResults, 1)
+	assert.Equal(t, "Error: permission denied", sse.toolResults[0]["content"])
+
+	// Should have logged one audit event for the denied attempt
+	assert.Len(t, mockAudit.events, 1, "should have one audit event for denied attempt")
+
+	auditEvent := mockAudit.events[0]
+	assert.Equal(t, "mcp.tool_call", auditEvent.Action)
+	assert.Equal(t, "mcp_server", auditEvent.ResourceType)
+	assert.Equal(t, serverID.String(), auditEvent.ResourceID)
+	assert.Equal(t, "user", auditEvent.ActorType)
+	assert.Equal(t, userID.String(), auditEvent.ActorID)
+
+	// Verify detail contains denial information
+	detail, ok := auditEvent.Detail.(map[string]interface{})
+	require.True(t, ok, "audit event detail should be a map")
+	assert.Equal(t, serverID.String(), detail["server_id"])
+	assert.Equal(t, "Denied Server", detail["server_name"])
+	assert.Equal(t, "denied_tool", detail["tool_name"])
+	assert.Equal(t, false, detail["success"])
+	assert.Equal(t, true, detail["permission_denied"])
+}
+
 func TestStreamWithToolLoop_UsesPrincipalSubjectType(t *testing.T) {
 	ctx := context.Background()
 

@@ -412,7 +412,7 @@ func (s *Store) FailOrphanedRuns(ctx context.Context, olderThan time.Duration) (
 		    error_message = 'server restarted — run was orphaned',
 		    event_history = event_history || to_jsonb(array[json_build_object('status', 'failed', 'timestamp', to_char(NOW(), 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), 'detail', 'server restarted — run was orphaned')])
 		WHERE status = 'running'
-		  AND started_at < NOW() - ($1 || ' seconds')::interval
+		  AND started_at < NOW() - make_interval(secs => $1)
 	`, int(olderThan.Seconds()))
 
 	if err != nil {

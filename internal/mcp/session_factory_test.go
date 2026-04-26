@@ -66,10 +66,11 @@ func TestSessionFactory_CreateSession(t *testing.T) {
 	serverDef := &models.MCPServerDefinition{
 		ID:          uuid.New(),
 		Name:        "Test MCP Server",
-		EndpointURL: mockServer.URL,
+		EndpointURL: models.StringPtr(mockServer.URL),
 		Transport:   "streamable_http",
-		VaultPath:   "secret/data/mcp/test-server",
+		VaultPath:   models.StringPtr("secret/data/mcp/test-server"),
 		Status:      "active",
+		Scope:       "global",
 	}
 
 	userToken := "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.test-token"
@@ -113,9 +114,10 @@ func TestSessionFactory_CreateSession_NoVaultPath(t *testing.T) {
 	serverDef := &models.MCPServerDefinition{
 		ID:          uuid.New(),
 		Name:        "Test Server No Vault",
-		EndpointURL: mockServer.URL,
+		EndpointURL: models.StringPtr(mockServer.URL),
 		Transport:   "streamable_http",
 		Status:      "active",
+		Scope:       "global",
 	}
 
 	userToken := "test-token"
@@ -136,6 +138,7 @@ func TestSessionFactory_CreateSession_NoEndpoint(t *testing.T) {
 		Name:      "No Endpoint",
 		Transport: "streamable_http",
 		Status:    "active",
+		Scope:     "global",
 	}
 
 	ctx := context.Background()

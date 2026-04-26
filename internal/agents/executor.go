@@ -97,7 +97,12 @@ func (e *LLMExecutor) Execute(ctx context.Context, run *models.AgentRun, execCtx
 	// Create session factory adapter
 	factoryAdapter := &runSessionFactoryAdapter{factory: e.sessionFactory}
 
-	// Determine actor for audit
+	// Determine initiating user for auth and audit
+	// MCP tool authorization requires a user principal — the SpiceDB invoke permission
+	// resolves through workspace->use_tools which requires user/service_account subjects.
+	// If run.InitiatedBy is nil (scheduled/headless runs), the tool loop's SpiceDB check
+	// will fail when a tool call is attempted, returning "Error: permission denied" as a
+	// tool result. This allows non-tool runs in MCP-enabled workspaces to still work.
 	userID := uuid.Nil
 	if run.InitiatedBy != nil {
 		userID = *run.InitiatedBy
@@ -109,7 +114,9 @@ func (e *LLMExecutor) Execute(ctx context.Context, run *models.AgentRun, execCtx
 		auditLog = &auditLoggerAdapter{logger: e.auditLogger}
 	}
 
-	// Call tool loop with workspace-scoped auth
+	// Call tool loop with user-scoped auth
+	// The initiating user is checked against mcp_server:invoke via the
+	// workspace->use_tools SpiceDB chain (user must have tool_user on the workspace).
 	loopParams := mcpPkg.StreamWithToolLoopParams{
 		Provider: provider,
 		Params: providers.CompletionParams{
@@ -127,8 +134,8 @@ func (e *LLMExecutor) Execute(ctx context.Context, run *models.AgentRun, execCtx
 		Checker:         e.checker,
 		UserID:          userID,
 		AuditLog:        auditLog,
-		SubjectType:     "workspace", // Workspace-scoped execution principal
-		SubjectID:       run.WorkspaceID.String(),
+		SubjectType:     "user",
+		SubjectID:       userID.String(),
 	}
 
 	content, model, usage, err := mcpPkg.StreamWithToolLoop(ctx, loopParams)
