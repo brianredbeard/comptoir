@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { Button, Label, Modal, ModalBody, ModalFooter, ModalHeader, Switch, TextInput } from '@patternfly/react-core';
 import { ChevronDownIcon, ChevronRightIcon } from '@patternfly/react-icons';
 import { adminApi, type Provider, type ProviderModel } from '../../api/admin';
@@ -185,8 +185,8 @@ export function ProviderList(): React.JSX.Element {
             const isExpanded = expandedProviders.has(p.id);
             const models = expandedProviders.get(p.id) || [];
             return (
-              <>
-                <tr key={p.id} style={{ borderBottom: '1px solid var(--pf-t--global--border--color--default)' }}>
+              <Fragment key={p.id}>
+                <tr style={{ borderBottom: '1px solid var(--pf-t--global--border--color--default)' }}>
                   <td style={{ padding: '0.5rem', cursor: 'pointer' }} onClick={() => handleExpandProvider(p.id)}>
                     {isExpanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
                   </td>
@@ -295,7 +295,7 @@ export function ProviderList(): React.JSX.Element {
                     </td>
                   </tr>
                 )}
-              </>
+              </Fragment>
             );
           })}
           {providers.length === 0 && (
