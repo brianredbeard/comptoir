@@ -437,14 +437,6 @@ Complete set of user stories for functional testing. Each story is testable via 
 - If the request succeeds, token usage is recorded for reporting and chargeback
 - The stateless endpoint does not bypass the same governance controls used by the conversation API
 
-### US-12.9: Local-mode user sees correct behavior for OpenAI-compatible endpoints
-- Bob runs chatplatform in LOCAL mode with SQLite-backed configuration
-- He sends `GET /api/v1/openai/v1/models`
-- He receives 503 with an explicit message: "OpenAI-compatible endpoint requires STANDARD or SCALED mode"
-- He sends `POST /api/v1/openai/v1/chat/completions`
-- He receives 503 with the same explicit message
-- LOCAL mode behavior is intentional and does not silently degrade
-
 ### US-12.10: Unauthenticated and insufficient-scope clients are rejected end-to-end
 - A client sends `POST /api/v1/openai/v1/chat/completions` without a session or bearer token
 - The real server middleware returns 401 Unauthorized
@@ -554,6 +546,61 @@ Complete set of user stories for functional testing. Each story is testable via 
 - Alice triggers a manual run
 - Audit evidence exists for the run mutation path and execution-side tool/provider activity that the system is designed to emit
 - An operator can reconstruct what happened from persisted records
+
+### US-15.1: Alice runs an automation that must call a workspace MCP tool before finishing
+- Alice installs an automation whose instructions require a tool result
+- The run invokes a real MCP tool assigned to her workspace
+- The run completes successfully after one or more tool turns
+
+### US-15.2: Alice can inspect ordered tool-call and tool-result events after execution
+- A multi-turn tool-assisted run completes
+- The run's event history shows `tool_call` and `tool_result` events in the order they occurred
+- Each event contains enough structured data for debugging
+
+### US-15.3: Bob sees permission denial instead of unauthorized tool execution
+- Bob runs an automation in a workspace without tool permission for a target MCP server
+- The tool loop receives a permission denial result
+- The run remains safe and observable
+
+### US-15.4: A tool-assisted run can perform more than one tool turn
+- The automation requires at least two LLM/tool iterations
+- The persisted event history shows multiple tool cycles
+- The final completion reflects the later tool outputs, not just the first turn
+
+### US-15.5: Tool-call audit evidence identifies the workspace principal
+- An automated run uses MCP tools
+- Persisted audit events attribute the tool invocation to the initiating user principal
+- Operators can connect run history and MCP audit history
+
+---
+
+## 16. Workspace Execution Reliability
+
+### US-16.1: Alice triggers several runs and the engine respects worker-pool bounds
+- Multiple runnable installs are triggered at once
+- The engine claims only as many runs as it can dispatch safely
+- No claimed run is stranded without execution ownership
+- All runs eventually reach terminal states (completed, failed, or cancelled)
+
+### US-16.2: Alice cancels a long-running run and sees it stop cleanly
+- A run enters active execution
+- Alice cancels it while it is in flight
+- The final run state is `cancelled`
+- No later failure/completion transition corrupts the state
+
+### US-16.3: Bob sees a slow run fail with timeout rather than hanging forever
+- A run exceeds the execution timeout budget (5 minutes default)
+- The engine transitions it to `failed`
+- The stored error message explains the timeout
+
+### US-16.4: An interrupted server recovers orphaned running runs on restart
+- The process stops after marking runs `running`
+- On restart, the engine fails stale orphaned runs (older than 10 minutes)
+- Operators are not left with indefinite `running` rows
+
+### US-16.5: Alice can reason about run outcomes under contention
+- Under concurrent execution load, completed, failed, and cancelled runs all end in durable, mutually consistent states
+- No duplicate completion or invalid terminal transitions occur
 
 ---
 

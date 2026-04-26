@@ -295,15 +295,32 @@ At least one model provider must be configured and enabled in the `model_provide
 
 ### Running Execution Tests
 
+**Recommended:** Use the Makefile target, which automatically sources environment variables from `.env.dev`:
+
 ```bash
-# All execution E2E tests (requires provider)
-go test -tags=integration ./test/integration/ -run TestAgentExecutionE2E -v -timeout 120s
+make test-execution
+```
 
-# Fixture preflight only (no provider needed)
-go test -tags=integration ./test/integration/ -run TestExecutionFixturePreflight -v
+The `.env.dev` file in the repository root contains all required variables pre-configured for the dev environment (berstuk.lan services).
 
-# Invalid context test (no provider needed — tests failure paths)
-go test -tags=integration ./test/integration/ -run TestAgentExecutionE2E_InvalidContextFails -v
+**Two-tier test classification:**
+
+- **DB-backed tests** (`TestExecutionFixturePreflight`, `TestAgentExecutionE2E_InvalidContextFails`): Always runnable when dev infrastructure (PostgreSQL, SpiceDB) is available. No LLM provider needed.
+- **Provider-backed tests** (`TestAgentExecutionE2E_Success`, `TestAgentExecutionE2E_ConsumerWorkspaceAttribution`): Require a configured LLM provider with API key and at least one enabled model in the database. These tests skip gracefully when provider credentials are absent.
+
+**Manual execution** (requires explicit environment variable export):
+
+```bash
+# Export all variables from .env.dev (shell-safe approach)
+set -a
+source .env.dev
+set +a
+
+# All execution E2E tests
+go test -tags=integration ./test/integration/ -run 'TestExecutionFixture|TestAgentExecutionE2E' -v -timeout 120s
+
+# DB-backed tests only (no provider needed)
+go test -tags=integration ./test/integration/ -run 'TestExecutionFixturePreflight|TestAgentExecutionE2E_InvalidContextFails' -v
 ```
 
 ### CI Gating
@@ -313,3 +330,91 @@ Tests that require a real provider (`TestAgentExecutionE2E_Success`, `TestAgentE
 ### Cost and Latency
 
 Each provider-dependent test executes one LLM call with a short deterministic prompt. Expected latency: 5–30 seconds per test depending on provider. Token usage is minimal (~100 input tokens, ~50 output tokens per run).
+
+---
+
+## MCP Tool-Loop Verification (Integration Tests)
+
+The workspace execution engine has integration tests that verify multi-turn MCP tool-call behavior with ordered event history. These tests use an in-process deterministic MCP server.
+
+### MCP Test Harness
+
+The harness (`test/integration/fixtures/mcp_test_server.go`) starts an in-process MCP server using the Go SDK's `StreamableHTTPHandler` on an auto-allocated port. It provides two deterministic tools:
+
+- **`echo_text(input)`** — echoes input with a `MCP_ECHO_VERIFIED` marker
+- **`next_step(step)`** — returns step-specific output for multi-turn orchestration
+
+The harness also creates DB records (`mcp_server_definitions`, `mcp_workspace_servers`, `mcp_tool_cache`) and SpiceDB relations (`mcp_server:workspace`, `workspace:tool_user`) for the test workspace.
+
+### Two-Tier Test Classification
+
+- **Harness preflight** (`TestMCPHarnessPreflight`): Always runnable with DB + SpiceDB. Validates MCP server lifecycle, tool routing, and SpiceDB permission chain. No provider needed.
+- **Provider-gated execution** (`TestMCPExecution_*`): Requires a tool-capable model with API key. Tests single-turn, multi-turn, and permission-denied scenarios against real LLM tool calling.
+
+### Running MCP Tests
+
+```bash
+make test-execution
+```
+
+The `test-execution` target includes both execution E2E and MCP tool-loop tests.
+
+### Prerequisites
+
+- All execution verification prerequisites (DB, SpiceDB, `.env.dev`)
+- For provider-gated tests: a provider API key (`GEMINI_API_KEY`, `OPENAI_API_KEY`, or `ANTHROPIC_API_KEY`) for a model that supports function calling (tool use)
+
+---
+
+## Reliability Verification (Integration Tests)
+
+The execution engine has stress-oriented integration tests that verify timeout, cancellation, recovery, and bounded-concurrency correctness under realistic load. These tests use deterministic slow fixtures with timing-tolerant polling assertions against real engine/DB infrastructure.
+
+### Test Coverage
+
+Four reliability scenarios verify engine behavior under adverse timing conditions:
+
+- **Bounded concurrency** (`TestExecutionReliability_BoundedConcurrency`): Creates 10 pending runs with only 3 workers. Verifies all runs reach terminal states without stranding, and worker-pool limits are respected.
+- **Cancellation** (`TestExecutionReliability_CancelInFlight`): Starts a slow run, waits for "running" state, calls `CancelRun`, asserts final state is "cancelled" with no later transitions.
+- **Timeout** (`TestExecutionReliability_Timeout`): Uses a 1-second timeout with a 3-second executor delay. Verifies run fails with timeout error message rather than hanging.
+- **Orphaned-run recovery** (`TestExecutionReliability_RecoverOrphanedRuns`): Creates stale "running" row (15 minutes old), starts fresh engine, verifies startup recovery marks it as "failed" with orphaned message.
+
+### Running Reliability Tests
+
+```bash
+# Run all reliability tests
+go test -tags=integration ./test/integration/ -run TestExecutionReliability -v
+
+# Run specific scenario
+go test -tags=integration ./test/integration/ -run TestExecutionReliability_BoundedConcurrency -v
+```
+
+### Expected Duration and CI Cost
+
+- **Wall-clock time:** 3–5 minutes total for all four scenarios (bounded polling windows, short timeouts)
+- **CI cost:** Moderate — similar to MCP tool-loop verification
+- **Flakiness mitigation:** Tests poll for durable state (event history, run status) rather than inspecting goroutine timing
+
+### CI Gating
+
+Include reliability tests in CI alongside execution E2E and MCP tests:
+
+```bash
+make test-execution  # Includes bounded-concurrency, cancellation, timeout, orphaned-run recovery
+```
+
+### When to Run Locally vs CI
+
+- **Locally:** Run before merging changes to `internal/agents/engine.go`, `executor.go`, `worker_pool.go`, or `store_runs.go`
+- **CI:** Automatically on all PRs touching execution engine or tests
+
+### Prerequisites
+
+Same as execution verification: PostgreSQL, SpiceDB, `.env.dev`.
+
+### Deferred Follow-On Work
+
+This plan does not address two hardening items from prior MCP work:
+
+1. **Fragmented MCP tool-call streaming assembly** (`tool_loop.go` merge-by-index/id behavior) — separate protocol-hardening follow-on. Complete before treating MCP-based reliability failures as actionable engine timing regressions.
+2. **Audit logging for permission-denied MCP tool attempts** — separate audit-completeness follow-on. Not verified by reliability tests.
