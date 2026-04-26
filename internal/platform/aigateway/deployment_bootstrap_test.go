@@ -104,7 +104,7 @@ func TestEnsureGatewayTuples_BootstrapsAllResources(t *testing.T) {
 	if len(modelIDs) != 2 {
 		t.Fatalf("expected 2 model IDs, got %d", len(modelIDs))
 	}
-	expected := map[string]bool{"openai/gpt-4o": true, "gemini/models/gemini-2.5-flash": true}
+	expected := map[string]bool{"openai/gpt-4o": true, "gemini/models/gemini-2_5-flash": true}
 	for _, id := range modelIDs {
 		if !expected[id] {
 			t.Errorf("unexpected model resource ID: %q", id)

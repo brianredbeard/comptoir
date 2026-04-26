@@ -54,7 +54,7 @@ definition mcp_server {
 
 definition model {
     relation admin: user | service_account | team#member
-    relation user_access: user | service_account | team#member
+    relation user_access: user | user:* | service_account | team#member
     permission manage = admin
     permission use = manage + user_access
 }
@@ -81,7 +81,7 @@ definition model_deployment {
     relation workspace: workspace
     relation provider: provider
     relation admin: user | service_account | team#member
-    relation user_access: user | service_account | team#member
+    relation user_access: user | user:* | service_account | team#member
     permission manage = workspace->manage + admin
     permission use = manage + user_access + workspace->gateway_invoker
 }
@@ -89,7 +89,7 @@ definition model_deployment {
 definition provider {
     relation workspace: workspace
     relation admin: user | service_account | team#member
-    relation user_access: user | service_account | team#member
+    relation user_access: user | user:* | service_account | team#member
     permission manage = workspace->manage + admin
     permission use = manage + user_access + workspace->gateway_invoker
 }

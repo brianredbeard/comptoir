@@ -4,9 +4,28 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"github.com/redhat/chatplatform/internal/rebac"
 )
+
+// sanitizeSpiceDBID replaces characters not allowed in SpiceDB ObjectId.
+// SpiceDB allows: a-zA-Z0-9/_|\-=+ and *
+// Common offenders: dots (version numbers), colons (OCI tags), spaces (display names used as provider names).
+func sanitizeSpiceDBID(id string) string {
+	var b strings.Builder
+	for _, c := range id {
+		switch {
+		case (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'):
+			b.WriteRune(c)
+		case c == '/' || c == '_' || c == '-' || c == '|' || c == '\\' || c == '=' || c == '+':
+			b.WriteRune(c)
+		default:
+			b.WriteRune('_')
+		}
+	}
+	return b.String()
+}
 
 // EnsureGatewayTuples bootstraps all gateway resource relationship tuples in SpiceDB.
 // Writes model, provider, and model_deployment tuples from live DB state.
@@ -51,8 +70,8 @@ func ensureModelTuples(ctx context.Context, checker rebac.Checker, pool DBQuerie
 			return fmt.Errorf("scan model: %w", err)
 		}
 
-		// Composite model ID as SpiceDB resource
-		compositeID := providerName + "/" + modelID
+		// Composite model ID as SpiceDB resource (sanitized for SpiceDB ObjectId regex)
+		compositeID := sanitizeSpiceDBID(providerName + "/" + modelID)
 		if seen[compositeID] {
 			continue
 		}
@@ -100,7 +119,7 @@ func ensureProviderTuples(ctx context.Context, checker rebac.Checker, pool DBQue
 		updates = append(updates, rebac.RelationshipUpdate{
 			Operation:    rebac.RelationshipCreate,
 			ResourceType: "provider",
-			ResourceID:   providerName,
+			ResourceID:   sanitizeSpiceDBID(providerName),
 			Relation:     "user_access",
 			SubjectType:  "user",
 			SubjectID:    "*",
@@ -146,7 +165,7 @@ func ensureDeploymentTuples(ctx context.Context, checker rebac.Checker, pool DBQ
 				ResourceID:   deploymentID,
 				Relation:     "provider",
 				SubjectType:  "provider",
-				SubjectID:    providerName,
+				SubjectID:    sanitizeSpiceDBID(providerName),
 			},
 			rebac.RelationshipUpdate{
 				Operation:    rebac.RelationshipCreate,

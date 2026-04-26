@@ -88,7 +88,7 @@ func (m *ModelUseStage) Evaluate(ctx context.Context, req *policy.Request) error
 
 	checkReq := rebac.CheckRequest{
 		ResourceType: "model",
-		ResourceID:   req.Model,
+		ResourceID:   sanitizeSpiceDBID(req.Model),
 		Permission:   "use",
 		SubjectType:  subjectType,
 		SubjectID:    subjectID,
@@ -127,7 +127,7 @@ func (p *ProviderUseStage) Evaluate(ctx context.Context, req *policy.Request, ro
 
 	checkReq := rebac.CheckRequest{
 		ResourceType: "provider",
-		ResourceID:   route.ProviderName,
+		ResourceID:   sanitizeSpiceDBID(route.ProviderName),
 		Permission:   "use",
 		SubjectType:  subjectType,
 		SubjectID:    subjectID,
