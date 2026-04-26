@@ -19,18 +19,22 @@ import (
 )
 
 type mockMCPStore struct {
-	defs                    map[uuid.UUID]*models.MCPServerDefinition
-	cachedTools             map[uuid.UUID][]models.MCPCachedTool
-	createErr               error
-	createWithWorkspaceErr  error
-	deleteWithWorkspaceErr  error
-	listDefs                []*models.MCPServerDefinition
-	listErr                 error
-	deleteErr               error
-	workspaceAssociations   map[uuid.UUID]uuid.UUID // serverID -> workspaceID
+	defs                      map[uuid.UUID]*models.MCPServerDefinition
+	cachedTools               map[uuid.UUID][]models.MCPCachedTool
+	createErr                 error
+	createWithWorkspaceErr    error
+	deleteWithWorkspaceErr    error
+	listDefs                  []*models.MCPServerDefinition
+	listErr                   error
+	deleteErr                 error
+	workspaceAssociations     map[uuid.UUID]uuid.UUID // serverID -> workspaceID
+	createCalled              bool
+	createWithWorkspaceCalled bool
+	healthUpdates             map[uuid.UUID]string // serverID -> status
 }
 
 func (m *mockMCPStore) Create(ctx context.Context, def *models.MCPServerDefinition) error {
+	m.createCalled = true
 	if m.createErr != nil {
 		return m.createErr
 	}
@@ -79,6 +83,7 @@ func (m *mockMCPStore) Begin(ctx context.Context) (interface{}, error) {
 }
 
 func (m *mockMCPStore) CreateWithWorkspace(ctx context.Context, def *models.MCPServerDefinition, workspaceID uuid.UUID, addedBy *uuid.UUID) error {
+	m.createWithWorkspaceCalled = true
 	if m.createWithWorkspaceErr != nil {
 		return m.createWithWorkspaceErr
 	}
@@ -91,6 +96,7 @@ func (m *mockMCPStore) CreateWithWorkspace(ctx context.Context, def *models.MCPS
 	}
 	m.defs[def.ID] = def
 	m.workspaceAssociations[def.ID] = workspaceID
+	def.Scope = "workspace_only" // Mimic actual behavior
 	return nil
 }
 
@@ -104,6 +110,14 @@ func (m *mockMCPStore) DeleteWithWorkspace(ctx context.Context, serverID uuid.UU
 	if m.workspaceAssociations != nil {
 		delete(m.workspaceAssociations, serverID)
 	}
+	return nil
+}
+
+func (m *mockMCPStore) UpdateHealth(ctx context.Context, id uuid.UUID, status string, toolCount int, testErr string) error {
+	if m.healthUpdates == nil {
+		m.healthUpdates = make(map[uuid.UUID]string)
+	}
+	m.healthUpdates[id] = status
 	return nil
 }
 
@@ -221,6 +235,54 @@ func serviceAccountCtx() context.Context {
 	return auth.WithPrincipal(context.Background(), principal)
 }
 
+func TestHandleCreate_GlobalScope(t *testing.T) {
+	t.Run("admin user can create global server", func(t *testing.T) {
+		store := &mockMCPStore{}
+		checker := &mockChecker{checkResult: true}
+		h := NewHandler(store, checker)
+
+		def := models.MCPServerDefinition{
+			Name:        "Global Test MCP",
+			EndpointURL: models.StringPtr("http://example.com"),
+			Transport:   "streamable_http",
+		}
+		body, _ := json.Marshal(def)
+
+		req := httptest.NewRequest("POST", "/mcp/servers", bytes.NewReader(body))
+		req = req.WithContext(adminCtx())
+
+		w := httptest.NewRecorder()
+
+		h.HandleCreate(w, req)
+
+		assert.Equal(t, http.StatusCreated, w.Code)
+		assert.True(t, store.createCalled, "store.Create should be called for global scope")
+		assert.False(t, store.createWithWorkspaceCalled, "CreateWithWorkspace should not be called for global scope")
+	})
+
+	t.Run("non-admin user cannot create global server", func(t *testing.T) {
+		store := &mockMCPStore{}
+		checker := &mockChecker{checkResult: true}
+		h := NewHandler(store, checker)
+
+		def := models.MCPServerDefinition{
+			Name:        "Global Test MCP",
+			EndpointURL: models.StringPtr("http://example.com"),
+			Transport:   "streamable_http",
+		}
+		body, _ := json.Marshal(def)
+
+		req := httptest.NewRequest("POST", "/mcp/servers", bytes.NewReader(body))
+		req = req.WithContext(userCtx()) // Non-admin user
+
+		w := httptest.NewRecorder()
+
+		h.HandleCreate(w, req)
+
+		assert.Equal(t, http.StatusForbidden, w.Code)
+	})
+}
+
 func TestHandleCreate(t *testing.T) {
 	t.Run("unauthorized", func(t *testing.T) {
 		h := NewHandler(&mockMCPStore{}, nil)
@@ -306,7 +368,7 @@ func TestHandleCreate(t *testing.T) {
 		assert.Equal(t, http.StatusInternalServerError, w.Code)
 	})
 
-	t.Run("missing workspace_id returns 400", func(t *testing.T) {
+	t.Run("non-admin without workspace_id returns 403", func(t *testing.T) {
 		store := &mockMCPStore{}
 		checker := &mockChecker{checkResult: true}
 		h := NewHandler(store, checker)
@@ -315,12 +377,12 @@ func TestHandleCreate(t *testing.T) {
 		body, _ := json.Marshal(def)
 
 		req := httptest.NewRequest("POST", "/mcp/servers", bytes.NewReader(body))
-		req = req.WithContext(userCtx())
+		req = req.WithContext(userCtx()) // Non-admin user, no workspace_id
 		w := httptest.NewRecorder()
 
 		h.HandleCreate(w, req)
 
-		assert.Equal(t, http.StatusBadRequest, w.Code)
+		assert.Equal(t, http.StatusForbidden, w.Code, "non-admin trying to create global server should be forbidden")
 	})
 
 	t.Run("invalid workspace_id returns 400", func(t *testing.T) {
@@ -669,7 +731,7 @@ func TestHandleInvoke(t *testing.T) {
 
 	t.Run("disabled server returns 503", func(t *testing.T) {
 		id := uuid.New()
-		def := &models.MCPServerDefinition{ID: id, Name: "Test", Status: "disabled", EndpointURL: "http://localhost:8080"}
+		def := &models.MCPServerDefinition{ID: id, Name: "Test", Status: "disabled", EndpointURL: models.StringPtr("http://localhost:8080")}
 		store := &mockMCPStore{defs: map[uuid.UUID]*models.MCPServerDefinition{id: def}}
 		checker := &mockChecker{checkResult: true}
 		h := NewHandler(store, checker)
@@ -688,7 +750,7 @@ func TestHandleInvoke(t *testing.T) {
 
 	t.Run("no endpoint configured returns 503", func(t *testing.T) {
 		id := uuid.New()
-		def := &models.MCPServerDefinition{ID: id, Name: "Test", Status: "active", EndpointURL: ""}
+		def := &models.MCPServerDefinition{ID: id, Name: "Test", Status: "active", EndpointURL: nil}
 		store := &mockMCPStore{defs: map[uuid.UUID]*models.MCPServerDefinition{id: def}}
 		checker := &mockChecker{checkResult: true}
 		h := NewHandler(store, checker)

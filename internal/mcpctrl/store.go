@@ -32,11 +32,11 @@ func NewStore(pool *pgxpool.Pool) *Store {
 // Create inserts a new MCP server definition
 func (s *Store) Create(ctx context.Context, def *models.MCPServerDefinition) error {
 	return s.pool.QueryRow(ctx, `
-		INSERT INTO mcp_server_definitions (name, description, image, transport, endpoint_url, config, vault_path, status, created_by)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		INSERT INTO mcp_server_definitions (name, description, image, transport, endpoint_url, config, vault_path, status, scope, created_by)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 		RETURNING id, created_at
 	`, def.Name, def.Description, def.Image, def.Transport, def.EndpointURL,
-		def.Config, def.VaultPath, def.Status, def.CreatedBy,
+		def.Config, def.VaultPath, def.Status, def.Scope, def.CreatedBy,
 	).Scan(&def.ID, &def.CreatedAt)
 }
 
@@ -44,11 +44,13 @@ func (s *Store) Create(ctx context.Context, def *models.MCPServerDefinition) err
 func (s *Store) GetByID(ctx context.Context, id uuid.UUID) (*models.MCPServerDefinition, error) {
 	def := &models.MCPServerDefinition{}
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, name, description, image, transport, endpoint_url, config, vault_path, status, created_by, created_at
+		SELECT id, name, description, image, transport, endpoint_url, config, vault_path, status, scope, created_by, created_at,
+		       last_tested_at, last_test_status, last_test_error, last_discovered_tool_count
 		FROM mcp_server_definitions WHERE id = $1
 	`, id).Scan(
 		&def.ID, &def.Name, &def.Description, &def.Image, &def.Transport,
-		&def.EndpointURL, &def.Config, &def.VaultPath, &def.Status, &def.CreatedBy, &def.CreatedAt,
+		&def.EndpointURL, &def.Config, &def.VaultPath, &def.Status, &def.Scope, &def.CreatedBy, &def.CreatedAt,
+		&def.LastTestedAt, &def.LastTestStatus, &def.LastTestError, &def.LastDiscoveredToolCount,
 	)
 	if err == pgx.ErrNoRows {
 		return nil, nil
@@ -62,7 +64,8 @@ func (s *Store) GetByID(ctx context.Context, id uuid.UUID) (*models.MCPServerDef
 // List retrieves all definitions
 func (s *Store) List(ctx context.Context) ([]*models.MCPServerDefinition, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, name, description, image, transport, endpoint_url, config, vault_path, status, created_by, created_at
+		SELECT id, name, description, image, transport, endpoint_url, config, vault_path, status, scope, created_by, created_at,
+		       last_tested_at, last_test_status, last_test_error, last_discovered_tool_count
 		FROM mcp_server_definitions ORDER BY name
 	`)
 	if err != nil {
@@ -75,7 +78,8 @@ func (s *Store) List(ctx context.Context) ([]*models.MCPServerDefinition, error)
 		def := &models.MCPServerDefinition{}
 		if err := rows.Scan(
 			&def.ID, &def.Name, &def.Description, &def.Image, &def.Transport,
-			&def.EndpointURL, &def.Config, &def.VaultPath, &def.Status, &def.CreatedBy, &def.CreatedAt,
+			&def.EndpointURL, &def.Config, &def.VaultPath, &def.Status, &def.Scope, &def.CreatedBy, &def.CreatedAt,
+			&def.LastTestedAt, &def.LastTestStatus, &def.LastTestError, &def.LastDiscoveredToolCount,
 		); err != nil {
 			return nil, fmt.Errorf("scan mcp definition: %w", err)
 		}
@@ -84,14 +88,28 @@ func (s *Store) List(ctx context.Context) ([]*models.MCPServerDefinition, error)
 	return defs, rows.Err()
 }
 
+// UpdateHealth persists test connection results for a server
+func (s *Store) UpdateHealth(ctx context.Context, id uuid.UUID, status string, toolCount int, testErr string) error {
+	var errPtr *string
+	if testErr != "" {
+		errPtr = &testErr
+	}
+	_, err := s.pool.Exec(ctx, `
+		UPDATE mcp_server_definitions
+		SET last_tested_at = NOW(), last_test_status = $2, last_test_error = $3, last_discovered_tool_count = $4
+		WHERE id = $1
+	`, id, status, errPtr, toolCount)
+	return err
+}
+
 // Update modifies an existing definition
 func (s *Store) Update(ctx context.Context, def *models.MCPServerDefinition) error {
 	_, err := s.pool.Exec(ctx, `
 		UPDATE mcp_server_definitions
-		SET name=$2, description=$3, image=$4, transport=$5, endpoint_url=$6, config=$7, vault_path=$8, status=$9
+		SET name=$2, description=$3, image=$4, transport=$5, endpoint_url=$6, config=$7, vault_path=$8, status=$9, scope=$10
 		WHERE id=$1
 	`, def.ID, def.Name, def.Description, def.Image, def.Transport,
-		def.EndpointURL, def.Config, def.VaultPath, def.Status)
+		def.EndpointURL, def.Config, def.VaultPath, def.Status, def.Scope)
 	return err
 }
 
@@ -109,10 +127,10 @@ func (s *Store) CreateWithWorkspace(ctx context.Context, def *models.MCPServerDe
 	}
 	defer tx.Rollback(ctx)
 
-	// Insert server definition
+	// Insert server definition (workspace-scoped)
 	err = tx.QueryRow(ctx, `
-		INSERT INTO mcp_server_definitions (name, description, image, transport, endpoint_url, config, vault_path, status, created_by)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		INSERT INTO mcp_server_definitions (name, description, image, transport, endpoint_url, config, vault_path, status, scope, created_by)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'workspace_only', $9)
 		RETURNING id, created_at
 	`, def.Name, def.Description, def.Image, def.Transport, def.EndpointURL,
 		def.Config, def.VaultPath, def.Status, def.CreatedBy,
@@ -120,6 +138,7 @@ func (s *Store) CreateWithWorkspace(ctx context.Context, def *models.MCPServerDe
 	if err != nil {
 		return fmt.Errorf("insert server definition: %w", err)
 	}
+	def.Scope = "workspace_only"
 
 	// Insert workspace association
 	_, err = tx.Exec(ctx, `

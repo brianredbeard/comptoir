@@ -31,6 +31,7 @@ type StoreInterface interface {
 	List(ctx context.Context) ([]*models.MCPServerDefinition, error)
 	Update(ctx context.Context, def *models.MCPServerDefinition) error
 	Delete(ctx context.Context, id uuid.UUID) error
+	UpdateHealth(ctx context.Context, id uuid.UUID, status string, toolCount int, testErr string) error
 	GetCachedTools(ctx context.Context, serverID uuid.UUID) ([]models.MCPCachedTool, error)
 	GetToolsForConversation(ctx context.Context, modelID string, workspaceID *uuid.UUID) ([]Tool, map[string]ToolRouting, error)
 }
@@ -88,47 +89,19 @@ func (h *Handler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Parse request with workspace_id
+	// Parse request with optional workspace_id
 	var req struct {
 		models.MCPServerDefinition
-		WorkspaceID string `json:"workspace_id"`
+		WorkspaceID string `json:"workspace_id,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		api.WriteError(w, http.StatusBadRequest, "INVALID_BODY", "invalid request body")
 		return
 	}
 
-	// Validate workspace_id
-	if req.WorkspaceID == "" {
-		api.WriteError(w, http.StatusBadRequest, "MISSING_WORKSPACE_ID", "workspace_id is required")
-		return
-	}
-	workspaceID, err := uuid.Parse(req.WorkspaceID)
-	if err != nil {
-		api.WriteError(w, http.StatusBadRequest, "INVALID_WORKSPACE_ID", "invalid workspace_id format")
-		return
-	}
-
-	// Check workspace:manage_integrations permission
-	if h.checker != nil {
-		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
-			ResourceType: "workspace",
-			ResourceID:   workspaceID.String(),
-			Permission:   "manage_integrations",
-		}); err != nil {
-			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "permission denied")
-			return
-		}
-	}
-
 	def := req.MCPServerDefinition
 
-	// CreatedBy is nil for service accounts
-	var addedBy *uuid.UUID
-	if user := auth.UserFromContext(r.Context()); user != nil {
-		def.CreatedBy = &user.ID
-		addedBy = &user.ID
-	}
+	// Set defaults
 	if def.Status == "" {
 		def.Status = "active"
 	}
@@ -136,45 +109,128 @@ func (h *Handler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 		def.Transport = "streamable_http"
 	}
 
-	// Atomic DB write (server definition + workspace association)
-	if err := h.store.CreateWithWorkspace(r.Context(), &def, workspaceID, addedBy); err != nil {
-		slog.Error("create mcp definition with workspace failed", "error", err)
-		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to create MCP server")
-		return
+	// CreatedBy is nil for service accounts
+	var addedBy *uuid.UUID
+	if user := auth.UserFromContext(r.Context()); user != nil {
+		def.CreatedBy = &user.ID
+		addedBy = &user.ID
 	}
 
-	// Write dual SpiceDB relations (admin + workspace)
-	if h.checker != nil {
-		// Use same subject mapping as RequirePermission for consistency
-		subjectType, subjectID := authz.MapPrincipalToSubject(principal)
-
-		updates := []rebac.RelationshipUpdate{
-			{
-				Operation:    rebac.RelationshipCreate,
-				ResourceType: "mcp_server",
-				ResourceID:   def.ID.String(),
-				Relation:     "admin",
-				SubjectType:  subjectType,
-				SubjectID:    subjectID,
-			},
-			{
-				Operation:    rebac.RelationshipCreate,
-				ResourceType: "mcp_server",
-				ResourceID:   def.ID.String(),
-				Relation:     "workspace",
-				SubjectType:  "workspace",
-				SubjectID:    workspaceID.String(),
-			},
+	// Determine scope based on workspace_id presence
+	if req.WorkspaceID != "" {
+		// Workspace-scoped creation
+		workspaceID, err := uuid.Parse(req.WorkspaceID)
+		if err != nil {
+			api.WriteError(w, http.StatusBadRequest, "INVALID_WORKSPACE_ID", "invalid workspace_id format")
+			return
 		}
 
-		if err := h.checker.WriteRelationships(r.Context(), updates); err != nil {
-			slog.Error("write mcp spicedb relations failed", "error", err, "server_id", def.ID)
-			// Compensating delete — remove DB rows to avoid inconsistent state
-			if delErr := h.store.DeleteWithWorkspace(r.Context(), def.ID, workspaceID); delErr != nil {
-				slog.Error("compensating delete failed", "error", delErr, "server_id", def.ID)
+		// Check workspace:manage_integrations permission
+		if h.checker != nil {
+			if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+				ResourceType: "workspace",
+				ResourceID:   workspaceID.String(),
+				Permission:   "manage_integrations",
+			}); err != nil {
+				api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "permission denied")
+				return
 			}
+		}
+
+		// Atomic DB write (server definition + workspace association)
+		if err := h.store.CreateWithWorkspace(r.Context(), &def, workspaceID, addedBy); err != nil {
+			slog.Error("create mcp definition with workspace failed", "error", err)
 			api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to create MCP server")
 			return
+		}
+
+		// Write dual SpiceDB relations (admin + workspace)
+		if h.checker != nil {
+			subjectType, subjectID := authz.MapPrincipalToSubject(principal)
+
+			updates := []rebac.RelationshipUpdate{
+				{
+					Operation:    rebac.RelationshipCreate,
+					ResourceType: "mcp_server",
+					ResourceID:   def.ID.String(),
+					Relation:     "admin",
+					SubjectType:  subjectType,
+					SubjectID:    subjectID,
+				},
+				{
+					Operation:    rebac.RelationshipCreate,
+					ResourceType: "mcp_server",
+					ResourceID:   def.ID.String(),
+					Relation:     "workspace",
+					SubjectType:  "workspace",
+					SubjectID:    workspaceID.String(),
+				},
+			}
+
+			if err := h.checker.WriteRelationships(r.Context(), updates); err != nil {
+				slog.Error("write mcp spicedb relations failed", "error", err, "server_id", def.ID)
+				// Compensating delete
+				if delErr := h.store.DeleteWithWorkspace(r.Context(), def.ID, workspaceID); delErr != nil {
+					slog.Error("compensating delete failed", "error", delErr, "server_id", def.ID)
+				}
+				api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to create MCP server")
+				return
+			}
+		}
+	} else {
+		// Global creation (admin-only)
+		user := auth.UserFromContext(r.Context())
+		if user == nil {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "only admins can create global MCP servers")
+			return
+		}
+
+		// Check if user has admin group
+		hasAdminGroup := false
+		for _, group := range user.Groups {
+			if group == "platform-admins" || group == "admins" {
+				hasAdminGroup = true
+				break
+			}
+		}
+		if !hasAdminGroup {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "only admins can create global MCP servers")
+			return
+		}
+
+		def.Scope = "global"
+
+		// Create global server definition
+		if err := h.store.Create(r.Context(), &def); err != nil {
+			slog.Error("create mcp definition failed", "error", err)
+			api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to create MCP server")
+			return
+		}
+
+		// Write admin SpiceDB relation only (no workspace)
+		if h.checker != nil {
+			subjectType, subjectID := authz.MapPrincipalToSubject(principal)
+
+			updates := []rebac.RelationshipUpdate{
+				{
+					Operation:    rebac.RelationshipCreate,
+					ResourceType: "mcp_server",
+					ResourceID:   def.ID.String(),
+					Relation:     "admin",
+					SubjectType:  subjectType,
+					SubjectID:    subjectID,
+				},
+			}
+
+			if err := h.checker.WriteRelationships(r.Context(), updates); err != nil {
+				slog.Error("write mcp spicedb relations failed", "error", err, "server_id", def.ID)
+				// Compensating delete
+				if delErr := h.store.Delete(r.Context(), def.ID); delErr != nil {
+					slog.Error("compensating delete failed", "error", delErr, "server_id", def.ID)
+				}
+				api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to create MCP server")
+				return
+			}
 		}
 	}
 
@@ -280,7 +336,7 @@ func (h *Handler) HandleInvoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if def.EndpointURL == "" {
+	if def.EndpointURL == nil || *def.EndpointURL == "" {
 		api.WriteError(w, http.StatusServiceUnavailable, "NO_ENDPOINT", "MCP server has no endpoint configured")
 		return
 	}
@@ -289,7 +345,7 @@ func (h *Handler) HandleInvoke(w http.ResponseWriter, r *http.Request) {
 	proxyCfg := h.proxy
 	proxyCfg.AllowedHosts = h.mergedAllowedHosts(r.Context())
 
-	if err := ProxyRequest(w, r, def.EndpointURL, principal.PrincipalID, proxyCfg); err != nil {
+	if err := ProxyRequest(w, r, *def.EndpointURL, principal.PrincipalID, proxyCfg); err != nil {
 		slog.Error("mcp proxy failed", "server", def.Name, "error", err)
 		api.WriteError(w, http.StatusBadGateway, "PROXY_ERROR", err.Error())
 	}
@@ -314,18 +370,23 @@ func (h *Handler) HandleTestConnection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if def.EndpointURL == "" {
+	if def.EndpointURL == nil || *def.EndpointURL == "" {
 		api.WriteError(w, http.StatusBadRequest, "NO_ENDPOINT", "MCP server has no endpoint configured")
 		return
 	}
 
 	allowedHosts := h.mergedAllowedHosts(r.Context())
-	result, err := TestMCPConnection(r.Context(), def.EndpointURL, def.Transport, allowedHosts)
+	result, err := TestMCPConnection(r.Context(), *def.EndpointURL, def.Transport, allowedHosts)
 	if err != nil {
 		slog.Error("mcp test connection failed", "server", def.Name, "error", err)
+		// Persist failure
+		h.store.UpdateHealth(r.Context(), id, "offline", 0, err.Error())
 		api.WriteError(w, http.StatusBadGateway, "CONNECTION_FAILED", err.Error())
 		return
 	}
+
+	// Persist success
+	h.store.UpdateHealth(r.Context(), id, "ok", result.ToolCount, "")
 
 	api.WriteJSON(w, http.StatusOK, result)
 }

@@ -25,11 +25,12 @@ func TestStore_Create(t *testing.T) {
 	userID := uuid.New()
 	def := &models.MCPServerDefinition{
 		Name:        "Test MCP",
-		Description: "Test server",
-		Image:       "ghcr.io/test/mcp:latest",
+		Description: models.StringPtr("Test server"),
+		Image:       models.StringPtr("ghcr.io/test/mcp:latest"),
 		Transport:   "streamable_http",
-		EndpointURL: "http://localhost:9000",
+		EndpointURL: models.StringPtr("http://localhost:9000"),
 		Status:      "active",
+		Scope:       "global",
 		CreatedBy:   &userID,
 	}
 
@@ -40,7 +41,7 @@ func TestStore_Create(t *testing.T) {
 		AddRow(defID, now)
 
 	mock.ExpectQuery(regexp.QuoteMeta(`INSERT INTO mcp_server_definitions`)).
-		WithArgs(def.Name, def.Description, def.Image, def.Transport, def.EndpointURL, def.Config, def.VaultPath, def.Status, def.CreatedBy).
+		WithArgs(def.Name, def.Description, def.Image, def.Transport, def.EndpointURL, def.Config, def.VaultPath, def.Status, def.Scope, def.CreatedBy).
 		WillReturnRows(rows)
 
 	err = store.Create(ctx, def)
@@ -63,9 +64,12 @@ func TestStore_GetByID(t *testing.T) {
 		id := uuid.New()
 		userID := uuid.New()
 		now := time.Now()
+		desc := "desc"
+		img := "image:latest"
+		url := "http://localhost"
 
-		rows := pgxmock.NewRows([]string{"id", "name", "description", "image", "transport", "endpoint_url", "config", "vault_path", "status", "created_by", "created_at"}).
-			AddRow(id, "Test MCP", "desc", "image:latest", "http", "http://localhost", nil, nil, "active", &userID, now)
+		rows := pgxmock.NewRows([]string{"id", "name", "description", "image", "transport", "endpoint_url", "config", "vault_path", "status", "scope", "created_by", "created_at", "last_tested_at", "last_test_status", "last_test_error", "last_discovered_tool_count"}).
+			AddRow(id, "Test MCP", &desc, &img, "http", &url, nil, nil, "active", "global", &userID, now, nil, nil, nil, nil)
 
 		mock.ExpectQuery(regexp.QuoteMeta(`SELECT id, name, description`)).
 			WithArgs(id).
@@ -75,6 +79,7 @@ func TestStore_GetByID(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotNil(t, def)
 		assert.Equal(t, "Test MCP", def.Name)
+		assert.Equal(t, "global", def.Scope)
 
 		err = mock.ExpectationsWereMet()
 		assert.NoError(t, err)
@@ -131,9 +136,15 @@ func TestStore_List(t *testing.T) {
 		user1 := uuid.New()
 		user2 := uuid.New()
 
-		rows := pgxmock.NewRows([]string{"id", "name", "description", "image", "transport", "endpoint_url", "config", "vault_path", "status", "created_by", "created_at"}).
-			AddRow(uuid.New(), "MCP 1", "desc1", "img1", "http", "url1", nil, nil, "active", &user1, time.Now()).
-			AddRow(uuid.New(), "MCP 2", "desc2", "img2", "http", "url2", nil, nil, "disabled", &user2, time.Now())
+		desc1 := "desc1"
+		img1 := "img1"
+		url1 := "url1"
+		desc2 := "desc2"
+		img2 := "img2"
+		url2 := "url2"
+		rows := pgxmock.NewRows([]string{"id", "name", "description", "image", "transport", "endpoint_url", "config", "vault_path", "status", "scope", "created_by", "created_at", "last_tested_at", "last_test_status", "last_test_error", "last_discovered_tool_count"}).
+			AddRow(uuid.New(), "MCP 1", &desc1, &img1, "http", &url1, nil, nil, "active", "global", &user1, time.Now(), nil, nil, nil, nil).
+			AddRow(uuid.New(), "MCP 2", &desc2, &img2, "http", &url2, nil, nil, "disabled", "workspace", &user2, time.Now(), nil, nil, nil, nil)
 
 		mock.ExpectQuery(regexp.QuoteMeta(`SELECT id, name, description`)).
 			WillReturnRows(rows)
@@ -142,6 +153,8 @@ func TestStore_List(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, defs, 2)
 		assert.Equal(t, "MCP 1", defs[0].Name)
+		assert.Equal(t, "global", defs[0].Scope)
+		assert.Equal(t, "workspace", defs[1].Scope)
 
 		err = mock.ExpectationsWereMet()
 		assert.NoError(t, err)
@@ -171,8 +184,11 @@ func TestStore_List(t *testing.T) {
 		store := &Store{pool: mock}
 		ctx := context.Background()
 
-		rows := pgxmock.NewRows([]string{"id", "name", "description", "image", "transport", "endpoint_url", "config", "vault_path", "status", "created_by", "created_at"}).
-			AddRow("bad-uuid", "MCP", "desc", "img", "http", "url", nil, nil, "active", nil, time.Now()).
+		desc := "desc"
+		img := "img"
+		url := "url"
+		rows := pgxmock.NewRows([]string{"id", "name", "description", "image", "transport", "endpoint_url", "config", "vault_path", "status", "scope", "created_by", "created_at", "last_tested_at", "last_test_status", "last_test_error", "last_discovered_tool_count"}).
+			AddRow("bad-uuid", "MCP", &desc, &img, "http", &url, nil, nil, "active", "global", nil, time.Now(), nil, nil, nil, nil).
 			RowError(0, assert.AnError)
 
 		mock.ExpectQuery(regexp.QuoteMeta(`SELECT id, name, description`)).
@@ -195,15 +211,16 @@ func TestStore_Update(t *testing.T) {
 	def := &models.MCPServerDefinition{
 		ID:          uuid.New(),
 		Name:        "Updated MCP",
-		Description: "Updated desc",
-		Image:       "new-image:latest",
+		Description: models.StringPtr("Updated desc"),
+		Image:       models.StringPtr("new-image:latest"),
 		Transport:   "http",
-		EndpointURL: "http://new-url",
+		EndpointURL: models.StringPtr("http://new-url"),
 		Status:      "disabled",
+		Scope:       "global",
 	}
 
 	mock.ExpectExec(regexp.QuoteMeta(`UPDATE mcp_server_definitions`)).
-		WithArgs(def.ID, def.Name, def.Description, def.Image, def.Transport, def.EndpointURL, def.Config, def.VaultPath, def.Status).
+		WithArgs(def.ID, def.Name, def.Description, def.Image, def.Transport, def.EndpointURL, def.Config, def.VaultPath, def.Status, def.Scope).
 		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 
 	err = store.Update(ctx, def)

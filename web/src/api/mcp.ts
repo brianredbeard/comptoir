@@ -9,6 +9,11 @@ export interface MCPServer {
   status: string;
   scope: string;
   created_at: string;
+  // Health/discovery metadata (from backend test connection)
+  last_tested_at?: string;
+  last_test_status?: string; // "ok" | "offline" | "error" | null
+  last_test_error?: string;
+  last_discovered_tool_count?: number;
 }
 
 export interface MCPTool {
