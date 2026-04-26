@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/pashagolub/pgxmock/v4"
 	"github.com/redhat/chatplatform/internal/rebac"
 )
 
@@ -33,78 +34,162 @@ func (m *mockCheckerForBootstrap) ReadRelationships(_ context.Context, _ rebac.R
 	return nil, nil
 }
 
-func TestEnsureGatewayTuples_Signature(t *testing.T) {
-	// Full query execution requires a real pgxpool (tested via integration tests).
-	// This test verifies the function compiles and checker interface is satisfied.
-
-	checker := &mockCheckerForBootstrap{}
-	// Verify checker implements rebac.Checker
-	var _ rebac.Checker = checker
-
-	// Verify function exists with correct signature
-	// (actual DB integration tested when server starts in dev/test environments)
-	if checker == nil {
-		t.Error("mock checker should not be nil")
+func TestEnsureGatewayTuples_BootstrapsAllResources(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatalf("failed to create mock: %v", err)
 	}
-}
+	defer mock.Close()
 
-func TestEnsureGatewayTuples_AllResourceTypes(t *testing.T) {
-	// Documents the expected tuple structure for all gateway resources:
-	// - model: composite "provider/model" ID, user_access relation
-	// - provider: provider name ID, user_access relation
-	// - model_deployment: provider_models.id UUID, provider + user_access relations
-	//
-	// Integration test: start server, query SpiceDB for each resource type,
-	// verify tuples match enabled DB rows.
+	// Model tuples query — returns 2 distinct models
+	modelRows := pgxmock.NewRows([]string{"model_id", "name"}).
+		AddRow("gpt-4o", "openai").
+		AddRow("models/gemini-2.5-flash", "gemini")
+	mock.ExpectQuery("SELECT DISTINCT pm.model_id").WillReturnRows(modelRows)
+
+	// Provider tuples query — returns 2 providers
+	providerRows := pgxmock.NewRows([]string{"name"}).
+		AddRow("openai").
+		AddRow("gemini")
+	mock.ExpectQuery("SELECT name FROM model_providers").WillReturnRows(providerRows)
+
+	// Deployment tuples query — returns 2 deployments
+	deploymentRows := pgxmock.NewRows([]string{"id", "name"}).
+		AddRow("uuid-1", "openai").
+		AddRow("uuid-2", "gemini")
+	mock.ExpectQuery("SELECT pm.id, mp.name").WillReturnRows(deploymentRows)
 
 	checker := &mockCheckerForBootstrap{}
-	// Verify the checker can receive all three resource types
-	var _ rebac.Checker = checker
-}
 
-func TestEnsureDeploymentTuples_WriteRelationships(t *testing.T) {
-	// Documents the expected tuple structure for integration test validation.
-	// When the server starts, EnsureDeploymentTuples should write tuples like:
-	//
-	// model_deployment:<provider_models.id>#provider@provider:<mp.name>
-	// model_deployment:<provider_models.id>#user_access@user:*
-	//
-	// Each enabled provider_models row produces 2 tuples.
-	// Integration test: start server, query SpiceDB for model_deployment resources,
-	// verify count matches enabled provider_models rows * 2.
-
-	// This unit test verifies the RelationshipUpdate structure is correct
-	checker := &mockCheckerForBootstrap{}
-
-	// Simulate what the function does: for each deployment, it creates 2 updates
-	// (This is what the function SHOULD write — integration test verifies it actually does)
-	expectedUpdates := []rebac.RelationshipUpdate{
-		{
-			Operation:    rebac.RelationshipCreate,
-			ResourceType: "model_deployment",
-			ResourceID:   "some-uuid",
-			Relation:     "provider",
-			SubjectType:  "provider",
-			SubjectID:    "gemini",
-		},
-		{
-			Operation:    rebac.RelationshipCreate,
-			ResourceType: "model_deployment",
-			ResourceID:   "some-uuid",
-			Relation:     "user_access",
-			SubjectType:  "user",
-			SubjectID:    "*",
-		},
-	}
-
-	err := checker.WriteRelationships(context.Background(), expectedUpdates)
+	err = EnsureGatewayTuples(context.Background(), checker, mock)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if len(checker.writtenUpdates) != 2 {
-		t.Errorf("expected 2 updates written, got %d", len(checker.writtenUpdates))
+
+	// Verify all three resource types were written
+	resourceTypes := make(map[string]int)
+	for _, u := range checker.writtenUpdates {
+		resourceTypes[u.ResourceType]++
 	}
-	if checker.writtenUpdates[0].ResourceType != "model_deployment" {
-		t.Errorf("expected model_deployment resource type, got %q", checker.writtenUpdates[0].ResourceType)
+
+	if resourceTypes["model"] != 2 {
+		t.Errorf("expected 2 model tuples, got %d", resourceTypes["model"])
+	}
+	if resourceTypes["provider"] != 2 {
+		t.Errorf("expected 2 provider tuples, got %d", resourceTypes["provider"])
+	}
+	if resourceTypes["model_deployment"] != 4 { // 2 deployments × 2 relations each
+		t.Errorf("expected 4 model_deployment tuples, got %d", resourceTypes["model_deployment"])
+	}
+
+	// Verify model tuple structure
+	for _, u := range checker.writtenUpdates {
+		if u.ResourceType == "model" {
+			if u.Relation != "user_access" {
+				t.Errorf("model tuple: expected user_access relation, got %q", u.Relation)
+			}
+			if u.SubjectType != "user" || u.SubjectID != "*" {
+				t.Errorf("model tuple: expected user:*, got %s:%s", u.SubjectType, u.SubjectID)
+			}
+		}
+	}
+
+	// Verify model resource IDs are composite format
+	var modelIDs []string
+	for _, u := range checker.writtenUpdates {
+		if u.ResourceType == "model" {
+			modelIDs = append(modelIDs, u.ResourceID)
+		}
+	}
+	if len(modelIDs) != 2 {
+		t.Fatalf("expected 2 model IDs, got %d", len(modelIDs))
+	}
+	expected := map[string]bool{"openai/gpt-4o": true, "gemini/models/gemini-2.5-flash": true}
+	for _, id := range modelIDs {
+		if !expected[id] {
+			t.Errorf("unexpected model resource ID: %q", id)
+		}
+	}
+
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("unfulfilled expectations: %v", err)
+	}
+}
+
+func TestEnsureGatewayTuples_NoEnabledDeployments(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatalf("failed to create mock: %v", err)
+	}
+	defer mock.Close()
+
+	// All queries return empty results
+	mock.ExpectQuery("SELECT DISTINCT pm.model_id").
+		WillReturnRows(pgxmock.NewRows([]string{"model_id", "name"}))
+	mock.ExpectQuery("SELECT name FROM model_providers").
+		WillReturnRows(pgxmock.NewRows([]string{"name"}))
+	mock.ExpectQuery("SELECT pm.id, mp.name").
+		WillReturnRows(pgxmock.NewRows([]string{"id", "name"}))
+
+	checker := &mockCheckerForBootstrap{}
+
+	err = EnsureGatewayTuples(context.Background(), checker, mock)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(checker.writtenUpdates) != 0 {
+		t.Errorf("expected 0 writes for empty DB, got %d", len(checker.writtenUpdates))
+	}
+
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("unfulfilled expectations: %v", err)
+	}
+}
+
+func TestEnsureGatewayTuples_DeploymentProviderRelation(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatalf("failed to create mock: %v", err)
+	}
+	defer mock.Close()
+
+	mock.ExpectQuery("SELECT DISTINCT pm.model_id").
+		WillReturnRows(pgxmock.NewRows([]string{"model_id", "name"}).AddRow("gpt-4o", "openai"))
+	mock.ExpectQuery("SELECT name FROM model_providers").
+		WillReturnRows(pgxmock.NewRows([]string{"name"}).AddRow("openai"))
+	mock.ExpectQuery("SELECT pm.id, mp.name").
+		WillReturnRows(pgxmock.NewRows([]string{"id", "name"}).AddRow("deploy-uuid-1", "openai"))
+
+	checker := &mockCheckerForBootstrap{}
+
+	err = EnsureGatewayTuples(context.Background(), checker, mock)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// Verify deployment tuples have both provider and user_access relations
+	var providerRel, userAccessRel int
+	for _, u := range checker.writtenUpdates {
+		if u.ResourceType == "model_deployment" {
+			switch u.Relation {
+			case "provider":
+				providerRel++
+				if u.SubjectType != "provider" || u.SubjectID != "openai" {
+					t.Errorf("expected provider:openai, got %s:%s", u.SubjectType, u.SubjectID)
+				}
+			case "user_access":
+				userAccessRel++
+			}
+		}
+	}
+	if providerRel != 1 {
+		t.Errorf("expected 1 provider relation, got %d", providerRel)
+	}
+	if userAccessRel != 1 {
+		t.Errorf("expected 1 user_access relation, got %d", userAccessRel)
+	}
+
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("unfulfilled expectations: %v", err)
 	}
 }

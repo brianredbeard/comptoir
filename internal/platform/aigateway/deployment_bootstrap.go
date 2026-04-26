@@ -5,14 +5,13 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redhat/chatplatform/internal/rebac"
 )
 
 // EnsureGatewayTuples bootstraps all gateway resource relationship tuples in SpiceDB.
 // Writes model, provider, and model_deployment tuples from live DB state.
 // Idempotent — safe to call on every startup.
-func EnsureGatewayTuples(ctx context.Context, checker rebac.Checker, pool *pgxpool.Pool) error {
+func EnsureGatewayTuples(ctx context.Context, checker rebac.Checker, pool DBQuerier) error {
 	// Bootstrap models
 	if err := ensureModelTuples(ctx, checker, pool); err != nil {
 		return fmt.Errorf("bootstrap model tuples: %w", err)
@@ -32,7 +31,7 @@ func EnsureGatewayTuples(ctx context.Context, checker rebac.Checker, pool *pgxpo
 }
 
 // ensureModelTuples writes model#user_access tuples for all enabled models.
-func ensureModelTuples(ctx context.Context, checker rebac.Checker, pool *pgxpool.Pool) error {
+func ensureModelTuples(ctx context.Context, checker rebac.Checker, pool DBQuerier) error {
 	rows, err := pool.Query(ctx, `
 		SELECT DISTINCT pm.model_id, mp.name
 		FROM provider_models pm
@@ -82,7 +81,7 @@ func ensureModelTuples(ctx context.Context, checker rebac.Checker, pool *pgxpool
 }
 
 // ensureProviderTuples writes provider#user_access tuples for all enabled providers.
-func ensureProviderTuples(ctx context.Context, checker rebac.Checker, pool *pgxpool.Pool) error {
+func ensureProviderTuples(ctx context.Context, checker rebac.Checker, pool DBQuerier) error {
 	rows, err := pool.Query(ctx, `
 		SELECT name FROM model_providers WHERE is_enabled = true
 	`)
@@ -121,7 +120,7 @@ func ensureProviderTuples(ctx context.Context, checker rebac.Checker, pool *pgxp
 }
 
 // ensureDeploymentTuples writes model_deployment relationship tuples.
-func ensureDeploymentTuples(ctx context.Context, checker rebac.Checker, pool *pgxpool.Pool) error {
+func ensureDeploymentTuples(ctx context.Context, checker rebac.Checker, pool DBQuerier) error {
 	rows, err := pool.Query(ctx, `
 		SELECT pm.id, mp.name
 		FROM provider_models pm

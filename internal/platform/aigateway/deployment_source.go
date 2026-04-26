@@ -4,17 +4,23 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5"
 	"github.com/redhat/chatplatform/pkg/aigateway/core"
 )
 
+// DBQuerier is the subset of pgxpool.Pool used by gateway DB adapters.
+// Satisfied by *pgxpool.Pool and pgxmock for testing.
+type DBQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
 // DBDeploymentSource implements router.DeploymentSource using provider_models/model_providers tables.
 type DBDeploymentSource struct {
-	pool *pgxpool.Pool
+	pool DBQuerier
 }
 
 // NewDBDeploymentSource creates a deployment source backed by PostgreSQL.
-func NewDBDeploymentSource(pool *pgxpool.Pool) *DBDeploymentSource {
+func NewDBDeploymentSource(pool DBQuerier) *DBDeploymentSource {
 	return &DBDeploymentSource{pool: pool}
 }
 

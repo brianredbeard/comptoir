@@ -20,6 +20,7 @@ require (
 	github.com/modelcontextprotocol/go-sdk v1.5.0
 	github.com/mozilla-ai/any-llm-go v0.9.0
 	github.com/pashagolub/pgxmock/v3 v3.4.0
+	github.com/pashagolub/pgxmock/v4 v4.9.0
 	github.com/prometheus/client_golang v1.23.2
 	github.com/robfig/cron/v3 v3.0.1
 	github.com/spf13/cobra v1.10.2
