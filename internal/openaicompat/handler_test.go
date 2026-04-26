@@ -15,6 +15,7 @@ import (
 	"github.com/redhat/chatplatform/internal/auth"
 	"github.com/redhat/chatplatform/internal/chat"
 	"github.com/redhat/chatplatform/pkg/models"
+	oaiproto "github.com/redhat/chatplatform/pkg/aigateway/protocol/openai"
 )
 
 // mockProvider implements providers.Provider for testing
@@ -132,7 +133,7 @@ func TestHandleChatCompletions_Unauthenticated(t *testing.T) {
 	}
 
 	r := chi.NewRouter()
-	r.Use(OpenAIErrorRewriterMiddleware) // FIRST - wraps auth errors
+	r.Use(oaiproto.ErrorRewriterMiddleware) // FIRST - wraps auth errors
 	r.Use(fakeAuth)                       // THEN - auth
 	h.RegisterRoutes(r)
 
@@ -152,7 +153,7 @@ func TestHandleChatCompletions_Unauthenticated(t *testing.T) {
 	t.Logf("Chat completions response body: %s", w.Body.String())
 
 	// Verify OpenAI error format (should be rewritten by middleware)
-	var errResp OpenAIError
+	var errResp oaiproto.Error
 	if err := json.NewDecoder(w.Body).Decode(&errResp); err != nil {
 		t.Fatalf("failed to decode error response: %v", err)
 	}
@@ -564,7 +565,7 @@ func TestHandleListModels_Unauthenticated(t *testing.T) {
 	}
 
 	r := chi.NewRouter()
-	r.Use(OpenAIErrorRewriterMiddleware) // FIRST - wraps auth errors
+	r.Use(oaiproto.ErrorRewriterMiddleware) // FIRST - wraps auth errors
 	r.Use(fakeAuth)                       // THEN - auth
 	h.RegisterRoutes(r)
 
@@ -579,7 +580,7 @@ func TestHandleListModels_Unauthenticated(t *testing.T) {
 	}
 
 	// Verify OpenAI error format (should be rewritten by middleware)
-	var errResp OpenAIError
+	var errResp oaiproto.Error
 	if err := json.NewDecoder(w.Body).Decode(&errResp); err != nil {
 		t.Fatalf("failed to decode error response: %v", err)
 	}
@@ -602,7 +603,7 @@ func TestHandleListModels_Unauthenticated(t *testing.T) {
 func writeInternalError(w http.ResponseWriter, status int, code, message string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
 		"error": map[string]string{
 			"code":    code,
 			"message": message,

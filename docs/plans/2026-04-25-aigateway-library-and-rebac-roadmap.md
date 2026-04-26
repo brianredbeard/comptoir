@@ -4,6 +4,44 @@
 **Date:** 2026-04-25
 **Type:** Architecture / modularization / authorization
 
+## Gateway Requirements Ledger
+
+This section is the stable requirements ledger for the AI gateway effort.
+
+Every implementation-phase plan in this track must:
+
+- copy forward all relevant requirement IDs from this ledger
+- mark each requirement as implemented, partially implemented, or deferred
+- identify the destination phase for every deferred requirement
+
+This is the primary mechanism for preventing stakeholder requirements from being lost as plans are narrowed phase by phase.
+
+| ID | Requirement | Status In Roadmap | Primary Destination |
+|----|-------------|-------------------|---------------------|
+| `AGW-R1` | Preserve current `POST /openai/v1/chat/completions` behavior during extraction | Required | Phase 1 |
+| `AGW-R2` | Preserve current `GET /openai/v1/models` behavior during extraction | Required | Phase 1 |
+| `AGW-R3` | Extract reusable OpenAI protocol primitives into a gateway library package | Required | Phase 1 |
+| `AGW-R4` | Introduce a runtime façade so handlers stop owning gateway execution flow | Deferred | Phase 2 |
+| `AGW-R5` | Make ReBAC the gateway authorization spine | Deferred | Phase 3 |
+| `AGW-R6` | Support discrete permissions on models, providers, deployments, tools, budgets, and gateway surfaces | Deferred | Phase 3 |
+| `AGW-R7` | Keep `any-llm-go` as the execution substrate rather than reimplementing provider integrations | Required | Cross-phase |
+| `AGW-R8` | Build a richer model catalog with aliases, offerings, and capability metadata | Deferred | Phase 5 |
+| `AGW-R9` | Add `/openai/v1/responses` on top of the shared gateway kernel | Deferred | Phase 6 |
+| `AGW-R10` | Add health-aware, fallback-aware, deployment-aware routing | Deferred | Phase 7 |
+| `AGW-R11` | Add operational routing metadata such as retries, fallbacks, and routed-provider headers | Deferred | Phase 7 |
+| `AGW-R12` | Keep package boundaries and file organization optimized for AI-assisted development | Required | Cross-phase |
+| `AGW-R13` | Ensure phased plans do not silently drop details as work is deferred | Required | Cross-phase |
+
+## Traceability Rules
+
+The following rules apply to every related gateway design and implementation plan:
+
+1. Every plan must include a `Requirements Carried Forward` section.
+2. Every `Out of Scope` or `Deferred` item must reference one or more `AGW-R*` IDs.
+3. Every deferred requirement must name the phase or document that picks it up next.
+4. A requirement may be marked partial, but partial completion must state exactly what is and is not delivered.
+5. If a requirement is intentionally changed, the roadmap must be updated first and downstream plans must reference that change explicitly.
+
 ## Problem Statement
 
 The current OpenAI-compatible endpoint is implemented as an application-local feature in:
@@ -386,18 +424,34 @@ The gateway library should be designed for small, local reasoning surfaces.
 
 ### Phase 0: Capture and align
 
+- Requirements focus:
+  - `AGW-R7`
+  - `AGW-R12`
+  - `AGW-R13`
 - Write this architecture plan
 - Align model namespacing, routing, budget, and ReBAC vocabulary
 - Decide final package names and boundaries before moving code
 
 ### Phase 1: Extract protocol primitives
 
+- Requirements focus:
+  - `AGW-R1`
+  - `AGW-R2`
+  - `AGW-R3`
+  - `AGW-R7`
+  - partial `AGW-R12`
+  - `AGW-R13`
 - Move OpenAI-compatible request / response / error shaping into `pkg/aigateway/protocol/openai`
 - Preserve current behavior with contract tests
 - Replace `internal/openaicompat` logic with thin adapters that call the new protocol package
 
 ### Phase 2: Introduce runtime façade
 
+- Requirements focus:
+  - `AGW-R4`
+  - `AGW-R7`
+  - partial `AGW-R12`
+  - `AGW-R13`
 - Create `pkg/aigateway/runtime`
 - Move the current request flow out of [`internal/openaicompat/handler.go`](/Users/bharrington/Projects/redhat/chatui/chatplatform/internal/openaicompat/handler.go) into runtime orchestration
 - Define interfaces for:
@@ -410,6 +464,10 @@ The gateway library should be designed for small, local reasoning surfaces.
 
 ### Phase 3: Add ReBAC-backed policy pipeline
 
+- Requirements focus:
+  - `AGW-R5`
+  - `AGW-R6`
+  - `AGW-R13`
 - Introduce ordered preflight policy stages
 - Implement chatplatform authorization adapter using existing `rebac.Checker`
 - Add first-class checks for:
@@ -421,6 +479,9 @@ The gateway library should be designed for small, local reasoning surfaces.
 
 ### Phase 4: Replace direct provider lookup with routing
 
+- Requirements focus:
+  - `AGW-R10` (initial slice)
+  - `AGW-R13`
 - Introduce logical model -> deployment routing
 - Make the initial router simple and deterministic
 - Filter candidates by authorization, health, and budget
@@ -428,6 +489,10 @@ The gateway library should be designed for small, local reasoning surfaces.
 
 ### Phase 5: Build richer model catalog
 
+- Requirements focus:
+  - `AGW-R8`
+  - `AGW-R10` (catalog support for routing)
+  - `AGW-R13`
 - Add logical model / offering / alias concepts
 - Expand `/openai/v1/models`
 - Add `/openai/v1/models/{id}`
@@ -436,12 +501,19 @@ The gateway library should be designed for small, local reasoning surfaces.
 
 ### Phase 6: Expand protocol surface
 
+- Requirements focus:
+  - `AGW-R9`
+  - `AGW-R13`
 - Implement `/openai/v1/responses`
 - Share the same runtime, policy, and routing layers
 - Only add further endpoints once they use the shared kernel
 
 ### Phase 7: Operational hardening
 
+- Requirements focus:
+  - `AGW-R10`
+  - `AGW-R11`
+  - `AGW-R13`
 - add retry / fallback / routed-provider headers
 - add health and cooldown tracking
 - add richer metrics and traces
@@ -449,6 +521,9 @@ The gateway library should be designed for small, local reasoning surfaces.
 
 ### Phase 8: Budget and governance expansion
 
+- Requirements focus:
+  - `AGW-R6`
+  - `AGW-R13`
 - workspace budgets
 - service-account or integration key budgets
 - provider / deployment budgets
@@ -466,9 +541,26 @@ If this work starts immediately, the recommended first slice is:
 
 This keeps risk controlled while creating the core seam needed for all later work.
 
+## Requirements-To-Phase Summary
+
+| Requirement | Phase Ownership |
+|-------------|-----------------|
+| `AGW-R1` | Phase 1 |
+| `AGW-R2` | Phase 1 |
+| `AGW-R3` | Phase 1 |
+| `AGW-R4` | Phase 2 |
+| `AGW-R5` | Phase 3 |
+| `AGW-R6` | Phase 3, then Phase 8 for expanded budget/governance coverage |
+| `AGW-R7` | Cross-phase invariant |
+| `AGW-R8` | Phase 5 |
+| `AGW-R9` | Phase 6 |
+| `AGW-R10` | Phase 4 initial routing, Phase 5 catalog support, Phase 7 operational hardening |
+| `AGW-R11` | Phase 7 |
+| `AGW-R12` | Cross-phase invariant |
+| `AGW-R13` | Cross-phase invariant |
+
 ## Related Documentation
 
 - [`docs/plans/2026-04-25-model-namespacing-and-pricing-strategy.md`](/Users/bharrington/Projects/redhat/chatui/chatplatform/docs/plans/2026-04-25-model-namespacing-and-pricing-strategy.md)
 - [`docs/plans/2026-04-25-guarded-rebac-control-plane.md`](/Users/bharrington/Projects/redhat/chatui/chatplatform/docs/plans/2026-04-25-guarded-rebac-control-plane.md)
 - [`docs/superpowers/plans/2026-04-24-openai-compatible-completions-endpoint.md`](/Users/bharrington/Projects/redhat/chatui/chatplatform/docs/superpowers/plans/2026-04-24-openai-compatible-completions-endpoint.md)
-
