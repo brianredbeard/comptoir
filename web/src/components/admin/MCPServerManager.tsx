@@ -26,6 +26,7 @@ export function MCPServerManager() {
   const { addAlert } = useAlerts();
   const [servers, setServers] = useState<MCPServer[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [expandedServers, setExpandedServers] = useState<Set<string>>(new Set());
   const [tools, setTools] = useState<Map<string, MCPTool[]>>(new Map());
   const [testingServer, setTestingServer] = useState<string | null>(null);
@@ -41,7 +42,9 @@ export function MCPServerManager() {
     try {
       const data = await mcpApi.listServers();
       setServers(data);
+      setLoadError(null); // Clear error on success
     } catch (err) {
+      setLoadError('Failed to load MCP servers');
       addAlert('danger', 'Failed to load MCP servers');
     } finally {
       setLoading(false);
@@ -90,6 +93,7 @@ export function MCPServerManager() {
       loadServers();
     } catch (err) {
       addAlert('danger', 'Connection test failed');
+      loadServers(); // Refresh to show persisted offline/error state
     } finally {
       setTestingServer(null);
     }
@@ -116,6 +120,84 @@ export function MCPServerManager() {
     } catch (err) {
       addAlert('danger', 'Failed to create server');
     }
+  };
+
+  const formatRelativeTime = (isoTimestamp: string): string => {
+    const now = Date.now();
+    const then = new Date(isoTimestamp).getTime();
+    const diffMs = now - then;
+
+    const seconds = Math.floor(diffMs / 1000);
+    const minutes = Math.floor(seconds / 60);
+    const hours = Math.floor(minutes / 60);
+    const days = Math.floor(hours / 24);
+
+    if (seconds < 60) return 'just now';
+    if (minutes < 60) return `${minutes}m ago`;
+    if (hours < 24) return `${hours}h ago`;
+    return `${days}d ago`;
+  };
+
+  const renderHealthBadge = (server: MCPServer) => {
+    let badge;
+    let subtitle;
+
+    // Not scanned - server has never been tested
+    if (!server.last_test_status) {
+      badge = <Label color="grey">Not scanned</Label>;
+      subtitle = null;
+    }
+    // Offline - last test failed
+    else if (server.last_test_status === 'offline') {
+      badge = <Label color="red">Offline</Label>;
+      const errorMsg = server.last_test_error || 'connection failed';
+      const timeAgo = server.last_tested_at ? formatRelativeTime(server.last_tested_at) : '';
+      subtitle = timeAgo ? `${errorMsg} · checked ${timeAgo}` : errorMsg;
+    }
+    // Error - last test returned unexpected error
+    else if (server.last_test_status === 'error') {
+      badge = <Label color="orange">Error</Label>;
+      const errorMsg = server.last_test_error || 'unknown error';
+      const timeAgo = server.last_tested_at ? formatRelativeTime(server.last_tested_at) : '';
+      subtitle = timeAgo ? `${errorMsg} · checked ${timeAgo}` : errorMsg;
+    }
+    // OK - server responded successfully
+    else if (server.last_test_status === 'ok') {
+      const count = server.last_discovered_tool_count;
+
+      // Defensive fallback - ok status but no count persisted
+      if (count === null || count === undefined) {
+        badge = <Label color="grey">Healthy</Label>;
+        subtitle = server.last_tested_at ? `checked ${formatRelativeTime(server.last_tested_at)}` : null;
+      }
+      // Zero tools
+      else if (count === 0) {
+        badge = <Label color="grey">0 tools</Label>;
+        subtitle = server.last_tested_at ? `checked ${formatRelativeTime(server.last_tested_at)}` : null;
+      }
+      // Tools found
+      else {
+        const label = count === 1 ? '1 tool' : `${count} tools`;
+        badge = <Badge isRead={false}>{label}</Badge>;
+        subtitle = server.last_tested_at ? `checked ${formatRelativeTime(server.last_tested_at)}` : null;
+      }
+    }
+    // Unknown state fallback
+    else {
+      badge = <Label color="grey">Unknown</Label>;
+      subtitle = null;
+    }
+
+    return (
+      <div>
+        {badge}
+        {subtitle && (
+          <div style={{ fontSize: '0.85em', color: 'var(--pf-t--global--text--color--subtle)', marginTop: '0.25rem' }}>
+            {subtitle}
+          </div>
+        )}
+      </div>
+    );
   };
 
   if (loading) {
@@ -178,7 +260,7 @@ export function MCPServerManager() {
                     <Label color={server.status === 'active' ? 'green' : 'grey'}>{server.status}</Label>
                   </DataListCell>,
                   <DataListCell key="tools">
-                    <Badge>{tools.get(server.id)?.length ?? '?'} tools</Badge>
+                    {renderHealthBadge(server)}
                   </DataListCell>,
                   <DataListCell key="actions">
                     <Button variant="secondary" size="sm" onClick={() => handleTestConnection(server.id)} isLoading={testingServer === server.id}>
@@ -203,7 +285,20 @@ export function MCPServerManager() {
         ))}
       </DataList>
 
-      {servers.length === 0 && <div style={{ textAlign: 'center', padding: 'var(--pf-t--global--spacer--2xl)', color: 'var(--pf-t--global--text--color--subtle)' }}>No MCP servers configured</div>}
+      {loadError && servers.length === 0 && (
+        <div style={{ textAlign: 'center', padding: 'var(--pf-t--global--spacer--2xl)' }}>
+          <div style={{ color: 'var(--pf-t--global--color--status--danger--default)', marginBottom: 'var(--pf-t--global--spacer--md)' }}>
+            {loadError}
+          </div>
+          <Button onClick={loadServers}>Retry</Button>
+        </div>
+      )}
+
+      {!loadError && servers.length === 0 && (
+        <div style={{ textAlign: 'center', padding: 'var(--pf-t--global--spacer--2xl)', color: 'var(--pf-t--global--text--color--subtle)' }}>
+          No MCP servers configured
+        </div>
+      )}
 
       <div style={{ marginTop: 'var(--pf-t--global--spacer--2xl)', padding: 'var(--pf-t--global--spacer--lg)', border: '1px solid var(--pf-t--global--border--color--default)', borderRadius: 'var(--pf-t--global--border--radius--small)' }}>
         <h4 style={{ marginBottom: '0.5rem' }}>Allowed Internal Hosts</h4>
