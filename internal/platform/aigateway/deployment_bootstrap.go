@@ -9,22 +9,61 @@ import (
 	"github.com/redhat/chatplatform/internal/rebac"
 )
 
-// sanitizeSpiceDBID replaces characters not allowed in SpiceDB ObjectId.
+// encodeSpiceDBID reversibly encodes a string for use as a SpiceDB ObjectId.
 // SpiceDB allows: a-zA-Z0-9/_|\-=+ and *
-// Common offenders: dots (version numbers), colons (OCI tags), spaces (display names used as provider names).
-func sanitizeSpiceDBID(id string) string {
+// Uses ~ as escape prefix: disallowed chars become ~XX (lowercase hex).
+// Literal ~ becomes ~7e. This is reversible and alias-free.
+func encodeSpiceDBID(id string) string {
 	var b strings.Builder
-	for _, c := range id {
-		switch {
-		case (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'):
-			b.WriteRune(c)
-		case c == '/' || c == '_' || c == '-' || c == '|' || c == '\\' || c == '=' || c == '+':
-			b.WriteRune(c)
-		default:
-			b.WriteRune('_')
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if isSpiceDBSafe(c) {
+			b.WriteByte(c)
+		} else {
+			fmt.Fprintf(&b, "~%02x", c)
 		}
 	}
 	return b.String()
+}
+
+// decodeSpiceDBID reverses encodeSpiceDBID.
+func decodeSpiceDBID(encoded string) string {
+	var b strings.Builder
+	for i := 0; i < len(encoded); i++ {
+		if encoded[i] == '~' && i+2 < len(encoded) {
+			hi := unhex(encoded[i+1])
+			lo := unhex(encoded[i+2])
+			if hi >= 0 && lo >= 0 {
+				b.WriteByte(byte(hi<<4 | lo))
+				i += 2
+				continue
+			}
+		}
+		b.WriteByte(encoded[i])
+	}
+	return b.String()
+}
+
+func isSpiceDBSafe(c byte) bool {
+	switch {
+	case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		return true
+	case c == '/' || c == '_' || c == '-' || c == '|' || c == '\\' || c == '=' || c == '+':
+		return true
+	default:
+		return false
+	}
+}
+
+func unhex(c byte) int {
+	switch {
+	case c >= '0' && c <= '9':
+		return int(c - '0')
+	case c >= 'a' && c <= 'f':
+		return int(c - 'a' + 10)
+	default:
+		return -1
+	}
 }
 
 // EnsureGatewayTuples bootstraps all gateway resource relationship tuples in SpiceDB.
@@ -71,7 +110,7 @@ func ensureModelTuples(ctx context.Context, checker rebac.Checker, pool DBQuerie
 		}
 
 		// Composite model ID as SpiceDB resource (sanitized for SpiceDB ObjectId regex)
-		compositeID := sanitizeSpiceDBID(providerName + "/" + modelID)
+		compositeID := encodeSpiceDBID(providerName + "/" + modelID)
 		if seen[compositeID] {
 			continue
 		}
@@ -119,7 +158,7 @@ func ensureProviderTuples(ctx context.Context, checker rebac.Checker, pool DBQue
 		updates = append(updates, rebac.RelationshipUpdate{
 			Operation:    rebac.RelationshipCreate,
 			ResourceType: "provider",
-			ResourceID:   sanitizeSpiceDBID(providerName),
+			ResourceID:   encodeSpiceDBID(providerName),
 			Relation:     "user_access",
 			SubjectType:  "user",
 			SubjectID:    "*",
@@ -165,7 +204,7 @@ func ensureDeploymentTuples(ctx context.Context, checker rebac.Checker, pool DBQ
 				ResourceID:   deploymentID,
 				Relation:     "provider",
 				SubjectType:  "provider",
-				SubjectID:    sanitizeSpiceDBID(providerName),
+				SubjectID:    encodeSpiceDBID(providerName),
 			},
 			rebac.RelationshipUpdate{
 				Operation:    rebac.RelationshipCreate,

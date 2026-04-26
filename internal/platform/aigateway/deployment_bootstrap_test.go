@@ -8,6 +8,48 @@ import (
 	"github.com/redhat/chatplatform/internal/rebac"
 )
 
+func TestEncodeSpiceDBID_Reversible(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+	}{
+		{"simple", "openai/gpt-4o"},
+		{"dots", "gemini/models/gemini-2.5-flash"},
+		{"colon", "ramalama/tinyllama:latest"},
+		{"space", "Local ramalama/tinyllama"},
+		{"underscore", "gemini/models/gemini-2_5-flash"},
+		{"mixed", "a.b:c d_e"},
+		{"empty", ""},
+		{"all allowed", "aZ09/_|-=+"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			encoded := encodeSpiceDBID(tt.input)
+			decoded := decodeSpiceDBID(encoded)
+			if decoded != tt.input {
+				t.Errorf("roundtrip failed: %q → %q → %q", tt.input, encoded, decoded)
+			}
+		})
+	}
+}
+
+func TestEncodeSpiceDBID_NoAliasing(t *testing.T) {
+	// These three distinct IDs must produce distinct encoded values
+	ids := []string{
+		"gemini/models/gemini-2.5-flash",  // dot
+		"gemini/models/gemini-2:5-flash",  // colon
+		"gemini/models/gemini-2_5-flash",  // underscore (literal)
+	}
+	seen := make(map[string]string)
+	for _, id := range ids {
+		enc := encodeSpiceDBID(id)
+		if prev, ok := seen[enc]; ok {
+			t.Errorf("aliasing: %q and %q both encode to %q", prev, id, enc)
+		}
+		seen[enc] = id
+	}
+}
+
 type mockCheckerForBootstrap struct {
 	writtenUpdates []rebac.RelationshipUpdate
 	writeErr       error
@@ -104,7 +146,7 @@ func TestEnsureGatewayTuples_BootstrapsAllResources(t *testing.T) {
 	if len(modelIDs) != 2 {
 		t.Fatalf("expected 2 model IDs, got %d", len(modelIDs))
 	}
-	expected := map[string]bool{"openai/gpt-4o": true, "gemini/models/gemini-2_5-flash": true}
+	expected := map[string]bool{"openai/gpt-4o": true, "gemini/models/gemini-2~2e5-flash": true}
 	for _, id := range modelIDs {
 		if !expected[id] {
 			t.Errorf("unexpected model resource ID: %q", id)
