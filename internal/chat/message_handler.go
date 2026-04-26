@@ -433,7 +433,7 @@ func (h *MessageHandler) HandleSendMessage(w http.ResponseWriter, r *http.Reques
 	}
 
 	// Get provider for this model
-	provider, modelID, err := h.registry.GetProviderForModel(r.Context(), conv.ModelID)
+	provider, _, modelID, err := h.registry.GetProviderForModel(r.Context(), conv.ModelID)
 	if err != nil {
 		slog.Error("get provider failed", "error", err, "model", conv.ModelID)
 		api.WriteError(w, http.StatusServiceUnavailable, "PROVIDER_UNAVAILABLE", "provider not available")
@@ -1072,7 +1072,7 @@ func (h *MessageHandler) HandleRegenerateMessage(w http.ResponseWriter, r *http.
 	}
 
 	// Get provider for target model
-	provider, modelID, err := h.registry.GetProviderForModel(r.Context(), targetModel)
+	provider, _, modelID, err := h.registry.GetProviderForModel(r.Context(), targetModel)
 	if err != nil {
 		slog.Error("get provider failed", "error", err, "model", targetModel)
 		api.WriteError(w, http.StatusServiceUnavailable, "PROVIDER_UNAVAILABLE", "provider not available")

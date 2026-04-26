@@ -11,17 +11,18 @@ import (
 	"github.com/google/uuid"
 	"github.com/mozilla-ai/any-llm-go/providers"
 	"github.com/redhat/chatplatform/internal/auth"
+	"github.com/redhat/chatplatform/pkg/aigateway/runtime"
 	"github.com/redhat/chatplatform/pkg/models"
 )
 
-// fakeAuthMiddleware simulates auth.Middleware by injecting user and scopes from test headers.
+// fakeAuthMiddleware simulates auth.Middleware by injecting user, principal, and scopes from test headers.
 // X-Test-User: <user-id> (required for auth)
 // X-Test-Scopes: <comma-separated scopes> (optional, for PAT simulation)
 func fakeAuthMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 
-		// Inject user if X-Test-User is present
+		// Inject user and principal if X-Test-User is present
 		if userID := r.Header.Get("X-Test-User"); userID != "" {
 			uid, err := uuid.Parse(userID)
 			if err != nil {
@@ -33,15 +34,26 @@ func fakeAuthMiddleware(next http.Handler) http.Handler {
 				Email: "test@example.com",
 			}
 			ctx = auth.WithUser(ctx, user)
-		}
 
-		// Inject scopes if X-Test-Scopes is present
-		if scopesHeader := r.Header.Get("X-Test-Scopes"); scopesHeader != "" {
-			scopes := strings.Split(scopesHeader, ",")
-			for i := range scopes {
-				scopes[i] = strings.TrimSpace(scopes[i])
+			// Build principal context
+			principal := &auth.PrincipalContext{
+				PrincipalType: auth.PrincipalUser,
+				PrincipalID:   uid.String(),
+				UserID:        &uid,
+				AuthMethod:    auth.AuthMethodPAT,
 			}
-			ctx = auth.WithScopes(ctx, scopes)
+
+			// Inject scopes if present
+			if scopesHeader := r.Header.Get("X-Test-Scopes"); scopesHeader != "" {
+				scopes := strings.Split(scopesHeader, ",")
+				for i := range scopes {
+					scopes[i] = strings.TrimSpace(scopes[i])
+				}
+				principal.Scopes = scopes
+				ctx = auth.WithScopes(ctx, scopes)
+			}
+
+			ctx = auth.WithPrincipal(ctx, principal)
 		}
 
 		next.ServeHTTP(w, r.WithContext(ctx))
@@ -65,7 +77,8 @@ func setupIntegrationRouter(h *Handler) http.Handler {
 
 // TestIntegration_Unauthenticated verifies that requests without a user return 401.
 func TestIntegration_Unauthenticated(t *testing.T) {
-	h := NewHandler(nil, nil, nil)
+	rt := newTestRuntime(nil, nil, nil)
+	h := NewHandler(rt)
 	router := setupIntegrationRouter(h)
 
 	body := `{"model":"gpt-4","messages":[{"role":"user","content":"Hello"}]}`
@@ -97,7 +110,8 @@ func TestIntegration_Unauthenticated(t *testing.T) {
 
 // TestIntegration_InsufficientScope verifies that PAT with chat:read scope cannot access chat:write endpoint.
 func TestIntegration_InsufficientScope(t *testing.T) {
-	h := NewHandler(nil, nil, nil)
+	rt := newTestRuntime(nil, nil, nil)
+	h := NewHandler(rt)
 	router := setupIntegrationRouter(h)
 
 	body := `{"model":"gpt-4","messages":[{"role":"user","content":"Hello"}]}`
@@ -130,23 +144,24 @@ func TestIntegration_InsufficientScope(t *testing.T) {
 
 // TestIntegration_CorrectScope verifies that PAT with chat:write scope can access chat completions.
 func TestIntegration_CorrectScope(t *testing.T) {
-	// Use mock provider
-	mockProv := &mockProvider{
-		completionResp: &providers.ChatCompletion{
+	// Setup mock executor with completion response
+	executor := &mockExecutor{
+		completion: &providers.ChatCompletion{
 			ID:      "test-id",
 			Object:  "chat.completion",
 			Model:   "gpt-4",
 			Choices: []providers.Choice{{Message: providers.Message{Role: "assistant", Content: "Test response"}}},
 		},
 	}
-	registry := &mockRegistry{provider: mockProv, model: "gpt-4"}
-
-	h := &Handler{
-		providerGetter: registry,
-		modelLister:    nil,
-		usageStore:     nil,
+	decision := &runtime.RouteDecision{
+		Executor:      executor,
+		ResolvedModel: "gpt-4",
+		ProviderName:  "openai",
 	}
-	router := setupIntegrationRouter(h)
+	router := &mockRouter{decision: decision}
+	rt := newTestRuntime(router, nil, nil)
+	h := NewHandler(rt)
+	httpRouter := setupIntegrationRouter(h)
 
 	body := `{"model":"gpt-4","messages":[{"role":"user","content":"Hello"}]}`
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader([]byte(body)))
@@ -155,7 +170,7 @@ func TestIntegration_CorrectScope(t *testing.T) {
 	req.Header.Set("X-Test-Scopes", "chat:read,chat:write") // Sufficient scopes
 
 	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
+	httpRouter.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected 200 OK, got %d: %s", rec.Code, rec.Body.String())
@@ -164,7 +179,8 @@ func TestIntegration_CorrectScope(t *testing.T) {
 
 // TestIntegration_ModelsAllowsReadScope verifies that models endpoint accepts chat:read scope.
 func TestIntegration_ModelsAllowsReadScope(t *testing.T) {
-	h := NewHandler(nil, nil, nil)
+	rt := newTestRuntime(nil, nil, nil)
+	h := NewHandler(rt)
 	router := setupIntegrationRouter(h)
 
 	req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)

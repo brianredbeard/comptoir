@@ -65,7 +65,7 @@ func (e *LLMExecutor) Execute(ctx context.Context, run *models.AgentRun, execCtx
 	}
 
 	// Get provider (registry returns the bare model name the provider expects)
-	provider, resolvedModel, err := e.providerRegistry.GetProviderForModel(ctx, modelID)
+	provider, _, resolvedModel, err := e.providerRegistry.GetProviderForModel(ctx, modelID)
 	if err != nil {
 		return fmt.Errorf("get provider for model %s: %w", modelID, err)
 	}

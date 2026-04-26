@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -353,11 +354,12 @@ func TestMiddlewareChain_OIDCServiceAccountPath(t *testing.T) {
 
 	bearerToken := "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.service-account-token"
 	clientID := "automation-bot"
+	subjectUUID := uuid.New()
 	authProvider := &mockAuthProvider{
 		bearerIdentities: map[string]*BearerIdentity{
 			bearerToken: {
-				Subject:         "sa|bot123",
-				ClientID:        clientID,
+				Subject:          subjectUUID.String(),
+				ClientID:         clientID,
 				IsServiceAccount: true,
 			},
 		},
@@ -481,4 +483,87 @@ func TestMiddlewareChain_InvalidBearer(t *testing.T) {
 	wrapped.ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
+// Test: Service account with valid UUID subject sets ServiceAccountID
+func TestMiddleware_ServiceAccountUUIDSubject(t *testing.T) {
+	users := &mockUserStore{}
+	
+	bearerToken := "test-sa-token-uuid"
+	subjectUUID := uuid.New()
+	clientID := "automation-service"
+	authProvider := &mockAuthProvider{
+		bearerIdentities: map[string]*BearerIdentity{
+			bearerToken: {
+				Subject:          subjectUUID.String(),
+				ClientID:         clientID,
+				IsServiceAccount: true,
+			},
+		},
+	}
+
+	sessions := NewSessionStore()
+	mw := Middleware(sessions, users, authProvider, nil)
+
+	var capturedPrincipal *PrincipalContext
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capturedPrincipal = PrincipalFromContext(r.Context())
+		w.WriteHeader(http.StatusOK)
+	})
+
+	wrapped := mw(handler)
+	req := httptest.NewRequest("GET", "/test", nil)
+	req.Header.Set("Authorization", "Bearer "+bearerToken)
+	w := httptest.NewRecorder()
+
+	wrapped.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	require.NotNil(t, capturedPrincipal)
+	assert.Equal(t, PrincipalServiceAccount, capturedPrincipal.PrincipalType)
+	require.NotNil(t, capturedPrincipal.ServiceAccountID, "ServiceAccountID should be set from Subject UUID")
+	assert.Equal(t, subjectUUID, *capturedPrincipal.ServiceAccountID)
+	assert.Equal(t, clientID, capturedPrincipal.PrincipalID)
+}
+
+// Test: Service account with non-UUID subject returns 401
+func TestMiddleware_ServiceAccountNonUUIDSubjectRejects(t *testing.T) {
+	users := &mockUserStore{}
+	
+	bearerToken := "test-sa-token-invalid"
+	clientID := "broken-service"
+	authProvider := &mockAuthProvider{
+		bearerIdentities: map[string]*BearerIdentity{
+			bearerToken: {
+				Subject:          "sa|not-a-uuid",
+				ClientID:         clientID,
+				IsServiceAccount: true,
+			},
+		},
+	}
+
+	sessions := NewSessionStore()
+	mw := Middleware(sessions, users, authProvider, nil)
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Fatal("handler should not be called when SA has non-UUID subject")
+	})
+
+	wrapped := mw(handler)
+	req := httptest.NewRequest("GET", "/test", nil)
+	req.Header.Set("Authorization", "Bearer "+bearerToken)
+	w := httptest.NewRecorder()
+
+	wrapped.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusUnauthorized, w.Code, "should reject non-UUID service account subject")
+
+	// Check response body for error code
+	var resp map[string]interface{}
+	err := json.Unmarshal(w.Body.Bytes(), &resp)
+	require.NoError(t, err, "response body should be valid JSON")
+	require.NotNil(t, resp["error"], "response should have error field")
+	errorDetail := resp["error"].(map[string]interface{})
+	assert.Equal(t, "INVALID_SA_IDENTITY", errorDetail["code"], "should return INVALID_SA_IDENTITY error code")
 }

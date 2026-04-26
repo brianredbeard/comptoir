@@ -97,10 +97,22 @@ func Middleware(sessions SessionStoreInterface, users UserStoreInterface, authPr
 						}
 
 						if identity.IsServiceAccount {
-							// Service account - skip user upsert
+							// Service account - parse Subject as UUID and set ServiceAccountID
+							subjectUUID, err := uuid.Parse(identity.Subject)
+							if err != nil {
+								slog.Error("service account has non-UUID subject",
+									"client_id", identity.ClientID,
+									"subject", identity.Subject,
+								)
+								api.WriteError(w, http.StatusUnauthorized, "INVALID_SA_IDENTITY",
+									"service account identity could not be resolved")
+								return
+							}
+
 							principal := &PrincipalContext{
 								PrincipalType:    PrincipalServiceAccount,
 								PrincipalID:      identity.ClientID,
+								ServiceAccountID: &subjectUUID,
 								AuthMethod:       AuthMethodClientCredential,
 								KeycloakSubject:  identity.Subject,
 								KeycloakClientID: &identity.ClientID,

@@ -29,6 +29,7 @@ import (
 	"github.com/redhat/chatplatform/internal/mcp"
 	"github.com/redhat/chatplatform/internal/mcpctrl"
 	"github.com/redhat/chatplatform/internal/openaicompat"
+	"github.com/redhat/chatplatform/internal/platform/aigateway"
 	"github.com/redhat/chatplatform/internal/platform/config"
 	"github.com/redhat/chatplatform/internal/platform/db"
 	"github.com/redhat/chatplatform/internal/platform/llm"
@@ -37,6 +38,8 @@ import (
 	"github.com/redhat/chatplatform/internal/platform/provider"
 	"github.com/redhat/chatplatform/internal/platform/runtime"
 	"github.com/redhat/chatplatform/internal/platform/vault"
+	"github.com/redhat/chatplatform/pkg/aigateway/policy"
+	gwRuntime "github.com/redhat/chatplatform/pkg/aigateway/runtime"
 	"github.com/redhat/chatplatform/internal/prompts"
 	appRebac "github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/internal/saved"
@@ -385,7 +388,49 @@ func run(logger *slog.Logger) error {
 			r.Use(openaicompat.OpenAIErrorRewriterMiddleware)
 			r.Use(authMiddleware)
 			if rt.DB.Pool != nil {
-				openaiHandler := openaicompat.NewHandler(providerRegistry, modelLister, usageStore)
+				// Create runtime adapters
+				var gwRouter gwRuntime.Router
+				var gwBudgetChecker gwRuntime.BudgetChecker
+				var gwUsageRecorder gwRuntime.UsageRecorder
+				var gwCatalog gwRuntime.Catalog
+				if providerRegistry != nil {
+					gwRouter = aigateway.NewProviderRouter(providerRegistry)
+				}
+				if usageStore != nil {
+					adapter := aigateway.NewUsageAdapter(usageStore)
+					gwBudgetChecker = adapter
+					gwUsageRecorder = adapter
+				}
+				if modelLister != nil {
+					gwCatalog = aigateway.NewCatalogAdapter(modelLister)
+				}
+
+				// Create policy pipeline with ReBAC stages
+				var gwPolicy policy.Evaluator
+				if rt.AuthzChecker != nil {
+					gwPolicy = policy.NewPipeline(
+						policy.WithPreflightStages(
+							aigateway.NewWorkspaceInvokeStage(rt.AuthzChecker),
+							aigateway.NewModelUseStage(rt.AuthzChecker),
+						),
+						policy.WithPostRouteStages(
+							aigateway.NewProviderUseStage(rt.AuthzChecker),
+						),
+					)
+				} else {
+					slog.Warn("SpiceDB not available — gateway policy evaluation disabled")
+				}
+
+				// Create gateway runtime
+				gatewayRuntime := gwRuntime.New(
+					gwRuntime.WithRouter(gwRouter),
+					gwRuntime.WithBudgetChecker(gwBudgetChecker),
+					gwRuntime.WithUsageRecorder(gwUsageRecorder),
+					gwRuntime.WithCatalog(gwCatalog),
+					gwRuntime.WithPolicy(gwPolicy),
+				)
+
+				openaiHandler := openaicompat.NewHandler(gatewayRuntime)
 				openaiHandler.RegisterRoutes(r)
 			}
 		})

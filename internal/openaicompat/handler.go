@@ -3,52 +3,29 @@ package openaicompat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
-	"strings"
 
 	"github.com/google/uuid"
 	"github.com/mozilla-ai/any-llm-go/providers"
 	"github.com/redhat/chatplatform/internal/auth"
-	"github.com/redhat/chatplatform/internal/chat"
-	"github.com/redhat/chatplatform/internal/platform/llm"
+	"github.com/redhat/chatplatform/pkg/aigateway/core"
+	"github.com/redhat/chatplatform/pkg/aigateway/policy"
+	"github.com/redhat/chatplatform/pkg/aigateway/runtime"
 	"github.com/redhat/chatplatform/pkg/api"
 	oaiproto "github.com/redhat/chatplatform/pkg/aigateway/protocol/openai"
 )
 
-// ProviderGetter resolves a model ID to a provider instance.
-type ProviderGetter interface {
-	GetProviderForModel(ctx context.Context, modelID string) (providers.Provider, string, error)
-}
-
-// UsageRecorder validates pricing, checks budgets, and records token usage.
-// Same interface as chat.UsageRecorder — duplicated here to avoid circular imports.
-type UsageRecorder interface {
-	ValidatePricing(ctx context.Context, fullModelID string) error
-	GetUserBudget(ctx context.Context, userID uuid.UUID) (budget *float64, resetDay int, currentSpend float64, err error)
-	GetActiveOverrideAmount(ctx context.Context, userID uuid.UUID) (overrideUSD *float64, err error)
-	Record(ctx context.Context, userID uuid.UUID, workspaceID *uuid.UUID, providerName, modelID string, conversationID, messageID uuid.UUID, inputTokens, outputTokens int) error
-}
-
 // Handler serves OpenAI-compatible completion endpoints.
 type Handler struct {
-	providerGetter ProviderGetter
-	modelLister    chat.ModelLister
-	usageStore     UsageRecorder
+	runtime *runtime.Runtime
 }
 
 // NewHandler creates an OpenAI-compatible handler.
-// registry satisfies ProviderGetter. usageStore may be nil (usage tracking disabled).
-func NewHandler(registry *llm.ProviderRegistry, modelLister chat.ModelLister, usageStore UsageRecorder) *Handler {
-	h := &Handler{
-		modelLister: modelLister,
-		usageStore:  usageStore,
-	}
-	if registry != nil {
-		h.providerGetter = registry
-	}
-	return h
+func NewHandler(rt *runtime.Runtime) *Handler {
+	return &Handler{runtime: rt}
 }
 
 // HandleChatCompletions handles POST /openai/v1/chat/completions
@@ -74,92 +51,146 @@ func (h *Handler) HandleChatCompletions(w http.ResponseWriter, r *http.Request) 
 
 	ctx := r.Context()
 
-	// User authentication check
-	user := auth.UserFromContext(ctx)
-	if user == nil {
+	// Principal authentication check
+	principalCtx := auth.PrincipalFromContext(ctx)
+	if principalCtx == nil {
 		oaiproto.WriteError(w, http.StatusUnauthorized, "not authenticated")
 		return
 	}
 
-	// Provider registry check
-	if h.providerGetter == nil {
-		oaiproto.WriteError(w, http.StatusServiceUnavailable, "OpenAI-compatible endpoint requires STANDARD or SCALED mode")
+	// Construct gateway principal
+	var principalID uuid.UUID
+	if principalCtx.UserID != nil {
+		principalID = *principalCtx.UserID
+	} else if principalCtx.ServiceAccountID != nil {
+		principalID = *principalCtx.ServiceAccountID
+	} else {
+		oaiproto.WriteError(w, http.StatusUnauthorized, "principal has no ID")
 		return
 	}
 
-	// Pricing validation
-	if h.usageStore != nil {
-		if err := h.usageStore.ValidatePricing(ctx, params.Model); err != nil {
-			oaiproto.WriteError(w, http.StatusFailedDependency, fmt.Sprintf("model %s is not priced", params.Model))
+	principal := core.Principal{
+		ID:          principalID,
+		SubjectType: core.SubjectType(principalCtx.PrincipalType),
+		AuthMethod:  core.AuthMethod(principalCtx.AuthMethod),
+		Scopes:      principalCtx.Scopes,
+	}
+
+	// Parse optional X-Workspace-ID header
+	var workspaceID *uuid.UUID
+	if wsHeader := r.Header.Get("X-Workspace-ID"); wsHeader != "" {
+		parsed, err := uuid.Parse(wsHeader)
+		if err != nil {
+			oaiproto.WriteError(w, http.StatusBadRequest, "invalid X-Workspace-ID: must be a valid UUID")
 			return
 		}
+		workspaceID = &parsed
 	}
 
-	// Budget check
-	if h.usageStore != nil {
-		exceeded, warning := checkUserBudget(ctx, h.usageStore, user.ID)
-		if exceeded {
-			oaiproto.WriteError(w, http.StatusPaymentRequired, "monthly budget exceeded")
-			return
-		}
-		if warning != "" {
-			w.Header().Set("X-Budget-Warning", warning)
-		}
-	}
-
-	// Provider dispatch
-	provider, resolvedModel, err := h.providerGetter.GetProviderForModel(ctx, params.Model)
-	if err != nil {
-		oaiproto.WriteError(w, http.StatusBadGateway, fmt.Sprintf("failed to get provider: %v", err))
-		return
-	}
-
-	// Update params with resolved model
-	params.Model = resolvedModel
-
-	// Route to streaming or non-streaming handler
+	// Route to streaming or non-streaming
 	if params.Stream {
-		h.handleStreaming(w, r, ctx, provider, params, user.ID)
+		h.handleStreaming(w, ctx, principal, workspaceID, params)
 		return
 	}
 
-	// Non-streaming completion
-	resp, err := provider.Completion(ctx, params)
+	// Non-streaming completion via runtime
+	result, err := h.runtime.Execute(ctx, principal, workspaceID, params)
 	if err != nil {
-		oaiproto.WriteError(w, http.StatusBadGateway, fmt.Sprintf("completion failed: %v", err))
+		h.writeRuntimeError(w, err)
 		return
 	}
 
-	// Record usage
-	if h.usageStore != nil && resp.Usage != nil {
-		recordUsage(ctx, h.usageStore, user.ID, params.Model, resp.Usage.PromptTokens, resp.Usage.CompletionTokens)
+	// Set budget warning header if present
+	if result.BudgetWarning != "" {
+		w.Header().Set("X-Budget-Warning", result.BudgetWarning)
 	}
 
 	// Return completion
-	api.WriteJSON(w, http.StatusOK, resp)
+	api.WriteJSON(w, http.StatusOK, result.Response)
+}
+
+// handleStreaming handles streaming completions via runtime.
+func (h *Handler) handleStreaming(w http.ResponseWriter, ctx context.Context, principal core.Principal, workspaceID *uuid.UUID, params providers.CompletionParams) {
+	// Execute stream via runtime
+	result, err := h.runtime.ExecuteStream(ctx, principal, workspaceID, params)
+	if err != nil {
+		h.writeRuntimeError(w, err)
+		return
+	}
+
+	// Set budget warning header if present
+	if result.BudgetWarning != "" {
+		w.Header().Set("X-Budget-Warning", result.BudgetWarning)
+	}
+
+	// Create SSE writer
+	sseWriter, err := oaiproto.NewSSEWriter(w)
+	if err != nil {
+		oaiproto.WriteError(w, http.StatusInternalServerError, "streaming not supported by this server")
+		return
+	}
+
+	// Forward chunks
+	for chunk := range result.Chunks {
+		if err := sseWriter.WriteChunk(chunk); err != nil {
+			slog.Warn("failed to write chunk", "error", err)
+			return
+		}
+	}
+
+	// Check for stream errors
+	for err := range result.Errors {
+		if writeErr := sseWriter.WriteStreamError(err); writeErr != nil {
+			slog.Warn("failed to write stream error", "error", writeErr)
+		}
+	}
+
+	// Write [DONE] terminator
+	if err := sseWriter.WriteDone(); err != nil {
+		slog.Warn("failed to write done", "error", err)
+	}
+}
+
+// writeRuntimeError maps runtime errors to HTTP status codes.
+func (h *Handler) writeRuntimeError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, policy.ErrPolicyDenied):
+		oaiproto.WriteError(w, http.StatusForbidden, err.Error())
+	case errors.Is(err, core.ErrUnauthorized):
+		oaiproto.WriteError(w, http.StatusUnauthorized, err.Error())
+	case errors.Is(err, core.ErrBudgetExceeded):
+		oaiproto.WriteError(w, http.StatusPaymentRequired, "monthly budget exceeded")
+	case errors.Is(err, core.ErrPricingNotConfigured):
+		oaiproto.WriteError(w, http.StatusFailedDependency, err.Error())
+	case errors.Is(err, core.ErrNotConfigured):
+		oaiproto.WriteError(w, http.StatusServiceUnavailable, "OpenAI-compatible endpoint requires STANDARD or SCALED mode")
+	case errors.Is(err, core.ErrRouteNotFound):
+		oaiproto.WriteError(w, http.StatusBadGateway, fmt.Sprintf("route error: %v", err))
+	case errors.Is(err, core.ErrProviderUnavailable):
+		oaiproto.WriteError(w, http.StatusBadGateway, fmt.Sprintf("provider error: %v", err))
+	default:
+		oaiproto.WriteError(w, http.StatusBadGateway, fmt.Sprintf("gateway error: %v", err))
+	}
 }
 
 // HandleListModels handles GET /openai/v1/models
 func (h *Handler) HandleListModels(w http.ResponseWriter, r *http.Request) {
-	models := []oaiproto.Model{}
+	modelInfos, err := h.runtime.ListModels(r.Context())
+	if err != nil {
+		slog.Error("failed to list models", "error", err)
+		oaiproto.WriteError(w, http.StatusInternalServerError, "failed to list models: "+err.Error())
+		return
+	}
 
-	if h.modelLister != nil {
-		enabled, err := h.modelLister.ListEnabledModels(r.Context())
-		if err != nil {
-			slog.Error("failed to list models", "error", err)
-			oaiproto.WriteError(w, http.StatusInternalServerError, "failed to list models: "+err.Error())
-			return
-		}
-
-		// Map EnabledModelResponse to OpenAI format
-		for _, m := range enabled {
-			models = append(models, oaiproto.Model{
-				ID:      m.ID,
-				Object:  "model",
-				Created: 0,
-				OwnedBy: m.Provider,
-			})
-		}
+	// Map core.ModelInfo to OpenAI format
+	models := make([]oaiproto.Model, 0, len(modelInfos))
+	for _, m := range modelInfos {
+		models = append(models, oaiproto.Model{
+			ID:      m.ID,
+			Object:  "model",
+			Created: 0,
+			OwnedBy: m.Provider,
+		})
 	}
 
 	resp := oaiproto.ModelListResponse{
@@ -169,128 +200,3 @@ func (h *Handler) HandleListModels(w http.ResponseWriter, r *http.Request) {
 	oaiproto.WriteJSON(w, http.StatusOK, resp)
 }
 
-// checkUserBudget checks if the user has exceeded their monthly budget.
-// Returns (exceeded, warning).
-func checkUserBudget(ctx context.Context, store UsageRecorder, userID uuid.UUID) (exceeded bool, warning string) {
-	// Check for active override first
-	overrideAmount, err := store.GetActiveOverrideAmount(ctx, userID)
-	if err != nil {
-		slog.Warn("failed to check budget override", "user_id", userID, "error", err)
-		// Continue with base budget check on error
-	}
-
-	budget, _, currentSpend, err := store.GetUserBudget(ctx, userID)
-	if err != nil {
-		slog.Warn("failed to check user budget", "user_id", userID, "error", err)
-		return false, ""
-	}
-
-	// Use override if active, else use base budget
-	effectiveBudget := budget
-	if overrideAmount != nil {
-		effectiveBudget = overrideAmount
-	}
-
-	if effectiveBudget == nil {
-		return false, ""
-	}
-	if *effectiveBudget <= 0.0 {
-		return false, ""
-	}
-
-	threshold := currentSpend / *effectiveBudget
-
-	if threshold >= 1.0 {
-		return true, ""
-	}
-	if threshold >= 0.8 {
-		return false, fmt.Sprintf("Approaching monthly budget limit (%.0f%% used)", threshold*100)
-	}
-	return false, ""
-}
-
-// recordUsage records token usage for a stateless completion.
-// Handles provider/model splitting and passes nil for conversation/message IDs.
-func recordUsage(ctx context.Context, store UsageRecorder, userID uuid.UUID, fullModelID string, promptTokens, completionTokens int) {
-	// The model ID may be in different formats:
-	// - "provider_name/model_id" (from our model picker, e.g. "gemini/models/gemini-2.5-flash")
-	// - "models/gemini-2.5-flash" (raw from Gemini API — "models" is NOT a provider name)
-	// - "tinyllama:latest" (raw from ramalama/vLLM — no "/" at all)
-	// Strategy: pass empty provider and the raw model ID; let Record() look up by model_id alone
-	providerName := ""
-	modelID := fullModelID
-
-	// If format is "real_provider/model_id", try splitting
-	parts := strings.SplitN(fullModelID, "/", 2)
-	if len(parts) == 2 && parts[0] != "models" {
-		// First part is a real provider name (not the Gemini "models" prefix)
-		providerName = parts[0]
-		modelID = parts[1]
-	}
-
-	// Record usage with nil workspace, conversation, and message IDs (stateless completions)
-	nilUUID := uuid.Nil
-	if err := store.Record(ctx, userID, nil, providerName, modelID, nilUUID, nilUUID, promptTokens, completionTokens); err != nil {
-		slog.Warn("failed to record usage", "error", err, "provider", providerName, "model", modelID)
-	}
-}
-
-// handleStreaming handles streaming completions using OpenAI SSE format.
-func (h *Handler) handleStreaming(w http.ResponseWriter, r *http.Request, ctx context.Context, provider providers.Provider, params providers.CompletionParams, userID uuid.UUID) {
-	// Create SSE writer
-	sseWriter, err := oaiproto.NewSSEWriter(w)
-	if err != nil {
-		oaiproto.WriteError(w, http.StatusInternalServerError, "streaming not supported by this server")
-		return
-	}
-
-	// Enable streaming with usage tracking
-	params.Stream = true
-	// Only set IncludeUsage if client didn't provide StreamOptions
-	if params.StreamOptions == nil {
-		params.StreamOptions = &providers.StreamOptions{IncludeUsage: true}
-	}
-	// Respect client's choice if they provided StreamOptions
-
-	// Start the stream
-	chunks, errs := provider.CompletionStream(ctx, params)
-
-	// Accumulate usage from chunks
-	var promptTokens, completionTokens int
-
-	// Process chunks
-	for chunk := range chunks {
-		// Accumulate usage if present
-		if chunk.Usage != nil {
-			promptTokens += chunk.Usage.PromptTokens
-			completionTokens += chunk.Usage.CompletionTokens
-		}
-
-		// Write chunk using SSE writer
-		if err := sseWriter.WriteChunk(chunk); err != nil {
-			slog.Warn("failed to write chunk", "error", err)
-			return
-		}
-	}
-
-	// Check for stream errors
-	select {
-	case err := <-errs:
-		if err != nil {
-			if writeErr := sseWriter.WriteStreamError(err); writeErr != nil {
-				slog.Warn("failed to write stream error", "error", writeErr)
-			}
-		}
-	default:
-	}
-
-	// Write [DONE] terminator
-	if err := sseWriter.WriteDone(); err != nil {
-		slog.Warn("failed to write done", "error", err)
-	}
-
-	// Record usage after stream completes
-	if h.usageStore != nil && (promptTokens > 0 || completionTokens > 0) {
-		recordUsage(ctx, h.usageStore, userID, params.Model, promptTokens, completionTokens)
-	}
-}

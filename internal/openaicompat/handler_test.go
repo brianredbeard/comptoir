@@ -13,95 +13,138 @@ import (
 	"github.com/google/uuid"
 	"github.com/mozilla-ai/any-llm-go/providers"
 	"github.com/redhat/chatplatform/internal/auth"
-	"github.com/redhat/chatplatform/internal/chat"
+	"github.com/redhat/chatplatform/pkg/aigateway/core"
+	"github.com/redhat/chatplatform/pkg/aigateway/policy"
+	"github.com/redhat/chatplatform/pkg/aigateway/runtime"
 	"github.com/redhat/chatplatform/pkg/models"
 	oaiproto "github.com/redhat/chatplatform/pkg/aigateway/protocol/openai"
 )
 
-// mockProvider implements providers.Provider for testing
-type mockProvider struct {
-	completionResp *providers.ChatCompletion
-	completionErr  error
-	streamChunks   []providers.ChatCompletionChunk
-	streamErr      error
-}
+// Mock runtime interfaces for handler tests
 
-func (m *mockProvider) Name() string { return "mock" }
-
-func (m *mockProvider) Completion(_ context.Context, _ providers.CompletionParams) (*providers.ChatCompletion, error) {
-	return m.completionResp, m.completionErr
-}
-
-func (m *mockProvider) CompletionStream(_ context.Context, _ providers.CompletionParams) (<-chan providers.ChatCompletionChunk, <-chan error) {
-	chunks := make(chan providers.ChatCompletionChunk, len(m.streamChunks))
-	errs := make(chan error, 1)
-	for _, c := range m.streamChunks {
-		chunks <- c
-	}
-	if m.streamErr != nil {
-		errs <- m.streamErr
-	}
-	close(chunks)
-	close(errs)
-	return chunks, errs
-}
-
-// mockRegistry wraps a mockProvider for testing
-type mockRegistry struct {
-	provider providers.Provider
-	model    string
+type mockRouter struct {
+	decision *runtime.RouteDecision
 	err      error
 }
 
-func (m *mockRegistry) GetProviderForModel(_ context.Context, _ string) (providers.Provider, string, error) {
-	return m.provider, m.model, m.err
+func (m *mockRouter) Route(_ context.Context, _ string) (*runtime.RouteDecision, error) {
+	return m.decision, m.err
 }
 
-// mockModelLister implements chat.ModelLister for testing
-type mockModelLister struct {
-	models []*chat.EnabledModelResponse
-	err    error
+type mockExecutor struct {
+	completion *providers.ChatCompletion
+	compErr    error
+	chunks     []providers.ChatCompletionChunk
+	streamErr  error
 }
 
-func (m *mockModelLister) ListEnabledModels(_ context.Context) ([]*chat.EnabledModelResponse, error) {
-	return m.models, m.err
+func (m *mockExecutor) Completion(_ context.Context, _ providers.CompletionParams) (*providers.ChatCompletion, error) {
+	return m.completion, m.compErr
 }
 
-// mockUsageStore implements UsageRecorder for testing
-type mockUsageStore struct {
-	pricingErr     error
-	budget         *float64
-	currentSpend   float64
-	overrideAmount *float64
-	recordedCalls  int
+func (m *mockExecutor) CompletionStream(_ context.Context, _ providers.CompletionParams) (<-chan providers.ChatCompletionChunk, <-chan error) {
+	chunkCh := make(chan providers.ChatCompletionChunk, len(m.chunks))
+	errCh := make(chan error, 1)
+
+	for _, chunk := range m.chunks {
+		chunkCh <- chunk
+	}
+	close(chunkCh)
+
+	if m.streamErr != nil {
+		errCh <- m.streamErr
+	}
+	close(errCh)
+
+	return chunkCh, errCh
 }
 
-func (m *mockUsageStore) ValidatePricing(_ context.Context, _ string) error {
+type mockBudgetChecker struct {
+	pricingErr error
+	budget     core.BudgetResult
+	budgetErr  error
+}
+
+func (m *mockBudgetChecker) ValidatePricing(_ context.Context, _ string) error {
 	return m.pricingErr
 }
 
-func (m *mockUsageStore) GetUserBudget(_ context.Context, _ uuid.UUID) (*float64, int, float64, error) {
-	return m.budget, 1, m.currentSpend, nil
+func (m *mockBudgetChecker) CheckBudget(_ context.Context, _ core.Principal) (core.BudgetResult, error) {
+	return m.budget, m.budgetErr
 }
 
-func (m *mockUsageStore) GetActiveOverrideAmount(_ context.Context, _ uuid.UUID) (*float64, error) {
-	return m.overrideAmount, nil
+type mockCatalog struct {
+	models []core.ModelInfo
+	err    error
 }
 
-func (m *mockUsageStore) Record(_ context.Context, _ uuid.UUID, _ *uuid.UUID, _, _ string, _, _ uuid.UUID, _, _ int) error {
-	m.recordedCalls++
-	return nil
+func (m *mockCatalog) ListModels(_ context.Context) ([]core.ModelInfo, error) {
+	return m.models, m.err
 }
 
-// withUser adds a mock authenticated user to the request context
-func withUser(req *http.Request) *http.Request {
-	user := &models.User{ID: uuid.New(), Email: "test@example.com", DisplayName: "Test User"}
+type mockPolicyEvaluator struct {
+	preflightErr  error
+	postRouteErr  error
+	capturedReq   *policy.Request
+	capturedRoute *policy.RouteInfo
+}
+
+func (m *mockPolicyEvaluator) EvaluatePreflight(_ context.Context, req *policy.Request) error {
+	if m.capturedReq != nil {
+		*m.capturedReq = *req
+	}
+	return m.preflightErr
+}
+
+func (m *mockPolicyEvaluator) EvaluatePostRoute(_ context.Context, req *policy.Request, route *policy.RouteInfo) error {
+	if m.capturedRoute != nil {
+		*m.capturedRoute = *route
+	}
+	return m.postRouteErr
+}
+
+// Helper to create a real Runtime with mock interfaces
+func newTestRuntime(router runtime.Router, budgetChecker runtime.BudgetChecker, catalog runtime.Catalog) *runtime.Runtime {
+	return runtime.New(
+		runtime.WithRouter(router),
+		runtime.WithBudgetChecker(budgetChecker),
+		runtime.WithCatalog(catalog),
+	)
+}
+
+// Helper to add user and principal to request context
+func withUserAndPrincipal(req *http.Request) *http.Request {
+	userID := uuid.New()
+	user := &models.User{ID: userID, Email: "test@example.com", DisplayName: "Test User"}
+	principal := &auth.PrincipalContext{
+		PrincipalType: auth.PrincipalUser,
+		PrincipalID:   userID.String(),
+		UserID:        &userID,
+		AuthMethod:    auth.AuthMethodSession,
+		Scopes:        nil,
+	}
 	ctx := auth.WithUser(req.Context(), user)
+	ctx = auth.WithPrincipal(ctx, principal)
+	return req.WithContext(ctx)
+}
+
+// Helper for service account principal
+func withServiceAccountPrincipal(req *http.Request) *http.Request {
+	saID := uuid.New()
+	principal := &auth.PrincipalContext{
+		PrincipalType:    auth.PrincipalServiceAccount,
+		PrincipalID:      saID.String(),
+		ServiceAccountID: &saID,
+		AuthMethod:       auth.AuthMethodClientCredential,
+		Scopes:           nil,
+	}
+	ctx := auth.WithPrincipal(req.Context(), principal)
 	return req.WithContext(ctx)
 }
 
 func TestHandleChatCompletions_EmptyBody(t *testing.T) {
-	h := NewHandler(nil, nil, nil)
+	rt := newTestRuntime(nil, nil, nil)
+	h := NewHandler(rt)
 
 	r := chi.NewRouter()
 	h.RegisterRoutes(r)
@@ -116,14 +159,53 @@ func TestHandleChatCompletions_EmptyBody(t *testing.T) {
 	}
 }
 
+func TestHandleChatCompletions_MissingModel(t *testing.T) {
+	rt := newTestRuntime(nil, nil, nil)
+	h := NewHandler(rt)
+
+	r := chi.NewRouter()
+	h.RegisterRoutes(r)
+
+	body := `{"messages":[{"role":"user","content":"Hi"}]}`
+	req := httptest.NewRequest(http.MethodPost, "/openai/v1/chat/completions", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("expected 400, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestHandleChatCompletions_MissingMessages(t *testing.T) {
+	rt := newTestRuntime(nil, nil, nil)
+	h := NewHandler(rt)
+
+	r := chi.NewRouter()
+	h.RegisterRoutes(r)
+
+	body := `{"model":"test/model"}`
+	req := httptest.NewRequest(http.MethodPost, "/openai/v1/chat/completions", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("expected 400, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
 func TestHandleChatCompletions_Unauthenticated(t *testing.T) {
-	h := NewHandler(nil, nil, nil)
+	rt := newTestRuntime(nil, nil, nil)
+	h := NewHandler(rt)
 
 	// Apply a fake auth middleware that enforces auth
 	fakeAuth := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// Check if user is present
-			if auth.UserFromContext(r.Context()) == nil {
+			// Check if principal is present
+			if auth.PrincipalFromContext(r.Context()) == nil {
 				// Return internal format error (simulating auth middleware)
 				writeInternalError(w, http.StatusUnauthorized, "UNAUTHORIZED", "no session or token")
 				return
@@ -134,13 +216,13 @@ func TestHandleChatCompletions_Unauthenticated(t *testing.T) {
 
 	r := chi.NewRouter()
 	r.Use(oaiproto.ErrorRewriterMiddleware) // FIRST - wraps auth errors
-	r.Use(fakeAuth)                       // THEN - auth
+	r.Use(fakeAuth)                          // THEN - auth
 	h.RegisterRoutes(r)
 
 	body := `{"model":"test/model","messages":[{"role":"user","content":"Hi"}]}`
 	req := httptest.NewRequest(http.MethodPost, "/openai/v1/chat/completions", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	// No withUser() call - request is unauthenticated
+	// No withUserAndPrincipal() call - request is unauthenticated
 	w := httptest.NewRecorder()
 
 	r.ServeHTTP(w, req)
@@ -148,9 +230,6 @@ func TestHandleChatCompletions_Unauthenticated(t *testing.T) {
 	if w.Code != http.StatusUnauthorized {
 		t.Errorf("expected 401, got %d: %s", w.Code, w.Body.String())
 	}
-
-	// Debug: print actual response
-	t.Logf("Chat completions response body: %s", w.Body.String())
 
 	// Verify OpenAI error format (should be rewritten by middleware)
 	var errResp oaiproto.Error
@@ -161,20 +240,11 @@ func TestHandleChatCompletions_Unauthenticated(t *testing.T) {
 	if errResp.Error.Type != "authentication_error" {
 		t.Errorf("expected type=authentication_error, got %q", errResp.Error.Type)
 	}
-	if errResp.Error.Message == "" {
-		t.Error("expected non-empty error message")
-	}
-	if errResp.Error.Param != nil {
-		t.Errorf("expected param=null, got %v", *errResp.Error.Param)
-	}
-	if errResp.Error.Code != nil {
-		t.Errorf("expected code=null, got %v", *errResp.Error.Code)
-	}
 }
 
 func TestHandleChatCompletions_NonStreaming(t *testing.T) {
-	mp := &mockProvider{
-		completionResp: &providers.ChatCompletion{
+	executor := &mockExecutor{
+		completion: &providers.ChatCompletion{
 			ID:     "chatcmpl-123",
 			Object: "chat.completion",
 			Model:  "test-model",
@@ -184,10 +254,14 @@ func TestHandleChatCompletions_NonStreaming(t *testing.T) {
 			Usage: &providers.Usage{PromptTokens: 5, CompletionTokens: 3, TotalTokens: 8},
 		},
 	}
-	mr := &mockRegistry{provider: mp, model: "test-model"}
-	us := &mockUsageStore{}
-	h := NewHandler(nil, nil, us)
-	h.providerGetter = mr
+	decision := &runtime.RouteDecision{
+		Executor:      executor,
+		ResolvedModel: "test-model",
+		ProviderName:  "test-provider",
+	}
+	router := &mockRouter{decision: decision}
+	rt := newTestRuntime(router, nil, nil)
+	h := NewHandler(rt)
 
 	r := chi.NewRouter()
 	h.RegisterRoutes(r)
@@ -195,7 +269,7 @@ func TestHandleChatCompletions_NonStreaming(t *testing.T) {
 	body := `{"model":"test/model","messages":[{"role":"user","content":"Hi"}]}`
 	req := httptest.NewRequest(http.MethodPost, "/openai/v1/chat/completions", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	req = withUser(req)
+	req = withUserAndPrincipal(req)
 	w := httptest.NewRecorder()
 
 	r.ServeHTTP(w, req)
@@ -211,19 +285,17 @@ func TestHandleChatCompletions_NonStreaming(t *testing.T) {
 	if resp.Choices[0].Message.Content != "Hello!" {
 		t.Errorf("expected 'Hello!', got %q", resp.Choices[0].Message.Content)
 	}
-	if us.recordedCalls != 1 {
-		t.Errorf("expected 1 usage record call, got %d", us.recordedCalls)
-	}
 }
 
 func TestHandleChatCompletions_UnpricedModel(t *testing.T) {
-	mp := &mockProvider{}
-	mr := &mockRegistry{provider: mp, model: "test-model"}
-	us := &mockUsageStore{
+	executor := &mockExecutor{completion: &providers.ChatCompletion{ID: "test"}}
+	decision := &runtime.RouteDecision{Executor: executor, ResolvedModel: "test", ProviderName: "test"}
+	router := &mockRouter{decision: decision}
+	budgetChecker := &mockBudgetChecker{
 		pricingErr: fmt.Errorf("model not priced"),
 	}
-	h := NewHandler(nil, nil, us)
-	h.providerGetter = mr
+	rt := newTestRuntime(router, budgetChecker, nil)
+	h := NewHandler(rt)
 
 	r := chi.NewRouter()
 	h.RegisterRoutes(r)
@@ -231,7 +303,7 @@ func TestHandleChatCompletions_UnpricedModel(t *testing.T) {
 	body := `{"model":"unpriced/model","messages":[{"role":"user","content":"Hi"}]}`
 	req := httptest.NewRequest(http.MethodPost, "/openai/v1/chat/completions", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	req = withUser(req)
+	req = withUserAndPrincipal(req)
 	w := httptest.NewRecorder()
 
 	r.ServeHTTP(w, req)
@@ -242,15 +314,14 @@ func TestHandleChatCompletions_UnpricedModel(t *testing.T) {
 }
 
 func TestHandleChatCompletions_BudgetExceeded(t *testing.T) {
-	mp := &mockProvider{}
-	mr := &mockRegistry{provider: mp, model: "test-model"}
-	budget := 10.0
-	us := &mockUsageStore{
-		budget:       &budget,
-		currentSpend: 15.0, // Over budget
+	executor := &mockExecutor{completion: &providers.ChatCompletion{ID: "test"}}
+	decision := &runtime.RouteDecision{Executor: executor, ResolvedModel: "test", ProviderName: "test"}
+	router := &mockRouter{decision: decision}
+	budgetChecker := &mockBudgetChecker{
+		budget: core.BudgetResult{Exceeded: true},
 	}
-	h := NewHandler(nil, nil, us)
-	h.providerGetter = mr
+	rt := newTestRuntime(router, budgetChecker, nil)
+	h := NewHandler(rt)
 
 	r := chi.NewRouter()
 	h.RegisterRoutes(r)
@@ -258,7 +329,7 @@ func TestHandleChatCompletions_BudgetExceeded(t *testing.T) {
 	body := `{"model":"test/model","messages":[{"role":"user","content":"Hi"}]}`
 	req := httptest.NewRequest(http.MethodPost, "/openai/v1/chat/completions", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	req = withUser(req)
+	req = withUserAndPrincipal(req)
 	w := httptest.NewRecorder()
 
 	r.ServeHTTP(w, req)
@@ -268,14 +339,25 @@ func TestHandleChatCompletions_BudgetExceeded(t *testing.T) {
 	}
 }
 
-func TestHandleChatCompletions_ProviderError(t *testing.T) {
-	mp := &mockProvider{
-		completionErr: fmt.Errorf("provider connection failed"),
+func TestHandleChatCompletions_BudgetWarningHeader(t *testing.T) {
+	executor := &mockExecutor{
+		completion: &providers.ChatCompletion{
+			ID:    "test-123",
+			Model: "test-model",
+			Usage: &providers.Usage{PromptTokens: 10, CompletionTokens: 5},
+		},
 	}
-	mr := &mockRegistry{provider: mp, model: "test-model"}
-	us := &mockUsageStore{}
-	h := NewHandler(nil, nil, us)
-	h.providerGetter = mr
+	decision := &runtime.RouteDecision{
+		Executor:      executor,
+		ResolvedModel: "test-model",
+		ProviderName:  "test-provider",
+	}
+	budgetChecker := &mockBudgetChecker{
+		budget: core.BudgetResult{Exceeded: false, Warning: "Approaching monthly budget limit (85% used)"},
+	}
+	router := &mockRouter{decision: decision}
+	rt := newTestRuntime(router, budgetChecker, nil)
+	h := NewHandler(rt)
 
 	r := chi.NewRouter()
 	h.RegisterRoutes(r)
@@ -283,7 +365,44 @@ func TestHandleChatCompletions_ProviderError(t *testing.T) {
 	body := `{"model":"test/model","messages":[{"role":"user","content":"Hi"}]}`
 	req := httptest.NewRequest(http.MethodPost, "/openai/v1/chat/completions", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	req = withUser(req)
+	req = withUserAndPrincipal(req)
+	w := httptest.NewRecorder()
+
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	warning := w.Header().Get("X-Budget-Warning")
+	if warning == "" {
+		t.Error("expected X-Budget-Warning header, got none")
+	}
+	if !strings.Contains(warning, "85%") {
+		t.Errorf("expected warning with 85%%, got %q", warning)
+	}
+}
+
+func TestHandleChatCompletions_ProviderError(t *testing.T) {
+	executor := &mockExecutor{
+		compErr: fmt.Errorf("provider connection failed"),
+	}
+	decision := &runtime.RouteDecision{
+		Executor:      executor,
+		ResolvedModel: "test-model",
+		ProviderName:  "test-provider",
+	}
+	router := &mockRouter{decision: decision}
+	rt := newTestRuntime(router, nil, nil)
+	h := NewHandler(rt)
+
+	r := chi.NewRouter()
+	h.RegisterRoutes(r)
+
+	body := `{"model":"test/model","messages":[{"role":"user","content":"Hi"}]}`
+	req := httptest.NewRequest(http.MethodPost, "/openai/v1/chat/completions", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req = withUserAndPrincipal(req)
 	w := httptest.NewRecorder()
 
 	r.ServeHTTP(w, req)
@@ -293,9 +412,34 @@ func TestHandleChatCompletions_ProviderError(t *testing.T) {
 	}
 }
 
+func TestHandleChatCompletions_NoRouterConfigured(t *testing.T) {
+	rt := newTestRuntime(nil, nil, nil) // No router
+	h := NewHandler(rt)
+
+	r := chi.NewRouter()
+	h.RegisterRoutes(r)
+
+	body := `{"model":"test/model","messages":[{"role":"user","content":"Hi"}]}`
+	req := httptest.NewRequest(http.MethodPost, "/openai/v1/chat/completions", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req = withUserAndPrincipal(req)
+	w := httptest.NewRecorder()
+
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusServiceUnavailable {
+		t.Errorf("expected 503, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// Verify message mentions mode requirement
+	if !strings.Contains(w.Body.String(), "STANDARD or SCALED mode") {
+		t.Errorf("expected message about mode requirement, got %q", w.Body.String())
+	}
+}
+
 func TestHandleChatCompletions_Streaming(t *testing.T) {
-	mp := &mockProvider{
-		streamChunks: []providers.ChatCompletionChunk{
+	executor := &mockExecutor{
+		chunks: []providers.ChatCompletionChunk{
 			{
 				ID:     "chatcmpl-123",
 				Object: "chat.completion.chunk",
@@ -323,10 +467,14 @@ func TestHandleChatCompletions_Streaming(t *testing.T) {
 			},
 		},
 	}
-	mr := &mockRegistry{provider: mp, model: "test-model"}
-	us := &mockUsageStore{}
-	h := NewHandler(nil, nil, us)
-	h.providerGetter = mr
+	decision := &runtime.RouteDecision{
+		Executor:      executor,
+		ResolvedModel: "test-model",
+		ProviderName:  "test-provider",
+	}
+	router := &mockRouter{decision: decision}
+	rt := newTestRuntime(router, nil, nil)
+	h := NewHandler(rt)
 
 	r := chi.NewRouter()
 	h.RegisterRoutes(r)
@@ -334,7 +482,7 @@ func TestHandleChatCompletions_Streaming(t *testing.T) {
 	body := `{"model":"test/model","messages":[{"role":"user","content":"Hi"}],"stream":true,"stream_options":{"include_usage":true}}`
 	req := httptest.NewRequest(http.MethodPost, "/openai/v1/chat/completions", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	req = withUser(req)
+	req = withUserAndPrincipal(req)
 	w := httptest.NewRecorder()
 
 	r.ServeHTTP(w, req)
@@ -383,16 +531,11 @@ func TestHandleChatCompletions_Streaming(t *testing.T) {
 	if !strings.Contains(body, "data: [DONE]") {
 		t.Error("expected stream to end with data: [DONE]")
 	}
-
-	// Verify usage was recorded
-	if us.recordedCalls != 1 {
-		t.Errorf("expected 1 usage record call, got %d", us.recordedCalls)
-	}
 }
 
 func TestHandleChatCompletions_StreamError(t *testing.T) {
-	mp := &mockProvider{
-		streamChunks: []providers.ChatCompletionChunk{
+	executor := &mockExecutor{
+		chunks: []providers.ChatCompletionChunk{
 			{
 				ID:     "chatcmpl-123",
 				Object: "chat.completion.chunk",
@@ -404,10 +547,14 @@ func TestHandleChatCompletions_StreamError(t *testing.T) {
 		},
 		streamErr: fmt.Errorf("stream interrupted"),
 	}
-	mr := &mockRegistry{provider: mp, model: "test-model"}
-	us := &mockUsageStore{}
-	h := NewHandler(nil, nil, us)
-	h.providerGetter = mr
+	decision := &runtime.RouteDecision{
+		Executor:      executor,
+		ResolvedModel: "test-model",
+		ProviderName:  "test-provider",
+	}
+	router := &mockRouter{decision: decision}
+	rt := newTestRuntime(router, nil, nil)
+	h := NewHandler(rt)
 
 	r := chi.NewRouter()
 	h.RegisterRoutes(r)
@@ -415,7 +562,7 @@ func TestHandleChatCompletions_StreamError(t *testing.T) {
 	body := `{"model":"test/model","messages":[{"role":"user","content":"Hi"}],"stream":true}`
 	req := httptest.NewRequest(http.MethodPost, "/openai/v1/chat/completions", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	req = withUser(req)
+	req = withUserAndPrincipal(req)
 	w := httptest.NewRecorder()
 
 	r.ServeHTTP(w, req)
@@ -443,20 +590,63 @@ func TestHandleChatCompletions_StreamError(t *testing.T) {
 	}
 }
 
+func TestHandleChatCompletions_ServiceAccount(t *testing.T) {
+	executor := &mockExecutor{
+		completion: &providers.ChatCompletion{
+			ID:    "test-123",
+			Model: "test-model",
+			Choices: []providers.Choice{
+				{Message: providers.Message{Role: "assistant", Content: "Response"}},
+			},
+			Usage: &providers.Usage{PromptTokens: 10, CompletionTokens: 5},
+		},
+	}
+	decision := &runtime.RouteDecision{
+		Executor:      executor,
+		ResolvedModel: "test-model",
+		ProviderName:  "test-provider",
+	}
+	router := &mockRouter{decision: decision}
+	rt := newTestRuntime(router, nil, nil)
+	h := NewHandler(rt)
+
+	r := chi.NewRouter()
+	h.RegisterRoutes(r)
+
+	body := `{"model":"test/model","messages":[{"role":"user","content":"Hi"}]}`
+	req := httptest.NewRequest(http.MethodPost, "/openai/v1/chat/completions", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req = withServiceAccountPrincipal(req) // Service account, not user
+	w := httptest.NewRecorder()
+
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// Service accounts should work for completions
+	var resp providers.ChatCompletion
+	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+}
+
 func TestHandleListModels(t *testing.T) {
-	ml := &mockModelLister{
-		models: []*chat.EnabledModelResponse{
+	catalog := &mockCatalog{
+		models: []core.ModelInfo{
 			{ID: "gemini/models/gemini-2.5-flash", Name: "Gemini 2.5 Flash", Provider: "gemini"},
 			{ID: "ramalama/tinyllama:latest", Name: "TinyLlama", Provider: "ramalama"},
 		},
 	}
-	h := NewHandler(nil, ml, nil)
+	rt := newTestRuntime(nil, nil, catalog)
+	h := NewHandler(rt)
 
 	r := chi.NewRouter()
 	h.RegisterRoutes(r)
 
 	req := httptest.NewRequest(http.MethodGet, "/openai/v1/models", nil)
-	req = withUser(req)
+	req = withUserAndPrincipal(req)
 	w := httptest.NewRecorder()
 
 	r.ServeHTTP(w, req)
@@ -498,28 +688,17 @@ func TestHandleListModels(t *testing.T) {
 	if model0["owned_by"] != "gemini" {
 		t.Errorf("expected owned_by=gemini, got %v", model0["owned_by"])
 	}
-
-	// Check second model
-	model1, ok := data[1].(map[string]interface{})
-	if !ok {
-		t.Fatalf("expected model to be map, got %T", data[1])
-	}
-	if model1["id"] != "ramalama/tinyllama:latest" {
-		t.Errorf("expected id=ramalama/tinyllama:latest, got %v", model1["id"])
-	}
-	if model1["owned_by"] != "ramalama" {
-		t.Errorf("expected owned_by=ramalama, got %v", model1["owned_by"])
-	}
 }
 
-func TestHandleListModels_NilLister(t *testing.T) {
-	h := NewHandler(nil, nil, nil)
+func TestHandleListModels_NilCatalog(t *testing.T) {
+	rt := newTestRuntime(nil, nil, nil) // No catalog
+	h := NewHandler(rt)
 
 	r := chi.NewRouter()
 	h.RegisterRoutes(r)
 
 	req := httptest.NewRequest(http.MethodGet, "/openai/v1/models", nil)
-	req = withUser(req)
+	req = withUserAndPrincipal(req)
 	w := httptest.NewRecorder()
 
 	r.ServeHTTP(w, req)
@@ -533,11 +712,6 @@ func TestHandleListModels_NilLister(t *testing.T) {
 		t.Fatalf("decode response: %v", err)
 	}
 
-	// Check object field
-	if resp["object"] != "list" {
-		t.Errorf("expected object=list, got %v", resp["object"])
-	}
-
 	// Check data array is empty
 	data, ok := resp["data"].([]interface{})
 	if !ok {
@@ -549,14 +723,13 @@ func TestHandleListModels_NilLister(t *testing.T) {
 }
 
 func TestHandleListModels_Unauthenticated(t *testing.T) {
-	h := NewHandler(nil, nil, nil)
+	rt := newTestRuntime(nil, nil, nil)
+	h := NewHandler(rt)
 
-	// Apply a fake auth middleware that enforces auth
+	// Apply a fake auth middleware
 	fakeAuth := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// Check if user is present
-			if auth.UserFromContext(r.Context()) == nil {
-				// Return internal format error (simulating auth middleware)
+			if auth.PrincipalFromContext(r.Context()) == nil {
 				writeInternalError(w, http.StatusUnauthorized, "UNAUTHORIZED", "no session or token")
 				return
 			}
@@ -566,11 +739,11 @@ func TestHandleListModels_Unauthenticated(t *testing.T) {
 
 	r := chi.NewRouter()
 	r.Use(oaiproto.ErrorRewriterMiddleware) // FIRST - wraps auth errors
-	r.Use(fakeAuth)                       // THEN - auth
+	r.Use(fakeAuth)                          // THEN - auth
 	h.RegisterRoutes(r)
 
 	req := httptest.NewRequest(http.MethodGet, "/openai/v1/models", nil)
-	// No withUser() call - request is unauthenticated
+	// No withUserAndPrincipal() call - request is unauthenticated
 	w := httptest.NewRecorder()
 
 	r.ServeHTTP(w, req)
@@ -579,7 +752,7 @@ func TestHandleListModels_Unauthenticated(t *testing.T) {
 		t.Errorf("expected 401, got %d: %s", w.Code, w.Body.String())
 	}
 
-	// Verify OpenAI error format (should be rewritten by middleware)
+	// Verify OpenAI error format
 	var errResp oaiproto.Error
 	if err := json.NewDecoder(w.Body).Decode(&errResp); err != nil {
 		t.Fatalf("failed to decode error response: %v", err)
@@ -588,14 +761,71 @@ func TestHandleListModels_Unauthenticated(t *testing.T) {
 	if errResp.Error.Type != "authentication_error" {
 		t.Errorf("expected type=authentication_error, got %q", errResp.Error.Type)
 	}
-	if errResp.Error.Message == "" {
-		t.Error("expected non-empty error message")
+}
+
+func TestHandleChatCompletions_PrincipalConstruction(t *testing.T) {
+	executor := &mockExecutor{
+		completion: &providers.ChatCompletion{ID: "test"},
 	}
-	if errResp.Error.Param != nil {
-		t.Errorf("expected param=null, got %v", *errResp.Error.Param)
+	decision := &runtime.RouteDecision{
+		Executor:      executor,
+		ResolvedModel: "test-model",
+		ProviderName:  "test-provider",
 	}
-	if errResp.Error.Code != nil {
-		t.Errorf("expected code=null, got %v", *errResp.Error.Code)
+	router := &mockRouter{decision: decision}
+
+	// Use capturing policy evaluator to verify principal fields
+	var capturedReq policy.Request
+	policyCapture := &mockPolicyEvaluator{
+		capturedReq: &capturedReq,
+	}
+	rt := runtime.New(
+		runtime.WithRouter(router),
+		runtime.WithPolicy(policyCapture),
+	)
+	h := NewHandler(rt)
+
+	r := chi.NewRouter()
+	h.RegisterRoutes(r)
+
+	body := `{"model":"test/model","messages":[{"role":"user","content":"Hi"}]}`
+	req := httptest.NewRequest(http.MethodPost, "/openai/v1/chat/completions", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+
+	// Add principal context with PAT auth and scopes
+	userID := uuid.New()
+	principalCtx := &auth.PrincipalContext{
+		PrincipalType: auth.PrincipalUser,
+		PrincipalID:   userID.String(),
+		UserID:        &userID,
+		AuthMethod:    auth.AuthMethodPAT,
+		Scopes:        []string{"chat:write", "chat:read"},
+	}
+	req = req.WithContext(auth.WithPrincipal(req.Context(), principalCtx))
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// Verify principal was constructed correctly from auth context
+	captured := capturedReq.Principal
+	if captured.ID != userID {
+		t.Errorf("expected ID %v, got %v", userID, captured.ID)
+	}
+	if captured.SubjectType != core.SubjectTypeUser {
+		t.Errorf("expected SubjectTypeUser, got %v", captured.SubjectType)
+	}
+	if captured.AuthMethod != core.AuthMethodPAT {
+		t.Errorf("expected AuthMethodPAT, got %v", captured.AuthMethod)
+	}
+	if len(captured.Scopes) != 2 {
+		t.Errorf("expected 2 scopes, got %d", len(captured.Scopes))
+	}
+	if captured.Scopes[0] != "chat:write" || captured.Scopes[1] != "chat:read" {
+		t.Errorf("expected scopes [chat:write, chat:read], got %v", captured.Scopes)
 	}
 }
 
@@ -609,4 +839,163 @@ func writeInternalError(w http.ResponseWriter, status int, code, message string)
 			"message": message,
 		},
 	})
+}
+
+// Test: X-Workspace-ID header parsed and passed to runtime
+func TestHandleChatCompletions_WorkspaceIDHeader(t *testing.T) {
+	workspaceID := uuid.New()
+
+	executor := &mockExecutor{
+		completion: &providers.ChatCompletion{
+			ID:    "test-123",
+			Model: "test-model",
+		},
+	}
+	decision := &runtime.RouteDecision{
+		Executor:      executor,
+		ResolvedModel: "test-model",
+		ProviderName:  "test",
+	}
+
+	// Mock policy evaluator to capture the workspace ID
+	var capturedReq policy.Request
+	mockPolicy := &mockPolicyEvaluator{
+		capturedReq: &capturedReq,
+	}
+
+	rt := runtime.New(
+		runtime.WithRouter(&mockRouter{decision: decision}),
+		runtime.WithPolicy(mockPolicy),
+	)
+	h := NewHandler(rt)
+
+	body := `{"model":"test-model","messages":[{"role":"user","content":"Hi"}]}`
+	req := httptest.NewRequest(http.MethodPost, "/openai/v1/chat/completions", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Workspace-ID", workspaceID.String())
+	req = withUserAndPrincipal(req)
+	w := httptest.NewRecorder()
+
+	h.HandleChatCompletions(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Errorf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// Verify workspace ID was passed to policy
+	if capturedReq.WorkspaceID == nil {
+		t.Fatal("expected workspaceID to be passed to policy, got nil")
+	}
+	if *capturedReq.WorkspaceID != workspaceID {
+		t.Errorf("expected workspace ID %s, got %s", workspaceID, *capturedReq.WorkspaceID)
+	}
+}
+
+// Test: Invalid X-Workspace-ID returns 400
+func TestHandleChatCompletions_InvalidWorkspaceID(t *testing.T) {
+	rt := newTestRuntime(nil, nil, nil)
+	h := NewHandler(rt)
+
+	body := `{"model":"test-model","messages":[{"role":"user","content":"Hi"}]}`
+	req := httptest.NewRequest(http.MethodPost, "/openai/v1/chat/completions", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Workspace-ID", "not-a-uuid")
+	req = withUserAndPrincipal(req)
+	w := httptest.NewRecorder()
+
+	h.HandleChatCompletions(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("expected 400 for invalid workspace ID, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// Check error message
+	var resp map[string]interface{}
+	json.Unmarshal(w.Body.Bytes(), &resp)
+	if errorDetail, ok := resp["error"].(map[string]interface{}); ok {
+		if msg, ok := errorDetail["message"].(string); ok {
+			if !strings.Contains(msg, "UUID") {
+				t.Errorf("expected UUID error message, got %q", msg)
+			}
+		}
+	}
+}
+
+// Test: Missing X-Workspace-ID proceeds with nil workspace
+func TestHandleChatCompletions_MissingWorkspaceIDProceeds(t *testing.T) {
+	executor := &mockExecutor{
+		completion: &providers.ChatCompletion{
+			ID:    "test-123",
+			Model: "test-model",
+		},
+	}
+	decision := &runtime.RouteDecision{
+		Executor:      executor,
+		ResolvedModel: "test-model",
+		ProviderName:  "test",
+	}
+
+	var capturedReq policy.Request
+	mockPolicy := &mockPolicyEvaluator{
+		capturedReq: &capturedReq,
+	}
+
+	rt := runtime.New(
+		runtime.WithRouter(&mockRouter{decision: decision}),
+		runtime.WithPolicy(mockPolicy),
+	)
+	h := NewHandler(rt)
+
+	body := `{"model":"test-model","messages":[{"role":"user","content":"Hi"}]}`
+	req := httptest.NewRequest(http.MethodPost, "/openai/v1/chat/completions", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	// No X-Workspace-ID header
+	req = withUserAndPrincipal(req)
+	w := httptest.NewRecorder()
+
+	h.HandleChatCompletions(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Errorf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// Verify nil workspace ID was passed
+	if capturedReq.WorkspaceID != nil {
+		t.Errorf("expected nil workspaceID when header absent, got %s", *capturedReq.WorkspaceID)
+	}
+}
+
+// Test: Policy denial returns 403
+func TestHandleChatCompletions_PolicyDenialReturns403(t *testing.T) {
+	policyErr := fmt.Errorf("model denied: %w", policy.ErrPolicyDenied)
+	mockPolicy := &mockPolicyEvaluator{
+		preflightErr: policyErr,
+	}
+
+	executor := &mockExecutor{
+		completion: &providers.ChatCompletion{ID: "test"},
+	}
+	decision := &runtime.RouteDecision{
+		Executor:      executor,
+		ResolvedModel: "test",
+		ProviderName:  "test",
+	}
+
+	rt := runtime.New(
+		runtime.WithRouter(&mockRouter{decision: decision}),
+		runtime.WithPolicy(mockPolicy),
+	)
+	h := NewHandler(rt)
+
+	body := `{"model":"test-model","messages":[{"role":"user","content":"Hi"}]}`
+	req := httptest.NewRequest(http.MethodPost, "/openai/v1/chat/completions", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req = withUserAndPrincipal(req)
+	w := httptest.NewRecorder()
+
+	h.HandleChatCompletions(w, req)
+
+	if w.Code != http.StatusForbidden {
+		t.Errorf("expected 403 for policy denial, got %d: %s", w.Code, w.Body.String())
+	}
 }

@@ -38,9 +38,10 @@ func NewRegistry(pool *pgxpool.Pool, vaultReader VaultReader) *ProviderRegistry 
 
 // GetProviderForModel retrieves or creates a provider for a model ID (format: "provider/model").
 // Falls back to the first enabled provider if modelID has no provider prefix (e.g., "default").
-func (r *ProviderRegistry) GetProviderForModel(ctx context.Context, modelID string) (providers.Provider, string, error) {
+// Returns (provider, providerName, resolvedModel, error).
+func (r *ProviderRegistry) GetProviderForModel(ctx context.Context, modelID string) (providers.Provider, string, string, error) {
 	if r.pool == nil {
-		return nil, "", fmt.Errorf("no LLM providers configured — add a provider in Admin settings")
+		return nil, "", "", fmt.Errorf("no LLM providers configured — add a provider in Admin settings")
 	}
 
 	providerName, model := splitModelID(modelID)
@@ -55,14 +56,14 @@ func (r *ProviderRegistry) GetProviderForModel(ctx context.Context, modelID stri
 			ORDER BY mp.name, pm.model_id LIMIT 1
 		`).Scan(&resolvedProviderName, &resolvedModelID)
 		if err != nil {
-			return nil, "", fmt.Errorf("no enabled provider found for model %q: %w", modelID, err)
+			return nil, "", "", fmt.Errorf("no enabled provider found for model %q: %w", modelID, err)
 		}
 		providerName = resolvedProviderName
 		model = resolvedModelID
 	}
 
 	provider, err := r.GetProvider(ctx, providerName)
-	return provider, model, err
+	return provider, providerName, model, err
 }
 
 // GetProvider retrieves or creates a provider by name

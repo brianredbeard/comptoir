@@ -19,6 +19,7 @@ definition workspace {
     relation agent_runner: user | service_account | team#member
     relation integration_admin: user | service_account | team#member
     relation billing_viewer: user | service_account | team#member
+    relation gateway_invoker: user | service_account | team#member
 
     permission manage = owner + admin
     permission edit = manage + editor
@@ -29,6 +30,7 @@ definition workspace {
     permission run_agents = manage + agent_runner
     permission manage_integrations = manage + integration_admin
     permission view_billing = manage + billing_viewer
+    permission invoke_gateway = manage + gateway_invoker
 }
 
 definition conversation {
@@ -51,8 +53,8 @@ definition mcp_server {
 }
 
 definition model {
-    relation admin: user | team#member
-    relation user_access: user | team#member
+    relation admin: user | service_account | team#member
+    relation user_access: user | service_account | team#member
     permission manage = admin
     permission use = manage + user_access
 }
@@ -73,4 +75,69 @@ definition document {
     relation viewer: user | team#member
     permission manage = owner + workspace->manage
     permission view = manage + viewer + workspace->view
+}
+
+definition model_deployment {
+    relation workspace: workspace
+    relation provider: provider
+    relation admin: user | service_account | team#member
+    relation user_access: user | service_account | team#member
+    permission manage = workspace->manage + admin
+    permission use = manage + user_access + workspace->gateway_invoker
+}
+
+definition provider {
+    relation workspace: workspace
+    relation admin: user | service_account | team#member
+    relation user_access: user | service_account | team#member
+    permission manage = workspace->manage + admin
+    permission use = manage + user_access + workspace->gateway_invoker
+}
+
+definition gateway_key {
+    relation workspace: workspace
+    relation owner: user | service_account
+    relation user_access: user | service_account | team#member
+    permission manage = workspace->manage + owner
+    permission use = manage + user_access
+    permission revoke = manage
+}
+
+definition budget {
+    relation workspace: workspace
+    relation admin: user | service_account | team#member
+    relation consumer: user | service_account | team#member
+    permission manage = workspace->manage + admin
+    permission consume = manage + consumer
+    permission view = manage + workspace->view_billing
+}
+
+definition usage_report {
+    relation workspace: workspace
+    relation viewer: user | service_account | team#member
+    permission view = workspace->view_billing + viewer
+}
+
+definition guardrail {
+    relation workspace: workspace
+    relation admin: user | service_account | team#member
+    permission manage = workspace->manage + admin
+    permission apply = manage
+}
+
+definition agent {
+    relation workspace: workspace
+    relation owner: user | service_account
+    relation runner: user | service_account | team#member
+    permission manage = workspace->manage + owner
+    permission run = manage + runner + workspace->run_agents
+    permission view = run + workspace->view
+}
+
+definition gateway_endpoint {
+    relation workspace: workspace
+    relation admin: user | service_account | team#member
+    relation invoker: user | service_account | team#member
+    permission manage = workspace->manage + admin
+    permission invoke = manage + invoker + workspace->gateway_invoker
 }
