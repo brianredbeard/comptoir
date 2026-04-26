@@ -13,6 +13,8 @@ import (
 )
 
 func TestPostgresConnection(t *testing.T) {
+	requirePostgres(t)
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -27,6 +29,8 @@ func TestPostgresConnection(t *testing.T) {
 }
 
 func TestPgvectorExtensionInstalled(t *testing.T) {
+	requirePostgres(t)
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -43,6 +47,8 @@ func TestPgvectorExtensionInstalled(t *testing.T) {
 }
 
 func TestPgvectorOperations(t *testing.T) {
+	requirePostgres(t)
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -81,6 +87,8 @@ func TestPgvectorOperations(t *testing.T) {
 }
 
 func TestUUIDExtension(t *testing.T) {
+	requirePostgres(t)
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 

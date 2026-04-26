@@ -18,6 +18,8 @@ import (
 // TestAuthzLayer_ServiceAccountPrincipal tests that service-account principals
 // pass through RequirePermission correctly against real SpiceDB.
 func TestAuthzLayer_ServiceAccountPrincipal(t *testing.T) {
+	requireSpiceDB(t)
+
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -95,6 +97,8 @@ func TestAuthzLayer_ServiceAccountPrincipal(t *testing.T) {
 // TestAuthzLayer_UserPrincipal tests that user principals pass through RequirePermission
 // correctly against real SpiceDB.
 func TestAuthzLayer_UserPrincipal(t *testing.T) {
+	requireSpiceDB(t)
+
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 

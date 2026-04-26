@@ -33,6 +33,8 @@ func newSpiceDBClient(t *testing.T) *authzed.Client {
 }
 
 func TestSpiceDBConnection(t *testing.T) {
+	requireSpiceDB(t)
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -44,6 +46,8 @@ func TestSpiceDBConnection(t *testing.T) {
 }
 
 func TestSpiceDBSchemaDefinitions(t *testing.T) {
+	requireSpiceDB(t)
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -72,6 +76,8 @@ func TestSpiceDBSchemaDefinitions(t *testing.T) {
 }
 
 func TestSpiceDBPermissionCheck(t *testing.T) {
+	requireSpiceDB(t)
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -169,6 +175,8 @@ func TestSpiceDBPermissionCheck(t *testing.T) {
 }
 
 func TestSpiceDBTeamPermissionChain(t *testing.T) {
+	requireSpiceDB(t)
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 

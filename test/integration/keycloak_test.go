@@ -18,6 +18,8 @@ import (
 )
 
 func TestKeycloakOIDCDiscovery(t *testing.T) {
+	requireKeycloak(t)
+
 	discoveryURL := fmt.Sprintf(
 		"%s/realms/%s/.well-known/openid-configuration",
 		cfg.KeycloakURL, cfg.KeycloakRealm,
@@ -43,6 +45,8 @@ func TestKeycloakOIDCDiscovery(t *testing.T) {
 }
 
 func TestKeycloakTokenExchange(t *testing.T) {
+	requireKeycloak(t)
+
 	tests := []struct {
 		username string
 		password string
@@ -90,6 +94,8 @@ func TestKeycloakTokenExchange(t *testing.T) {
 }
 
 func TestKeycloakGroupsInToken(t *testing.T) {
+	requireKeycloak(t)
+
 	tokenURL := fmt.Sprintf(
 		"%s/realms/%s/protocol/openid-connect/token",
 		cfg.KeycloakURL, cfg.KeycloakRealm,

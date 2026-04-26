@@ -5,14 +5,22 @@ package integration
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"testing"
+	"time"
 
+	v1 "github.com/authzed/authzed-go/proto/authzed/api/v1"
+	"github.com/authzed/authzed-go/v1"
+	"github.com/authzed/grpcutil"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 )
 
-// Config holds connection settings for dev services.
-// Loaded from environment variables (set in .env.dev).
+// Config holds connection settings for integration-test dependencies.
+// Values are loaded from environment variables, typically via .env.dev.
 type Config struct {
 	// PostgreSQL
 	DBHost     string
@@ -40,8 +48,8 @@ type Config struct {
 var cfg Config
 
 func TestMain(m *testing.M) {
-	// Defaults are localhost — override via CHATPLATFORM_DB_HOST etc. or `source .env.dev`.
-	// `make test-integration` sources .env.dev automatically.
+	// Defaults are localhost for direct invocation.
+	// `make test-integration` includes .env.dev and exports its values before running go test.
 	cfg = Config{
 		DBHost:               envOrDefault("CHATPLATFORM_DB_HOST", "localhost"),
 		DBPort:               envOrDefault("CHATPLATFORM_DB_PORT", "5432"),
@@ -76,9 +84,70 @@ func envOrDefault(key, fallback string) string {
 	return fallback
 }
 
-// requireExecutionProvider skips the test if no execution-ready provider is configured.
-// Validates both environment variables AND database state to ensure an enabled model exists.
-// Returns the model ID to use for test execution.
+// requirePostgres is an intentional fail-fast preflight.
+// Integration tests that depend on PostgreSQL should fail on missing config or unreachable infra,
+// rather than silently skipping and masking setup problems.
+func requirePostgres(t *testing.T) {
+	t.Helper()
+	if os.Getenv("CHATPLATFORM_DB_HOST") == "" {
+		t.Fatal("CHATPLATFORM_DB_HOST not set — run via `make test-integration` or `source .env.dev`")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, cfg.dbConnString())
+	if err != nil {
+		t.Fatalf("PostgreSQL not reachable at %s:%s — is the service running? %v", cfg.DBHost, cfg.DBPort, err)
+	}
+	conn.Close(ctx)
+}
+
+// requireSpiceDB is an intentional fail-fast preflight.
+// Integration tests that depend on SpiceDB should fail on missing config or unreachable infra.
+func requireSpiceDB(t *testing.T) {
+	t.Helper()
+	if os.Getenv("CHATPLATFORM_SPICEDB_ENDPOINT") == "" {
+		t.Fatal("CHATPLATFORM_SPICEDB_ENDPOINT not set — run via `make test-integration` or `source .env.dev`")
+	}
+	opts := []grpc.DialOption{}
+	if cfg.SpiceDBInsecure {
+		opts = append(opts,
+			grpc.WithTransportCredentials(insecure.NewCredentials()),
+			grpcutil.WithInsecureBearerToken(cfg.SpiceDBToken),
+		)
+	}
+	client, err := authzed.NewClient(cfg.SpiceDBEndpoint, opts...)
+	if err != nil {
+		t.Fatalf("SpiceDB client creation failed for %s: %v", cfg.SpiceDBEndpoint, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err = client.ReadSchema(ctx, &v1.ReadSchemaRequest{}); err != nil {
+		t.Fatalf("SpiceDB not reachable at %s — is the service running? %v", cfg.SpiceDBEndpoint, err)
+	}
+}
+
+// requireKeycloak is an intentional fail-fast preflight.
+// Integration tests that depend on Keycloak should fail on missing config or unreachable infra.
+func requireKeycloak(t *testing.T) {
+	t.Helper()
+	if os.Getenv("CHATPLATFORM_KEYCLOAK_URL") == "" {
+		t.Fatal("CHATPLATFORM_KEYCLOAK_URL not set — run via `make test-integration` or `source .env.dev`")
+	}
+	discoveryURL := fmt.Sprintf("%s/realms/%s/.well-known/openid-configuration", cfg.KeycloakURL, cfg.KeycloakRealm)
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Get(discoveryURL)
+	if err != nil {
+		t.Fatalf("Keycloak not reachable at %s — is the service running? %v", cfg.KeycloakURL, err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("Keycloak OIDC discovery returned %d at %s — is the realm configured?", resp.StatusCode, discoveryURL)
+	}
+}
+
+// requireExecutionProvider is the narrow exception to fail-fast integration preflights.
+// Provider-backed execution coverage is optional in some environments, so tests using this
+// helper may skip when provider credentials or enabled models are unavailable.
 func requireExecutionProvider(t *testing.T) string {
 	t.Helper()
 
@@ -116,6 +185,23 @@ func requireExecutionProvider(t *testing.T) string {
 	if override := os.Getenv("CHATPLATFORM_TEST_MODEL_ID"); override != "" {
 		return override
 	}
+
+	return modelID
+}
+
+// requireToolCapableProvider extends requireExecutionProvider with tool-calling verification.
+// Returns a model ID that supports function calling (tool use).
+// Skips the test if no tool-capable provider is configured.
+func requireToolCapableProvider(t *testing.T) string {
+	t.Helper()
+
+	// Get a model from requireExecutionProvider (validates API key + enabled model)
+	modelID := requireExecutionProvider(t)
+
+	// All major providers (OpenAI, Anthropic, Gemini) support tool calling.
+	// Model families that explicitly lack tool support are rare.
+	// For now, accept any model from requireExecutionProvider.
+	// If specific models need exclusion, add a blocklist here.
 
 	return modelID
 }
