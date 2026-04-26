@@ -488,3 +488,60 @@ None — all architectural decisions resolved via user input.
 - **Usage/billing tracking:** Extend the executor to record token usage via the existing `usage.Store`.
 - **Retry policy:** Add configurable retry on transient failures (MCP server unreachable, provider rate limit). Currently runs fail on first error.
 - **Execution contract timeout field:** Add `Timeout` to `ExecutionContract` so blueprint authors can specify per-blueprint execution limits.
+
+## Implementation Deviations
+
+This section documents where the shipped implementation diverged from the original plan. The original plan text is preserved above for historical context.
+
+### Authorization Model: Initiating-User Subject vs. Workspace-Scoped Principal
+
+**Planned (Task 3, lines 272-279):**
+- MCP tool authorization uses a workspace-scoped execution principal
+- `SubjectType="workspace"` and `SubjectID=run.WorkspaceID.String()`
+- Rationale: Tools are resolved dynamically from workspace MCP assignments (not frozen at install time), so authorization should happen at execution time under workspace authority, analogous to GitHub Actions
+
+**Shipped (`internal/agents/executor.go:100-139`):**
+- MCP tool authorization uses the initiating user as the subject
+- `SubjectType="user"` and `SubjectID=run.InitiatedBy.String()`
+- Authorization checks `mcp_server:invoke` via the `workspace->use_tools` SpiceDB chain (user must have `tool_user` relation on workspace)
+- If `run.InitiatedBy` is nil (scheduled/headless runs), tool authorization fails and returns "permission denied" as a tool result (run continues but cannot invoke tools)
+
+**Why the deviation:**
+- SpiceDB schema requires user or service_account subjects for the `invoke` permission
+- The `workspace->use_tools` relation chain enforces that the workspace grants tool access, but the subject must still be a user/service_account
+- Workspace-scoped principal would require schema changes to support workspace-as-subject for `invoke` checks
+
+**Security implications:**
+- Workspace-level permission control is preserved: users without `tool_user` on the workspace cannot invoke tools even if they initiate runs
+- Scheduled/headless runs (no initiating user) cannot invoke tools unless the schema adds service-account-based run execution
+- Tool access is tied to the user who initiated the run, not the workspace boundary
+
+### Audit Attribution: Initiating-User vs. Workspace Actor
+
+**Planned (Task 3, line 279):**
+- Audit events for MCP tool calls use actor type `"workspace"` with `run.WorkspaceID` as actor ID
+- `run.InitiatedBy` included in event detail for traceability
+
+**Shipped (`internal/agents/executor.go:111-139`, `internal/mcp/tool_loop.go:270-282`):**
+- Audit events use actor type `"user"` with `run.InitiatedBy` as actor ID
+- Attribution follows the same initiating-user model as authorization
+
+**Why the deviation:**
+- Consistent with the authorization model: the user who initiated the run is the authorization subject, so they are also the audit actor
+- Simplifies audit trail interpretation: tool invocations are attributed to the human/service who triggered the run
+
+### SubjectType/SubjectID Override Fields: Present but Unused for Workspace Auth
+
+**Planned (Task 3, line 274-276):**
+- Add `SubjectType` and `SubjectID` override fields to `StreamWithToolLoopParams`
+- Executor sets these to `"workspace"` and `run.WorkspaceID.String()`
+
+**Shipped (`internal/mcp/tool_loop.go:67-68`, `internal/agents/executor.go:137-138`):**
+- Override fields exist in `StreamWithToolLoopParams`
+- Tool loop checks and uses them if set (lines 173-175 for authz, lines 270-272 for audit)
+- Executor sets them to `"user"` and `run.InitiatedBy.String()`, not workspace values
+- Fields remain available for future workspace-scoped or service-account-scoped execution models
+
+**Impact:**
+- The infrastructure for override-based subject selection is in place
+- Switching to workspace-scoped auth would require (1) SpiceDB schema changes, (2) changing two lines in `executor.go` to set `SubjectType="workspace"` and `SubjectID=workspaceID`

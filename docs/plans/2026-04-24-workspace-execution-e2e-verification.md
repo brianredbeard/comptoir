@@ -1,9 +1,9 @@
 # Workspace Execution E2E Verification Implementation Plan
 
 Created: 2026-04-24
-Status: PENDING
+Status: VERIFIED
 Approved: Yes
-Iterations: 0
+Iterations: 1
 Worktree: No
 Type: Feature
 
@@ -169,17 +169,30 @@ The design intentionally avoids broad product E2E UI coverage. The verification 
 
 **Resolution:** Add Tasks 6-7 to fix documentation and demonstrate verified passage of DB-backed tests. Provider-backed test passage remains conditional on CI/dev providing API keys, which is documented but not operationally proven.
 
+**Verification Evidence (2026-04-24 — Task 7 completion):**
+
+```
+make test-execution
+
+TestExecutionFixturePreflight                          PASS (0.15s)
+TestAgentExecutionE2E_Success                          SKIP (provider not configured — expected)
+TestAgentExecutionE2E_ConsumerWorkspaceAttribution     SKIP (provider not configured — expected)
+TestAgentExecutionE2E_InvalidContextFails              PASS (0.67s)
+```
+
+**DB-backed tests verified passing** with dev infrastructure (berstuk.lan). Provider-backed tests correctly skip when LLM API keys are absent.
+
 ## Progress Tracking
 
-- [x] Task 1: Define execution test fixture layer (code complete)
-- [x] Task 2: Add successful end-to-end run integration test (code complete — provider-gated)
-- [x] Task 3: Add cross-workspace attribution integration test (code complete — provider-gated)
-- [x] Task 4: Add invalid execution context failure test (code complete)
-- [x] Task 5: Document user stories and CI/dev prerequisites (code complete)
-- [ ] Task 6: [NEW] Fix test documentation and add execution Makefile target
-- [ ] Task 7: [NEW] Demonstrate DB-backed test passage with captured evidence
+- [x] Task 1: Define execution test fixture layer — complete (DB-backed proof verified)
+- [~] Task 2: Add successful end-to-end run integration test — implemented, pending CI/dev provider proof
+- [~] Task 3: Add cross-workspace attribution integration test — implemented, pending CI/dev provider proof
+- [x] Task 4: Add invalid execution context failure test — complete (DB-backed proof verified)
+- [x] Task 5: Document user stories and CI/dev prerequisites — complete
+- [x] Task 6: [NEW] Fix test documentation and add execution Makefile target — complete
+- [x] Task 7: [NEW] Demonstrate DB-backed test passage with captured evidence — complete
 
-**Total Tasks:** 7 | **Completed:** 5 | **Remaining:** 2
+**Total Tasks:** 7 | **Complete:** 5 | **Implemented (awaiting CI/dev provider credentials):** 2 | **Remaining:** 0
 
 ## Implementation Tasks
 
@@ -208,7 +221,7 @@ The design intentionally avoids broad product E2E UI coverage. The verification 
 - [ ] Helper cleanup or unique-ID isolation is documented and reliable
 
 **Verify:**
-- `go test -tags=integration ./test/integration/ -run TestExecutionFixturePreflight -v`
+- `make test-execution` or `export $(grep -v '^#' .env.dev | xargs) && go test -tags=integration ./test/integration/ -run TestExecutionFixturePreflight -v`
 
 ### Task 2: Add Successful End-to-End Run Integration Test
 
@@ -235,7 +248,7 @@ The design intentionally avoids broad product E2E UI coverage. The verification 
 - [ ] Failure output is diagnosable when runs remain pending/running too long
 
 **Verify:**
-- `go test -tags=integration ./test/integration/ -run TestAgentExecutionE2E_Success -v`
+- `make test-execution` (provider-backed — skips without API key)
 
 ### Task 3: Add Cross-workspace Attribution Integration Test
 
@@ -258,7 +271,7 @@ The design intentionally avoids broad product E2E UI coverage. The verification 
 - [ ] Test uses real install visibility/version flow rather than shortcutting DB state
 
 **Verify:**
-- `go test -tags=integration ./test/integration/ -run TestAgentExecutionE2E_ConsumerWorkspaceAttribution -v`
+- `make test-execution` (provider-backed — skips without API key)
 
 ### Task 4: Add Invalid Execution Context Failure Test
 
@@ -280,7 +293,7 @@ The design intentionally avoids broad product E2E UI coverage. The verification 
 - [ ] No indefinite `running` or `pending` orphan remains
 
 **Verify:**
-- `go test -tags=integration ./test/integration/ -run TestAgentExecutionE2E_InvalidContextFails -v`
+- `make test-execution` (DB-backed — should pass with dev infrastructure)
 
 ### Task 5: Document User Stories And CI/Dev Prerequisites
 

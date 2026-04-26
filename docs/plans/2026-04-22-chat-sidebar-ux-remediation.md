@@ -1,5 +1,9 @@
 # Chat Sidebar UX Remediation Plan
 
+**Status:** SUPERSEDED
+**Superseded by:** `2026-04-17-chat-sidebar-overhaul.md` (VERIFIED), `2026-04-22-power-user-history-management.md` (VERIFIED)
+**Unimplemented residuals:** Draft-first conversation creation, auto-titling, visual contrast remediation, semantic color tokens. See `2026-04-25-portfolio-triage-and-local-deprecation.md` Tier 3 item 5 for disposition.
+
 ## Summary
 
 The current chat sidebar and empty-chat workflow create a high-friction cleanup problem:

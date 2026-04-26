@@ -1,9 +1,11 @@
 # LOCAL Mode LLM Provider Configuration
 
 Created: 2026-04-23
-Status: PENDING
+Status: REJECTED
 Approved: No
 Type: Feature
+Closed: 2026-04-25
+Rejection Reason: LOCAL mode formally deprecated. The real goal (easy developer startup) is an environment/bootstrap problem, not a runtime-mode problem. Standardizing on STANDARD mode with containerized local infra (podman compose) gives one provider config system, one auth model, one pricing path, and fewer conditionals throughout the codebase.
 
 ## Summary
 

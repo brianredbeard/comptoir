@@ -1,8 +1,9 @@
 # Model Token Cost Configuration
 
-**Status:** DRAFT
+**Status:** VERIFIED
 **Date:** 2026-04-23
 **Type:** Feature + Defect fix
+**Verified:** 2026-04-25 — All Slice 1 tasks implemented. Backend: GetModel, UpdateModel with costs, HandleUpdateModel endpoint with route registration, CreateModels with cost columns, string-to-float parsing in HandleCreateProviderFull. Frontend: cost inputs in ConfigureModelsStep, cost display + inline edit in ProviderList, MODEL_PRICING_UNCONFIGURED error translation in useChat. All tests pass (Go + Vitest).
 
 ## Problem Statement
 
