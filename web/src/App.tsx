@@ -34,8 +34,7 @@ function AppContent() {
 
   // Gate STANDARD-only routes — redirect to / if capability disabled
   if (path === '/admin') {
-    const isLocalMode = capabilities?.Collaboration === false;
-    const isAdmin = isLocalMode || user?.groups?.includes('platform-admins');
+    const isAdmin = user?.groups?.includes('platform-admins');
     if (capabilities?.Admin && isAdmin) return <AdminPage />;
     window.location.href = '/';
     return null;

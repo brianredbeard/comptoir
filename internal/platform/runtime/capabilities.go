@@ -23,17 +23,6 @@ type Capabilities struct {
 // GetCapabilities returns the capability set for a given mode
 func GetCapabilities(mode string) Capabilities {
 	switch mode {
-	case ModeLocal:
-		return Capabilities{
-			Conversations: true,
-			Prompts:       true,
-			Workspace:     true,
-			Sharing:       true,
-			PATs:          true,
-			Settings:      true,
-			Admin:         true, // Provider configuration available in LOCAL
-			// Collaboration, Documents, RAG, MCPGovernance, UsageAnalytics, Moderation remain false
-		}
 	case ModeStandard, ModeScaled:
 		return Capabilities{
 			Conversations:  true,

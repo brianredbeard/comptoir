@@ -69,7 +69,7 @@ describe('Layout', () => {
     expect(screen.queryByRole('link', { name: 'Admin' })).not.toBeInTheDocument();
   });
 
-  it('hides documents link in LOCAL mode', () => {
+  it('hides documents link when capability disabled', () => {
     mockUseAuth.mockReturnValue({
       user: mockUser,
       loading: false,
@@ -77,7 +77,7 @@ describe('Layout', () => {
     });
 
     mockUseCapabilities.mockReturnValue({
-      capabilities: { Documents: false, Admin: true, Collaboration: false },
+      capabilities: { Documents: false, Admin: true, Collaboration: true },
       loading: false,
       error: null,
     });

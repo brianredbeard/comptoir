@@ -26,7 +26,6 @@ import (
 	"github.com/redhat/chatplatform/internal/collab"
 	"github.com/redhat/chatplatform/internal/documents"
 	"github.com/redhat/chatplatform/internal/feedback"
-	"github.com/redhat/chatplatform/internal/localstore"
 	"github.com/redhat/chatplatform/internal/mcp"
 	"github.com/redhat/chatplatform/internal/mcpctrl"
 	"github.com/redhat/chatplatform/internal/openaicompat"
@@ -100,9 +99,6 @@ func run(logger *slog.Logger) error {
 	if rt.DB.Pool != nil {
 		defer rt.DB.Pool.Close()
 	}
-	if rt.DB.SQLite != nil {
-		defer rt.DB.SQLite.Close()
-	}
 
 	// Run Postgres migrations if using Postgres
 	if rt.DB.Pool != nil {
@@ -173,13 +169,11 @@ func run(logger *slog.Logger) error {
 
 		collabStoreForHook = collab.NewStore(rt.DB.Pool.Pool)
 	}
-	// LOCAL mode: userStore/patStore/groupSync remain nil — local auth
-	// handles login directly via LocalAuthProvider, not via UserStore
 
 	// Post-login hook: auto-create personal workspace
 	postLoginHook := func(ctx context.Context, userID uuid.UUID, displayName string) {
 		if collabStoreForHook == nil {
-			return // LOCAL mode - no workspace creation needed yet
+			return
 		}
 
 		existing, _ := collabStoreForHook.GetPersonalWorkspace(ctx, userID)
@@ -243,7 +237,6 @@ func run(logger *slog.Logger) error {
 		providerRegistry = llm.NewRegistry(rt.DB.Pool.Pool, vaultClient)
 	}
 
-	// LOCAL mode: create registry with nil pool — providers loaded on demand
 	if providerRegistry == nil {
 		providerRegistry = llm.NewRegistry(nil, nil)
 	}
@@ -270,10 +263,6 @@ func run(logger *slog.Logger) error {
 		dbStatus := "ok"
 		if rt.DB.Pool != nil {
 			if err := rt.DB.Pool.HealthCheck(req.Context()); err != nil {
-				dbStatus = "error"
-			}
-		} else if rt.DB.SQLite != nil {
-			if err := rt.DB.SQLite.HealthCheck(req.Context()); err != nil {
 				dbStatus = "error"
 			}
 		}
@@ -328,7 +317,7 @@ func run(logger *slog.Logger) error {
 		})
 	})
 
-	// Set up chat module (requires database - Postgres or SQLite)
+	// Set up chat module (requires database)
 	var chatStore chat.ConversationStoreInterface
 	var msgStoreIface chat.MessageStoreInterface
 	var msgStore *chat.MessageStore
@@ -347,11 +336,6 @@ func run(logger *slog.Logger) error {
 		modelLimitStore = admin.NewModelStore(rt.DB.Pool.Pool)
 		attStore = chat.NewAttachmentStore(rt.DB.Pool.Pool)
 		usageStore = usage.NewStore(rt.DB.Pool.Pool)
-	} else if rt.DB.SQLite != nil {
-		// LOCAL mode - use SQLite stores
-		chatStore = localstore.NewConversationStore(rt.DB.SQLite.DB)
-		msgStoreIface = localstore.NewMessageStore(rt.DB.SQLite.DB)
-		// modelLister, modelLimitStore, attStore, usageStore remain nil in LOCAL
 	}
 
 	chatHandler := chat.NewHandler(chatStore, providerRegistry, rt.AuthzChecker, modelLister)
@@ -366,9 +350,6 @@ func run(logger *slog.Logger) error {
 	if rt.DB.Pool != nil {
 		sharingStore := sharing.NewStore(rt.DB.Pool.Pool)
 		sharingHandler = sharing.NewHandler(sharingStore, rt.AuthzChecker).WithStores(chatStore, msgStore)
-	} else if rt.DB.SQLite != nil {
-		sharingStore := localstore.NewShareStore(rt.DB.SQLite.DB)
-		sharingHandler = sharing.NewHandler(sharingStore, rt.AuthzChecker).WithStores(chatStore, msgStoreIface)
 	}
 
 	// API routes
@@ -406,9 +387,6 @@ func run(logger *slog.Logger) error {
 			if rt.DB.Pool != nil {
 				openaiHandler := openaicompat.NewHandler(providerRegistry, modelLister, usageStore)
 				openaiHandler.RegisterRoutes(r)
-			} else {
-				// LOCAL mode: return 503 for OpenAI-compatible endpoints
-				openaicompat.RegisterUnavailableRoutes(r)
 			}
 		})
 
@@ -484,10 +462,6 @@ func run(logger *slog.Logger) error {
 				promptStore := prompts.NewStore(rt.DB.Pool.Pool)
 				promptHandler := prompts.NewHandler(promptStore).WithChecker(rt.AuthzChecker)
 				promptHandler.RegisterRoutes(r)
-			} else if rt.DB.SQLite != nil {
-				promptStore := localstore.NewPromptStore(rt.DB.SQLite.DB)
-				promptHandler := prompts.NewHandler(promptStore)
-				promptHandler.RegisterRoutes(r)
 			}
 
 			// Feedback endpoints (votes and flags) - STANDARD/SCALED only
@@ -514,13 +488,6 @@ func run(logger *slog.Logger) error {
 					usageHandler.RegisterRoutes(r)
 					feedbackHandler.RegisterAdminRoutes(r)
 				}
-			} else if rt.DB.SQLite != nil {
-				// LOCAL mode: provider/model config only (no users, moderation, usage)
-				localProviderStore := localstore.NewProviderStore(rt.DB.SQLite.DB)
-				localModelStore := localstore.NewModelStore(rt.DB.SQLite.DB)
-				wizardHandler := admin.NewWizardHandler(providerRegistry)
-				adminHandler := admin.NewHandler(localProviderStore, localModelStore, nil, nil, nil, wizardHandler, nil)
-				adminHandler.RegisterProviderRoutes(r)
 			}
 
 			// Sharing endpoints

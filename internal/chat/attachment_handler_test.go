@@ -23,7 +23,7 @@ import (
 func TestAttachmentHandler_Upload(t *testing.T) {
 	tmpDir := t.TempDir()
 	store := &mockAttachmentStore{atts: make(map[uuid.UUID]*models.Attachment)}
-	// Use a mock checker that always allows (simulates LOCAL mode owner-all)
+	// Use a mock checker that always allows (for test isolation)
 	checker := newMockChecker()
 	handler := NewAttachmentHandler(store, checker, tmpDir)
 

@@ -26,40 +26,6 @@ describe('CapabilitiesProvider', () => {
     vi.restoreAllMocks();
   });
 
-  it('fetches and provides LOCAL capabilities', async () => {
-    server.use(
-      http.get('/api/v1/capabilities', () => {
-        return HttpResponse.json({
-          Conversations: true,
-          Prompts: true,
-          Workspace: true,
-          Sharing: true,
-          PATs: true,
-          Settings: true,
-          Collaboration: false,
-          Admin: true, // LOCAL mode has Admin for provider config
-          Documents: false,
-          RAG: false,
-          MCPGovernance: false,
-          UsageAnalytics: false,
-          Moderation: false,
-        });
-      })
-    );
-
-    const { getByTestId } = render(
-      <CapabilitiesProvider>
-        <TestComponent />
-      </CapabilitiesProvider>
-    );
-
-    await waitFor(() => {
-      expect(getByTestId('conversations').textContent).toBe('true');
-      expect(getByTestId('collaboration').textContent).toBe('false');
-      expect(getByTestId('admin').textContent).toBe('true');
-    });
-  });
-
   it('fetches and provides STANDARD capabilities', async () => {
     // Default MSW handler already returns STANDARD capabilities
     const { getByTestId } = render(

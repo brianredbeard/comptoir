@@ -7,10 +7,6 @@ import (
 )
 
 func TestIsValidMode(t *testing.T) {
-	t.Run("accepts local", func(t *testing.T) {
-		assert.True(t, IsValidMode("local"))
-	})
-
 	t.Run("accepts standard", func(t *testing.T) {
 		assert.True(t, IsValidMode("standard"))
 	})
@@ -23,30 +19,26 @@ func TestIsValidMode(t *testing.T) {
 		assert.False(t, IsValidMode("invalid"))
 		assert.False(t, IsValidMode(""))
 		assert.False(t, IsValidMode("LOCAL"))
+		assert.False(t, IsValidMode("local"))
 	})
 }
 
 func TestModeConstants(t *testing.T) {
-	assert.Equal(t, "local", ModeLocal)
 	assert.Equal(t, "standard", ModeStandard)
 	assert.Equal(t, "scaled", ModeScaled)
 }
 
 func TestProviderConstants(t *testing.T) {
 	// Auth providers
-	assert.Equal(t, "local", AuthProviderLocal)
 	assert.Equal(t, "oidc", AuthProviderOIDC)
 
 	// Authz providers
-	assert.Equal(t, "local", AuthzProviderLocal)
 	assert.Equal(t, "spicedb", AuthzProviderSpiceDB)
 
 	// Session providers
-	assert.Equal(t, "memory", SessionProviderMemory)
 	assert.Equal(t, "postgres", SessionProviderPostgres)
 
 	// DB providers
-	assert.Equal(t, "sqlite", DBProviderSQLite)
 	assert.Equal(t, "postgres", DBProviderPostgres)
 
 	// RAG providers

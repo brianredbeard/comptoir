@@ -2,7 +2,6 @@ package runtime
 
 // Runtime modes
 const (
-	ModeLocal    = "local"
 	ModeStandard = "standard"
 	ModeScaled   = "scaled"
 )
@@ -10,7 +9,7 @@ const (
 // IsValidMode checks if a mode string is valid
 func IsValidMode(mode string) bool {
 	switch mode {
-	case ModeLocal, ModeStandard, ModeScaled:
+	case ModeStandard, ModeScaled:
 		return true
 	default:
 		return false
@@ -20,19 +19,15 @@ func IsValidMode(mode string) bool {
 // Provider identifiers
 const (
 	// Auth providers
-	AuthProviderLocal = "local"
-	AuthProviderOIDC  = "oidc"
+	AuthProviderOIDC = "oidc"
 
 	// Authz providers
-	AuthzProviderLocal   = "local"
 	AuthzProviderSpiceDB = "spicedb"
 
 	// Session providers
-	SessionProviderMemory   = "memory"
 	SessionProviderPostgres = "postgres"
 
 	// DB providers
-	DBProviderSQLite   = "sqlite"
 	DBProviderPostgres = "postgres"
 
 	// RAG providers

@@ -8,23 +8,6 @@ import (
 )
 
 func TestHealthReport(t *testing.T) {
-	t.Run("LOCAL mode health includes mode and providers", func(t *testing.T) {
-		report := NewHealthReport(ModeLocal, config.ProvidersConfig{
-			Auth:    AuthProviderLocal,
-			Authz:   AuthzProviderLocal,
-			Session: SessionProviderMemory,
-			DB:      DBProviderSQLite,
-			RAG:     RAGProviderDisabled,
-		})
-
-		assert.Equal(t, ModeLocal, report.Mode)
-		assert.Equal(t, AuthProviderLocal, report.Providers.Auth)
-		assert.Equal(t, AuthzProviderLocal, report.Providers.Authz)
-		assert.Equal(t, SessionProviderMemory, report.Providers.Session)
-		assert.Equal(t, DBProviderSQLite, report.Providers.DB)
-		assert.Equal(t, RAGProviderDisabled, report.Providers.RAG)
-	})
-
 	t.Run("STANDARD mode health includes all enterprise providers", func(t *testing.T) {
 		report := NewHealthReport(ModeStandard, config.ProvidersConfig{
 			Auth:    AuthProviderOIDC,
@@ -43,10 +26,10 @@ func TestHealthReport(t *testing.T) {
 	})
 
 	t.Run("health report includes capabilities", func(t *testing.T) {
-		report := NewHealthReport(ModeLocal, config.ProvidersConfig{})
+		report := NewHealthReport(ModeStandard, config.ProvidersConfig{})
 
 		caps := report.Capabilities
 		assert.True(t, caps.Conversations)
-		assert.False(t, caps.Collaboration)
+		assert.True(t, caps.Collaboration)
 	})
 }

@@ -196,7 +196,7 @@ func (h *Handler) HandleList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Empty result signals "no authz filtering" (LOCAL mode) — use DB owner_id query
+	// Empty result signals "no authz filtering" — use DB owner_id query
 	if len(result.ResourceIDs) == 0 {
 		convs, err := h.store.List(r.Context(), user.ID, nil, int(limit))
 		if err != nil {

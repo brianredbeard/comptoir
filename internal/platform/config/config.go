@@ -12,7 +12,6 @@ type Config struct {
 	Mode        string
 	Providers   ProvidersConfig
 	ExternalURL string
-	SQLitePath  string
 	DB          DatabaseConfig
 	Keycloak    KeycloakConfig
 	SpiceDB     SpiceDBConfig
@@ -26,10 +25,10 @@ type Config struct {
 
 // ProvidersConfig defines runtime provider selections
 type ProvidersConfig struct {
-	Auth    string // local, oidc
-	Authz   string // local, spicedb
-	Session string // memory, postgres
-	DB      string // sqlite, postgres
+	Auth    string // oidc
+	Authz   string // spicedb
+	Session string // postgres
+	DB      string // postgres
 	RAG     string // disabled, sidecar
 }
 
@@ -111,7 +110,6 @@ func Load() (*Config, error) {
 		Mode:        mode,
 		Providers:   providers,
 		ExternalURL: os.Getenv("CHATPLATFORM_EXTERNAL_URL"),
-		SQLitePath:  getEnvOrDefault("CHATPLATFORM_SQLITE_PATH", "data/chatplatform.db"),
 		DB: DatabaseConfig{
 			Host:     getEnvOrDefault("CHATPLATFORM_DB_HOST", "localhost"),
 			Port:     dbPort,
@@ -153,23 +151,15 @@ func Load() (*Config, error) {
 
 func validateMode(mode string) error {
 	switch mode {
-	case "local", "standard", "scaled":
+	case "standard", "scaled":
 		return nil
 	default:
-		return fmt.Errorf("invalid mode %q: must be local, standard, or scaled", mode)
+		return fmt.Errorf("invalid mode %q: must be standard or scaled", mode)
 	}
 }
 
 func defaultProviders(mode string) ProvidersConfig {
 	switch mode {
-	case "local":
-		return ProvidersConfig{
-			Auth:    "local",
-			Authz:   "local",
-			Session: "memory",
-			DB:      "sqlite",
-			RAG:     "disabled",
-		}
 	case "standard", "scaled":
 		return ProvidersConfig{
 			Auth:    "oidc",
