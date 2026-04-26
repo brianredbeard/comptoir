@@ -2,7 +2,7 @@
 
 Created: 2026-04-25
 Author: sovereign@local
-Status: COMPLETE
+Status: VERIFIED
 Approved: Yes
 Iterations: 1
 Worktree: Yes
@@ -174,7 +174,7 @@ This keeps Phase 1 aligned with `AGW-R1`, `AGW-R2`, and `AGW-R7`, and avoids a p
 
 - Create: `pkg/aigateway/protocol/openai/testdata/`
 - Create: error fixtures for 400, 401, 402, 424, 500, 502, 503
-- Create: `completion_response.json`
+- Create: ~~`completion_response.json`~~ (removed — unused in Phase 1, custom response types deferred to Phase 2)
 - Create: `streaming_output.txt`
 - Create: `models_list.json`
 - Create: `error_rewriter_401.json`
@@ -182,8 +182,8 @@ This keeps Phase 1 aligned with `AGW-R1`, `AGW-R2`, and `AGW-R7`, and avoids a p
 
 **Definition of Done:**
 
-- [ ] Fixtures exist and are committed
-- [ ] Fixtures are captured from current code before rewiring
+- [x] Fixtures exist and are committed
+- [x] Fixtures are captured from current code before rewiring
 
 ### Task 2: Define Phase 1 Protocol Types and JSON Rendering
 
@@ -205,9 +205,9 @@ This keeps Phase 1 aligned with `AGW-R1`, `AGW-R2`, and `AGW-R7`, and avoids a p
 
 **Definition of Done:**
 
-- [ ] Phase 1 types match current protocol output where applicable
-- [ ] `WriteJSON` sets content type and writes correctly
-- [ ] Package compiles with `go build ./pkg/aigateway/...`
+- [x] Phase 1 types match current protocol output where applicable
+- [x] `WriteJSON` sets content type and writes correctly
+- [x] Package compiles with `go build ./pkg/aigateway/...`
 
 ### Task 3: Extract Error Rendering
 
@@ -220,8 +220,8 @@ This keeps Phase 1 aligned with `AGW-R1`, `AGW-R2`, and `AGW-R7`, and avoids a p
 
 **Definition of Done:**
 
-- [ ] `WriteError` matches current output
-- [ ] Status-to-error-type mapping matches current behavior
+- [x] `WriteError` matches current output
+- [x] Status-to-error-type mapping matches current behavior
 
 ### Task 4: Extract SSE Streaming Helpers
 
@@ -234,10 +234,10 @@ This keeps Phase 1 aligned with `AGW-R1`, `AGW-R2`, and `AGW-R7`, and avoids a p
 
 **Definition of Done:**
 
-- [ ] SSE headers are set correctly
-- [ ] Chunk output format matches current stream output
-- [ ] `[DONE]` terminator matches current behavior
-- [ ] Error-in-stream formatting matches current behavior
+- [x] SSE headers are set correctly
+- [x] Chunk output format matches current stream output
+- [x] `[DONE]` terminator matches current behavior
+- [x] Error-in-stream formatting matches current behavior
 
 ### Task 5: Extract Error Rewriter Middleware
 
@@ -250,11 +250,11 @@ This keeps Phase 1 aligned with `AGW-R1`, `AGW-R2`, and `AGW-R7`, and avoids a p
 
 **Definition of Done:**
 
-- [ ] Internal `api.ErrorResponse` payloads are rewritten correctly
-- [ ] Success responses pass through unchanged
-- [ ] Wrapper implements `http.Flusher` passthrough when the inner writer supports it
-- [ ] Unit test: wrapped writer satisfies `http.Flusher` interface assertion
-- [ ] Integration-style test: streaming through the middleware emits chunks and `[DONE]` correctly
+- [x] Internal `api.ErrorResponse` payloads are rewritten correctly
+- [x] Success responses pass through unchanged
+- [x] Wrapper implements `http.Flusher` passthrough when the inner writer supports it
+- [x] Unit test: wrapped writer satisfies `http.Flusher` interface assertion
+- [x] Integration-style test: streaming through the middleware emits chunks and `[DONE]` correctly
 
 ### Task 6: Wire Handler to Use New Protocol Package
 
@@ -268,9 +268,9 @@ This keeps Phase 1 aligned with `AGW-R1`, `AGW-R2`, and `AGW-R7`, and avoids a p
 
 **Definition of Done:**
 
-- [ ] Existing `internal/openaicompat` tests pass unchanged
-- [ ] Handler uses protocol package for extracted concerns
-- [ ] `cmd/server/main.go` compiles without changes
+- [x] Existing `internal/openaicompat` tests pass unchanged
+- [x] Handler uses protocol package for extracted concerns
+- [x] `cmd/server/main.go` compiles without changes
 
 ### Task 7: Validate New Protocol Package Against Golden Fixtures
 
@@ -283,8 +283,8 @@ This keeps Phase 1 aligned with `AGW-R1`, `AGW-R2`, and `AGW-R7`, and avoids a p
 
 **Definition of Done:**
 
-- [ ] Golden tests pass for errors, streaming output, models list, and middleware rewrite behavior
-- [ ] `go test ./... -count=1` passes
+- [x] Golden tests pass for errors, streaming output, models list, and middleware rewrite behavior
+- [x] `go test ./... -count=1` passes
 
 ## Design Decisions
 
