@@ -47,3 +47,4 @@ chatplatform.log
 data/uploads/
 web/coverage/
 .worktrees/
+.provider_key

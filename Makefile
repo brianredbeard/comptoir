@@ -5,7 +5,7 @@ include .env.dev
 export
 
 .PHONY: help dev-up dev-down dev-reset dev-wait dev-status dev-logs \
-        test test-integration test-e2e proto-gen web-build build docker-build
+        test test-integration test-execution test-e2e proto-gen web-build build docker-build
 
 help: ## Show available commands
 	@grep -hE '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
@@ -55,8 +55,17 @@ docker-build: ## Build Docker images for API server and sidecar
 
 # --- Tests ---
 
-test-integration: ## Run integration tests against dev services
+# Unit tests are expected to be self-contained.
+# Integration tests are intentionally fail-fast:
+# - missing required env vars is a configuration error
+# - unreachable dev services is a stack health error
+# Provider-backed execution coverage may still skip when optional model credentials are absent.
+
+test-integration: ## Run fail-fast integration tests against configured dev services
 	go test -tags integration -v -count=1 ./test/integration/...
+
+test-execution: ## Run provider-backed execution integration tests
+	go test -tags integration -v -count=1 -timeout 180s -run 'TestExecutionFixture|TestAgentExecutionE2E|TestMCPHarness|TestMCPExecution|TestExecutionReliability' ./test/integration/...
 
 test-e2e: ## Run E2E tests against running stack
 	go test -tags e2e -v -count=1 ./test/e2e/...
