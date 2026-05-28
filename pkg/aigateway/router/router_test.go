@@ -113,23 +113,23 @@ func TestRoute_HappyPath(t *testing.T) {
 		WithExecutorFactory(&mockExecFactory{executor: &stubExecutor{}}),
 	)
 
-	decision, err := r.Route(context.Background(), &core.RouteRequest{
+	plan, err := r.Route(context.Background(), &core.RouteRequest{
 		Principal: testPrincipal(),
 		Model:     "openai/gpt-4o",
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if decision.ProviderName != "openai" {
-		t.Errorf("expected provider openai, got %q", decision.ProviderName)
+	if plan.Primary.ProviderName != "openai" {
+		t.Errorf("expected provider openai, got %q", plan.Primary.ProviderName)
 	}
-	if decision.ResolvedModel != "gpt-4o" {
-		t.Errorf("expected model gpt-4o, got %q", decision.ResolvedModel)
+	if plan.Primary.ResolvedModel != "gpt-4o" {
+		t.Errorf("expected model gpt-4o, got %q", plan.Primary.ResolvedModel)
 	}
-	if decision.DeploymentID != dep.ID.String() {
-		t.Errorf("expected deployment ID %s, got %q", dep.ID, decision.DeploymentID)
+	if plan.Primary.DeploymentID != dep.ID.String() {
+		t.Errorf("expected deployment ID %s, got %q", dep.ID, plan.Primary.DeploymentID)
 	}
-	if decision.Executor == nil {
+	if plan.Primary.Executor == nil {
 		t.Error("expected non-nil executor")
 	}
 }
@@ -179,7 +179,7 @@ func TestRoute_NilAuthFilter(t *testing.T) {
 		WithExecutorFactory(&mockExecFactory{executor: &stubExecutor{}}),
 	)
 
-	decision, err := r.Route(context.Background(), &core.RouteRequest{
+	plan, err := r.Route(context.Background(), &core.RouteRequest{
 		Principal: testPrincipal(),
 		Model:     "openai/gpt-4o",
 	})
@@ -187,8 +187,8 @@ func TestRoute_NilAuthFilter(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	// Should pick first candidate
-	if decision.DeploymentID != dep1.ID.String() {
-		t.Errorf("expected first candidate selected, got deployment %q", decision.DeploymentID)
+	if plan.Primary.DeploymentID != dep1.ID.String() {
+		t.Errorf("expected first candidate selected, got deployment %q", plan.Primary.DeploymentID)
 	}
 }
 
@@ -199,18 +199,18 @@ func TestRoute_GeminiModelID(t *testing.T) {
 		WithExecutorFactory(&mockExecFactory{executor: &stubExecutor{}}),
 	)
 
-	decision, err := r.Route(context.Background(), &core.RouteRequest{
+	plan, err := r.Route(context.Background(), &core.RouteRequest{
 		Principal: testPrincipal(),
 		Model:     "gemini/models/gemini-2.5-flash",
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if decision.ProviderName != "gemini" {
-		t.Errorf("expected provider gemini, got %q", decision.ProviderName)
+	if plan.Primary.ProviderName != "gemini" {
+		t.Errorf("expected provider gemini, got %q", plan.Primary.ProviderName)
 	}
-	if decision.ResolvedModel != "models/gemini-2.5-flash" {
-		t.Errorf("expected model models/gemini-2.5-flash, got %q", decision.ResolvedModel)
+	if plan.Primary.ResolvedModel != "models/gemini-2.5-flash" {
+		t.Errorf("expected model models/gemini-2.5-flash, got %q", plan.Primary.ResolvedModel)
 	}
 }
 
@@ -245,7 +245,97 @@ func TestRoute_FactoryError(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected factory error")
 	}
-	if !errors.Is(err, factoryErr) {
-		t.Errorf("expected factory error, got %v", err)
+	if !errors.Is(err, core.ErrProviderUnavailable) {
+		t.Errorf("expected ErrProviderUnavailable, got %v", err)
+	}
+}
+
+func TestRoute_WithResolvedModel(t *testing.T) {
+	offeringUUID := uuid.New()
+	familyUUID := uuid.New()
+
+	dep := testDeployment("openai", "gpt-4o")
+	r := New(
+		WithDeploymentSource(&mockDeploymentSource{candidates: []core.Deployment{dep}}),
+		WithExecutorFactory(&mockExecFactory{executor: &stubExecutor{}}),
+	)
+
+	req := &core.RouteRequest{
+		Principal: testPrincipal(),
+		Model:     "gpt-4o",
+		Resolved: &core.ResolvedModel{
+			RawInput:        "gpt-4o",
+			OfferingID:      &offeringUUID,
+			FamilyID:        &familyUUID,
+			ProviderName:    "openai",
+			UpstreamModelID: "gpt-4o",
+			IsPassthrough:   false,
+		},
+	}
+
+	plan, err := r.Route(context.Background(), req)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if plan.Primary.ProviderName != "openai" {
+		t.Errorf("expected openai, got %s", plan.Primary.ProviderName)
+	}
+	if plan.Primary.ResolvedModel != "gpt-4o" {
+		t.Errorf("expected gpt-4o, got %s", plan.Primary.ResolvedModel)
+	}
+}
+
+func TestRoute_WithResolvedModel_Passthrough(t *testing.T) {
+	dep := testDeployment("customProvider", "customModel")
+	r := New(
+		WithDeploymentSource(&mockDeploymentSource{candidates: []core.Deployment{dep}}),
+		WithExecutorFactory(&mockExecFactory{executor: &stubExecutor{}}),
+	)
+
+	req := &core.RouteRequest{
+		Principal: testPrincipal(),
+		Model:     "customProvider/customModel",
+		Resolved: &core.ResolvedModel{
+			RawInput:        "customProvider/customModel",
+			OfferingID:      nil,
+			FamilyID:        nil,
+			ProviderName:    "customProvider",
+			UpstreamModelID: "customModel",
+			IsPassthrough:   true,
+		},
+	}
+
+	plan, err := r.Route(context.Background(), req)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if plan.Primary.ProviderName != "customProvider" {
+		t.Errorf("expected customProvider, got %s", plan.Primary.ProviderName)
+	}
+}
+
+func TestRoute_NilResolvedFallback(t *testing.T) {
+	dep := testDeployment("gemini", "models/gemini-2.5-flash")
+	r := New(
+		WithDeploymentSource(&mockDeploymentSource{candidates: []core.Deployment{dep}}),
+		WithExecutorFactory(&mockExecFactory{executor: &stubExecutor{}}),
+	)
+
+	// No Resolved field — should fall back to SplitModelID
+	req := &core.RouteRequest{
+		Principal: testPrincipal(),
+		Model:     "gemini/models/gemini-2.5-flash",
+		Resolved:  nil,
+	}
+
+	plan, err := r.Route(context.Background(), req)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if plan.Primary.ProviderName != "gemini" {
+		t.Errorf("expected gemini, got %s", plan.Primary.ProviderName)
 	}
 }
