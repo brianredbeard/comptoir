@@ -2,6 +2,7 @@ package openapi
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 )
 
@@ -59,7 +60,27 @@ func Spec() map[string]interface{} {
 			"/admin/system/{key}":   pathItems("GET", "Get config value", "PUT", "Set config value", "admin"),
 
 			"/openai/v1/chat/completions": pathItem("POST", "OpenAI-compatible chat completion (stateless, streaming supported)", "openai-compat", 200),
+			"/openai/v1/responses":        pathItem("POST", "OpenAI-compatible responses endpoint (stateless + chained, streaming supported)", "openai-compat", 200),
 			"/openai/v1/models":           pathItem("GET", "List available models in OpenAI format", "openai-compat", 200),
+			"/openai/v1/models/{id}": map[string]interface{}{
+				"GET": map[string]interface{}{
+					"summary": "Get model details by ID",
+					"tags":    []string{"openai-compat"},
+					"parameters": []map[string]interface{}{
+						{
+							"name":        "id",
+							"in":          "path",
+							"required":    true,
+							"description": "Model ID (e.g., gemini/models/gemini-2.5-flash)",
+							"schema":      map[string]string{"type": "string"},
+						},
+					},
+					"responses": map[string]interface{}{
+						"200": map[string]string{"description": "Model details"},
+						"404": map[string]string{"description": "Model not found"},
+					},
+				},
+			},
 		},
 	}
 }
@@ -68,7 +89,9 @@ func Spec() map[string]interface{} {
 func Handler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(Spec())
+		if err := json.NewEncoder(w).Encode(Spec()); err != nil {
+			slog.Error("failed to encode OpenAPI spec", "error", err)
+		}
 	}
 }
 

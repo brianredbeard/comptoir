@@ -57,7 +57,9 @@ func TestSpec(t *testing.T) {
 			"/admin/audit",
 			"/admin/system/{key}",
 			"/openai/v1/chat/completions",
+			"/openai/v1/responses",
 			"/openai/v1/models",
+			"/openai/v1/models/{id}",
 		}
 
 		for _, path := range expectedPaths {
@@ -100,6 +102,31 @@ func TestSpec(t *testing.T) {
 		get := usersPath["GET"].(map[string]any)
 		assert.Equal(t, "List all users", get["summary"])
 		assert.Contains(t, get["tags"].([]string), "admin")
+	})
+
+	t.Run("openai model-detail path has correct structure", func(t *testing.T) {
+		spec := Spec()
+		paths := spec["paths"].(map[string]any)
+
+		// Check /openai/v1/models/{id}
+		modelDetailPath := paths["/openai/v1/models/{id}"].(map[string]any)
+		get := modelDetailPath["GET"].(map[string]any)
+		assert.Equal(t, "Get model details by ID", get["summary"])
+		assert.Contains(t, get["tags"].([]string), "openai-compat")
+
+		// Check path parameter
+		params := get["parameters"].([]map[string]any)
+		require.Len(t, params, 1, "Should have exactly one path parameter")
+		param := params[0]
+		assert.Equal(t, "id", param["name"])
+		assert.Equal(t, "path", param["in"])
+		assert.Equal(t, true, param["required"])
+		assert.NotEmpty(t, param["description"])
+
+		// Check responses
+		responses := get["responses"].(map[string]any)
+		assert.NotNil(t, responses["200"], "Should have 200 response")
+		assert.NotNil(t, responses["404"], "Should have 404 response")
 	})
 }
 
