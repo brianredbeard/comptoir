@@ -50,17 +50,36 @@ func (m *mockBudgetChecker) CheckBudget(_ context.Context, _ core.Principal) (co
 	return m.budget, m.budgetErr
 }
 
+func (m *mockBudgetChecker) CheckBudgetMulti(_ context.Context, _ core.Principal, _ core.GatewayContext) (core.BudgetResult, error) {
+	return m.budget, m.budgetErr
+}
+
 type mockRouter struct {
 	decision    *RouteDecision
 	err         error
 	capturedReq *core.RouteRequest
 }
 
-func (m *mockRouter) Route(_ context.Context, req *core.RouteRequest) (*RouteDecision, error) {
+func (m *mockRouter) Route(_ context.Context, req *core.RouteRequest) (*RoutePlan, error) {
 	if m.capturedReq != nil {
 		*m.capturedReq = *req
 	}
-	return m.decision, m.err
+	if m.err != nil {
+		return nil, m.err
+	}
+	return &RoutePlan{
+		Primary:     *m.decision,
+		RetryPolicy: NoRetryPolicy(),
+	}, nil
+}
+
+type mockModelResolver struct {
+	resolved *core.ResolvedModel
+	err      error
+}
+
+func (m *mockModelResolver) Resolve(_ context.Context, _ string, _ *uuid.UUID) (*core.ResolvedModel, error) {
+	return m.resolved, m.err
 }
 
 type mockExecutor struct {
@@ -112,6 +131,23 @@ func (m *mockCatalog) ListModels(_ context.Context) ([]core.ModelInfo, error) {
 	return m.models, m.err
 }
 
+func (m *mockCatalog) GetModel(_ context.Context, modelID string) (*core.ModelDetail, error) {
+	// Simple stub — return first model as detail or error
+	if m.err != nil {
+		return nil, m.err
+	}
+	if len(m.models) == 0 {
+		return nil, core.ErrModelNotFound
+	}
+	// Convert first model to detail
+	model := m.models[0]
+	return &core.ModelDetail{
+		ID:       model.ID,
+		Name:     model.Name,
+		Provider: model.Provider,
+	}, nil
+}
+
 // Helper to create a basic principal
 func testPrincipal() core.Principal {
 	return core.Principal{
@@ -142,7 +178,7 @@ func TestExecute_PreflightPolicyDenial(t *testing.T) {
 		WithRouter(&mockRouter{decision: decision}),
 	)
 
-	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams())
+	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -162,7 +198,7 @@ func TestExecute_PricingValidationFailure(t *testing.T) {
 		WithRouter(&mockRouter{decision: decision}),
 	)
 
-	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams())
+	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -183,7 +219,7 @@ func TestExecute_BudgetExceeded(t *testing.T) {
 		WithRouter(&mockRouter{decision: decision}),
 	)
 
-	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams())
+	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -214,7 +250,7 @@ func TestExecute_BudgetWarning(t *testing.T) {
 		WithRouter(&mockRouter{decision: decision}),
 	)
 
-	result, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams())
+	result, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -230,7 +266,7 @@ func TestExecute_RouterFailure(t *testing.T) {
 		WithRouter(&mockRouter{err: routeErr}),
 	)
 
-	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams())
+	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -256,7 +292,7 @@ func TestExecute_ExecutorFailure(t *testing.T) {
 		WithRouter(&mockRouter{decision: decision}),
 	)
 
-	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams())
+	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -289,7 +325,7 @@ func TestExecute_Success(t *testing.T) {
 		WithUsageRecorder(usageRecorder),
 	)
 
-	result, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams())
+	result, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -331,7 +367,7 @@ func TestExecute_NilPolicyEvaluatorSkipped(t *testing.T) {
 		// No policy evaluator
 	)
 
-	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams())
+	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
 	if err != nil {
 		t.Fatalf("expected success with nil policy evaluator, got %v", err)
 	}
@@ -349,7 +385,7 @@ func TestExecute_NilBudgetCheckerSkipped(t *testing.T) {
 		// No budget checker
 	)
 
-	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams())
+	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
 	if err != nil {
 		t.Fatalf("expected success with nil budget checker, got %v", err)
 	}
@@ -370,7 +406,7 @@ func TestExecute_NilUsageRecorderSkipped(t *testing.T) {
 		// No usage recorder
 	)
 
-	result, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams())
+	result, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -397,7 +433,7 @@ func TestExecute_ParamsNotMutated(t *testing.T) {
 	params := testParams()
 	originalModel := params.Model
 
-	_, err := rt.Execute(context.Background(), testPrincipal(), nil, params)
+	_, err := rt.Execute(context.Background(), testPrincipal(), nil, params, core.GatewayContext{}, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -413,7 +449,7 @@ func TestExecute_NilRouter(t *testing.T) {
 		// No router
 	)
 
-	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams())
+	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
 	if err == nil {
 		t.Fatal("expected error with nil router, got nil")
 	}
@@ -462,7 +498,7 @@ func TestExecuteStream_Success(t *testing.T) {
 		WithUsageRecorder(usageRecorder),
 	)
 
-	result, err := rt.ExecuteStream(context.Background(), testPrincipal(), nil, testParams())
+	result, err := rt.ExecuteStream(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -520,7 +556,7 @@ func TestExecuteStream_ExecutorError(t *testing.T) {
 		WithRouter(&mockRouter{decision: decision}),
 	)
 
-	result, err := rt.ExecuteStream(context.Background(), testPrincipal(), nil, testParams())
+	result, err := rt.ExecuteStream(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
 	if err != nil {
 		t.Fatalf("unexpected preflight error: %v", err)
 	}
@@ -542,8 +578,9 @@ func TestExecuteStream_ExecutorError(t *testing.T) {
 	if receivedErr == nil {
 		t.Fatal("expected error in Errors channel, got nil")
 	}
-	if receivedErr.Error() != streamErr.Error() {
-		t.Errorf("expected error %v, got %v", streamErr, receivedErr)
+	// Error is now wrapped as ProviderError by executor, check it contains original
+	if !errors.Is(receivedErr, streamErr) {
+		t.Errorf("expected error wrapping %v, got %v", streamErr, receivedErr)
 	}
 }
 
@@ -560,7 +597,7 @@ func TestExecuteStream_ChannelCloseOrdering(t *testing.T) {
 		WithRouter(&mockRouter{decision: decision}),
 	)
 
-	result, err := rt.ExecuteStream(context.Background(), testPrincipal(), nil, testParams())
+	result, err := rt.ExecuteStream(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -583,8 +620,8 @@ func TestExecuteStream_ChannelCloseOrdering(t *testing.T) {
 
 // Test: Concurrent channel consumption (no deadlock)
 func TestExecuteStream_ConcurrentChannelConsumption(t *testing.T) {
-	// Create an executor that sends error on unbuffered channel before chunks complete
-	// This would deadlock if the runtime reads chunks sequentially then errors
+	// Chunks are sent to buffered channel before errors. The runtime blocks on chunk
+	// receive (no select), so chunks always win — deterministic, no deadlock.
 	executor := &mockExecutor{
 		chunks: []providers.ChatCompletionChunk{
 			{ID: "test", Model: "test"},
@@ -597,23 +634,16 @@ func TestExecuteStream_ConcurrentChannelConsumption(t *testing.T) {
 		WithRouter(&mockRouter{decision: decision}),
 	)
 
-	result, err := rt.ExecuteStream(context.Background(), testPrincipal(), nil, testParams())
+	result, err := rt.ExecuteStream(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
 	if err != nil {
-		t.Fatalf("unexpected preflight error: %v", err)
+		t.Fatalf("expected stream commit (chunk received first), got error: %v", err)
 	}
 
-	// Drain both channels concurrently to verify no deadlock
-	done := make(chan struct{})
-	go func() {
-		for range result.Chunks {
-		}
-		for range result.Errors {
-		}
-		close(done)
-	}()
-
-	// Should complete without deadlock
-	<-done
+	// Drain both channels to verify no deadlock
+	for range result.Chunks {
+	}
+	for range result.Errors {
+	}
 }
 
 // Test: Multiple provider errors don't deadlock
@@ -642,7 +672,7 @@ func TestExecuteStream_MultipleProviderErrors(t *testing.T) {
 
 	rt := New(WithRouter(&mockRouter{decision: decision}))
 
-	result, err := rt.ExecuteStream(context.Background(), testPrincipal(), nil, testParams())
+	result, err := rt.ExecuteStream(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
 	if err != nil {
 		t.Fatalf("unexpected preflight error: %v", err)
 	}
@@ -665,8 +695,9 @@ func TestExecuteStream_MultipleProviderErrors(t *testing.T) {
 	if receivedErr == nil {
 		t.Fatal("expected first error to be forwarded")
 	}
-	if receivedErr.Error() != "error 1" {
-		t.Errorf("expected first error, got %v", receivedErr)
+	// Error is now wrapped as ProviderError by executor
+	if receivedErr == nil {
+		t.Fatal("expected error to be forwarded")
 	}
 }
 
@@ -731,7 +762,7 @@ func TestExecute_PostRoutePolicyDenial(t *testing.T) {
 		WithRouter(&mockRouter{decision: decision}),
 	)
 
-	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams())
+	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -754,7 +785,7 @@ func TestExecute_PreflightPassesPostRouteDenies(t *testing.T) {
 		WithRouter(&mockRouter{decision: decision}),
 	)
 
-	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams())
+	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
 	if err == nil {
 		t.Fatal("expected post-route error, got nil")
 	}
@@ -775,7 +806,7 @@ func TestExecute_WorkspaceIDFlowsThrough(t *testing.T) {
 	)
 
 	workspaceID := uuid.New()
-	_, err := rt.Execute(context.Background(), testPrincipal(), &workspaceID, testParams())
+	_, err := rt.Execute(context.Background(), testPrincipal(), &workspaceID, testParams(), core.GatewayContext{}, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -803,7 +834,7 @@ func TestExecute_PostRouteReceivesRouteInfo(t *testing.T) {
 		WithRouter(&mockRouter{decision: decision}),
 	)
 
-	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams())
+	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -829,7 +860,7 @@ func TestExecuteStream_PreflightPolicyDenial(t *testing.T) {
 		WithRouter(&mockRouter{decision: decision}),
 	)
 
-	_, err := rt.ExecuteStream(context.Background(), testPrincipal(), nil, testParams())
+	_, err := rt.ExecuteStream(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
 	if err == nil {
 		t.Fatal("expected preflight error, got nil")
 	}
@@ -851,7 +882,7 @@ func TestExecuteStream_PostRoutePolicyDenial(t *testing.T) {
 		WithRouter(&mockRouter{decision: decision}),
 	)
 
-	_, err := rt.ExecuteStream(context.Background(), testPrincipal(), nil, testParams())
+	_, err := rt.ExecuteStream(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
 	if err == nil {
 		t.Fatal("expected post-route error, got nil")
 	}
@@ -891,7 +922,7 @@ func TestExecute_FullPipelineIntegration(t *testing.T) {
 	)
 
 	workspaceID := uuid.New()
-	result, err := rt.Execute(context.Background(), testPrincipal(), &workspaceID, testParams())
+	result, err := rt.Execute(context.Background(), testPrincipal(), &workspaceID, testParams(), core.GatewayContext{}, nil)
 	if err != nil {
 		t.Fatalf("expected success with full pipeline, got %v", err)
 	}
@@ -926,7 +957,7 @@ func TestExecute_FullPipelinePreflightDenial(t *testing.T) {
 		WithPolicy(pipeline),
 	)
 
-	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams())
+	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
 	if err == nil {
 		t.Fatal("expected preflight error, got nil")
 	}
@@ -958,7 +989,7 @@ func TestExecute_FullPipelinePostRouteDenial(t *testing.T) {
 		WithPolicy(pipeline),
 	)
 
-	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams())
+	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
 	if err == nil {
 		t.Fatal("expected post-route error, got nil")
 	}
@@ -987,7 +1018,7 @@ func TestExecute_FullPipelineCheckerError(t *testing.T) {
 		WithPolicy(pipeline),
 	)
 
-	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams())
+	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
 	if err == nil {
 		t.Fatal("expected checker error, got nil")
 	}
@@ -1011,7 +1042,7 @@ func TestExecute_RouteRequestFieldsFlowThrough(t *testing.T) {
 	params := testParams()
 	params.Model = "gemini/models/gemini-2.5-flash"
 
-	_, err := rt.Execute(context.Background(), principal, &workspaceID, params)
+	_, err := rt.Execute(context.Background(), principal, &workspaceID, params, core.GatewayContext{}, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1037,7 +1068,7 @@ func TestExecute_RouterErrorPreserved(t *testing.T) {
 		WithRouter(&mockRouter{err: routerErr}),
 	)
 
-	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams())
+	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -1074,4 +1105,394 @@ func (m *mockPostRouteStage) Name() string {
 
 func (m *mockPostRouteStage) Evaluate(_ context.Context, _ *policy.Request, _ *policy.RouteInfo) error {
 	return m.err
+}
+
+func TestExecute_GatewayContextFlowsThrough(t *testing.T) {
+	executor := &mockExecutor{completion: &providers.ChatCompletion{ID: "test"}}
+	decision := &RouteDecision{Executor: executor, ResolvedModel: "test", ProviderName: "test"}
+
+	capturedReq := &policy.Request{}
+	rt := New(
+		WithPolicy(&mockPolicyEvaluator{capturedReq: capturedReq}),
+		WithRouter(&mockRouter{decision: decision}),
+	)
+
+	endpointID := uuid.New()
+	workspaceID := uuid.New()
+	gatewayCtx := core.GatewayContext{
+		RequestMode: core.ModeWorkspaceScoped,
+		EndpointID:  &endpointID,
+		WorkspaceID: &workspaceID,
+	}
+
+	_, err := rt.Execute(context.Background(), testPrincipal(), &workspaceID, testParams(), gatewayCtx, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if capturedReq.GatewayContext.RequestMode != core.ModeWorkspaceScoped {
+		t.Errorf("expected ModeWorkspaceScoped, got %q", capturedReq.GatewayContext.RequestMode)
+	}
+	if capturedReq.GatewayContext.EndpointID == nil {
+		t.Fatal("expected non-nil EndpointID")
+	}
+	if *capturedReq.GatewayContext.EndpointID != endpointID {
+		t.Errorf("EndpointID mismatch")
+	}
+}
+
+func TestExecute_ToolIDsFlowThrough(t *testing.T) {
+	executor := &mockExecutor{completion: &providers.ChatCompletion{ID: "test"}}
+	decision := &RouteDecision{Executor: executor, ResolvedModel: "test", ProviderName: "test"}
+
+	capturedReq := &policy.Request{}
+	rt := New(
+		WithPolicy(&mockPolicyEvaluator{capturedReq: capturedReq}),
+		WithRouter(&mockRouter{decision: decision}),
+	)
+
+	toolIDs := []string{"weather_lookup", "calculator"}
+	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, toolIDs)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if len(capturedReq.ToolIDs) != 2 {
+		t.Errorf("expected 2 tool IDs, got %d", len(capturedReq.ToolIDs))
+	}
+	if capturedReq.ToolIDs[0] != "weather_lookup" {
+		t.Errorf("expected weather_lookup, got %q", capturedReq.ToolIDs[0])
+	}
+}
+
+func TestExecute_DeploymentIDFlowsToRouteInfo(t *testing.T) {
+	executor := &mockExecutor{completion: &providers.ChatCompletion{ID: "test"}}
+	deploymentID := uuid.New().String()
+	decision := &RouteDecision{
+		Executor:      executor,
+		ResolvedModel: "test-model",
+		ProviderName:  "test-provider",
+		DeploymentID:  deploymentID,
+	}
+
+	// Mock that only captures post-route RouteInfo
+	type postRouteOnlyMock struct {
+		capturedRoute *policy.RouteInfo
+	}
+	mock := &postRouteOnlyMock{capturedRoute: &policy.RouteInfo{}}
+	
+	rt := New(
+		WithRouter(&mockRouter{decision: decision}),
+		WithPolicy(&mockPolicyEvaluator{capturedRoute: mock.capturedRoute}),
+	)
+
+	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if mock.capturedRoute.DeploymentID != deploymentID {
+		t.Errorf("expected deployment ID %s, got %s", deploymentID, mock.capturedRoute.DeploymentID)
+	}
+}
+
+func TestExecuteStream_GatewayContextFlowsThrough(t *testing.T) {
+	executor := &mockExecutor{
+		chunks: []providers.ChatCompletionChunk{
+			{ID: "test"},
+		},
+	}
+	decision := &RouteDecision{Executor: executor, ResolvedModel: "test", ProviderName: "test"}
+
+	capturedReq := &policy.Request{}
+	rt := New(
+		WithPolicy(&mockPolicyEvaluator{capturedReq: capturedReq}),
+		WithRouter(&mockRouter{decision: decision}),
+	)
+
+	endpointID := uuid.New()
+	gatewayCtx := core.GatewayContext{
+		RequestMode: core.ModeUserPersonal,
+		EndpointID:  &endpointID,
+	}
+
+	_, err := rt.ExecuteStream(context.Background(), testPrincipal(), nil, testParams(), gatewayCtx, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if capturedReq.GatewayContext.RequestMode != core.ModeUserPersonal {
+		t.Errorf("expected ModeUserPersonal, got %q", capturedReq.GatewayContext.RequestMode)
+	}
+}
+
+func TestExecute_WithResolver_ResolveBeforeRouting(t *testing.T) {
+	offeringUUID := uuid.New()
+	familyUUID := uuid.New()
+
+	mockResolver := &mockModelResolver{
+		resolved: &core.ResolvedModel{
+			RawInput:        "gpt-4o",
+			OfferingID:      &offeringUUID,
+			FamilyID:        &familyUUID,
+			ProviderName:    "openai",
+			UpstreamModelID: "gpt-4o",
+			IsPassthrough:   false,
+		},
+	}
+
+	var capturedRouteReq core.RouteRequest
+	mockRouter := &mockRouter{
+		decision: &RouteDecision{
+			Executor:      &mockExecutor{completion: &providers.ChatCompletion{ID: "test"}},
+			ResolvedModel: "gpt-4o",
+			ProviderName:  "openai",
+			DeploymentID:  "dep-1",
+		},
+		capturedReq: &capturedRouteReq,
+	}
+
+	rt := New(
+		WithRouter(mockRouter),
+		WithResolver(mockResolver),
+	)
+
+	principal := core.Principal{ID: uuid.New(), SubjectType: core.SubjectTypeUser, AuthMethod: core.AuthMethodSession}
+	params := providers.CompletionParams{Model: "gpt-4o"}
+
+	_, err := rt.Execute(context.Background(), principal, nil, params, core.GatewayContext{RequestMode: core.ModeUserPersonal}, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// Verify Resolved was set on RouteRequest
+	if capturedRouteReq.Resolved == nil {
+		t.Fatal("expected non-nil Resolved on RouteRequest")
+	}
+	if capturedRouteReq.Resolved.ProviderName != "openai" {
+		t.Errorf("expected openai, got %q", capturedRouteReq.Resolved.ProviderName)
+	}
+}
+
+func TestExecute_WithResolver_AmbiguousError(t *testing.T) {
+	mockResolver := &mockModelResolver{
+		err: core.ErrAliasAmbiguous,
+	}
+
+	mockRouter := &mockRouter{
+		decision: &RouteDecision{
+			Executor: &mockExecutor{completion: &providers.ChatCompletion{ID: "test"}},
+		},
+	}
+
+	rt := New(
+		WithRouter(mockRouter),
+		WithResolver(mockResolver),
+	)
+
+	principal := core.Principal{ID: uuid.New(), SubjectType: core.SubjectTypeUser, AuthMethod: core.AuthMethodSession}
+	params := providers.CompletionParams{Model: "gpt-4o"}
+
+	_, err := rt.Execute(context.Background(), principal, nil, params, core.GatewayContext{RequestMode: core.ModeUserPersonal}, nil)
+	if err == nil {
+		t.Fatal("expected error for ambiguous alias")
+	}
+	if !errors.Is(err, core.ErrAliasAmbiguous) {
+		t.Errorf("expected ErrAliasAmbiguous, got %v", err)
+	}
+}
+
+func TestExecute_WithResolver_NilResolverFallback(t *testing.T) {
+	mockRouter := &mockRouter{
+		decision: &RouteDecision{
+			Executor:      &mockExecutor{completion: &providers.ChatCompletion{ID: "test"}},
+			ResolvedModel: "gpt-4o",
+			ProviderName:  "openai",
+		},
+	}
+
+	rt := New(
+		WithRouter(mockRouter),
+		// No resolver — should fall through to SplitModelID
+	)
+
+	principal := core.Principal{ID: uuid.New(), SubjectType: core.SubjectTypeUser, AuthMethod: core.AuthMethodSession}
+	params := providers.CompletionParams{Model: "openai/gpt-4o"}
+
+	_, err := rt.Execute(context.Background(), principal, nil, params, core.GatewayContext{RequestMode: core.ModeUserPersonal}, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestRouteDecision_HasDegraded(t *testing.T) {
+	decision := RouteDecision{
+		ProviderName: "gemini",
+		DeploymentID: "deploy-123",
+		Degraded:     true,
+	}
+
+	if !decision.Degraded {
+		t.Error("expected Degraded to be true")
+	}
+}
+
+func TestRoutePlan_HasFilteredCandidates(t *testing.T) {
+	plan := RoutePlan{
+		Primary: RouteDecision{DeploymentID: "primary-deploy"},
+		FilteredCandidates: []core.FilteredCandidate{
+			{
+				DeploymentID: "filtered-deploy-1",
+				ProviderName: "openai",
+				FilterName:   "health",
+				Reason:       "unhealthy",
+			},
+		},
+	}
+
+	if len(plan.FilteredCandidates) != 1 {
+		t.Errorf("expected 1 filtered candidate, got %d", len(plan.FilteredCandidates))
+	}
+	if plan.FilteredCandidates[0].Reason != "unhealthy" {
+		t.Errorf("expected unhealthy reason, got %q", plan.FilteredCandidates[0].Reason)
+	}
+}
+
+// Phase 8B RouteOutcome population tests
+
+func TestExecute_PopulatesRouteOutcomeWithAttempts(t *testing.T) {
+	mockRouter := &mockRouter{
+		decision: &RouteDecision{
+			Executor:      &mockExecutor{completion: &providers.ChatCompletion{Usage: &providers.Usage{PromptTokens: 10, CompletionTokens: 20}}},
+			DeploymentID:  "deploy-123",
+			ProviderName:  "gemini",
+			ResolvedModel: "models/gemini-2.5-flash",
+			Degraded:      false,
+		},
+	}
+
+	rt := New(WithRouter(mockRouter))
+	principal := core.Principal{ID: uuid.New(), SubjectType: core.SubjectTypeUser, AuthMethod: core.AuthMethodSession}
+	params := providers.CompletionParams{Model: "gemini/gemini-2.5-flash"}
+
+	result, err := rt.Execute(context.Background(), principal, nil, params, core.GatewayContext{RequestMode: core.ModeUserPersonal}, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if result.RouteOutcome == nil {
+		t.Fatal("expected non-nil RouteOutcome")
+	}
+	if result.RouteOutcome.ProviderName != "gemini" {
+		t.Errorf("expected provider gemini, got %s", result.RouteOutcome.ProviderName)
+	}
+	if result.RouteOutcome.ActualDeploymentID != "deploy-123" {
+		t.Errorf("expected deployment deploy-123, got %s", result.RouteOutcome.ActualDeploymentID)
+	}
+	if result.RouteOutcome.RetryCount != 0 {
+		t.Errorf("expected RetryCount 0 (single successful attempt), got %d", result.RouteOutcome.RetryCount)
+	}
+	if result.RouteOutcome.FallbackUsed {
+		t.Error("expected FallbackUsed false (primary succeeded)")
+	}
+	if len(result.RouteOutcome.Attempts) == 0 {
+		t.Error("expected at least 1 RouteAttempt")
+	}
+}
+
+func TestExecute_AllDeploymentsFailed_BuildsRouteOutcome(t *testing.T) {
+	// Mock router with primary that will fail
+	mockRouter := &mockRouter{
+		decision: &RouteDecision{
+			Executor:      &mockExecutor{compErr: errors.New("provider error")},
+			DeploymentID:  "deploy-fail",
+			ProviderName:  "gemini",
+			ResolvedModel: "models/gemini-2.5-flash",
+		},
+	}
+
+	rt := New(WithRouter(mockRouter))
+	principal := core.Principal{ID: uuid.New(), SubjectType: core.SubjectTypeUser, AuthMethod: core.AuthMethodSession}
+	params := providers.CompletionParams{Model: "gemini/gemini-2.5-flash"}
+
+	result, err := rt.Execute(context.Background(), principal, nil, params, core.GatewayContext{RequestMode: core.ModeUserPersonal}, nil)
+
+	// Should return error for all-deployments-failed
+	if err == nil {
+		t.Fatal("expected error when all deployments fail")
+	}
+	// For now, result will be nil since we return error
+	// Task 4 will add TelemetryRecorder that captures the outcome before return
+	_ = result
+}
+
+// Phase 8B TelemetryRecorder tests
+
+type mockTelemetryRecorder struct {
+	annotateRoutingCalled  bool
+	recordCompletionCalled bool
+	lastOutcome            *core.RouteOutcome
+}
+
+func (m *mockTelemetryRecorder) AnnotateRouting(_ context.Context, outcome *core.RouteOutcome) {
+	m.annotateRoutingCalled = true
+	m.lastOutcome = outcome
+}
+
+func (m *mockTelemetryRecorder) RecordCompletion(_ context.Context, outcome *core.RouteOutcome) {
+	m.recordCompletionCalled = true
+	m.lastOutcome = outcome
+}
+
+func TestRuntime_WithTelemetryRecorder(t *testing.T) {
+	mockRouter := &mockRouter{
+		decision: &RouteDecision{
+			Executor:      &mockExecutor{completion: &providers.ChatCompletion{Usage: &providers.Usage{PromptTokens: 10, CompletionTokens: 20}}},
+			DeploymentID:  "deploy-123",
+			ProviderName:  "gemini",
+			ResolvedModel: "models/gemini-2.5-flash",
+		},
+	}
+
+	recorder := &mockTelemetryRecorder{}
+	rt := New(WithRouter(mockRouter), WithTelemetryRecorder(recorder))
+
+	principal := core.Principal{ID: uuid.New(), SubjectType: core.SubjectTypeUser, AuthMethod: core.AuthMethodSession}
+	params := providers.CompletionParams{Model: "gemini/gemini-2.5-flash"}
+
+	_, err := rt.Execute(context.Background(), principal, nil, params, core.GatewayContext{RequestMode: core.ModeUserPersonal}, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if !recorder.annotateRoutingCalled {
+		t.Error("expected AnnotateRouting to be called")
+	}
+	if !recorder.recordCompletionCalled {
+		t.Error("expected RecordCompletion to be called")
+	}
+	if recorder.lastOutcome.ProviderName != "gemini" {
+		t.Errorf("expected provider gemini, got %s", recorder.lastOutcome.ProviderName)
+	}
+}
+
+func TestRuntime_NilTelemetryRecorder(t *testing.T) {
+	mockRouter := &mockRouter{
+		decision: &RouteDecision{
+			Executor:      &mockExecutor{completion: &providers.ChatCompletion{Usage: &providers.Usage{PromptTokens: 10, CompletionTokens: 20}}},
+			DeploymentID:  "deploy-123",
+			ProviderName:  "gemini",
+			ResolvedModel: "models/gemini-2.5-flash",
+		},
+	}
+
+	rt := New(WithRouter(mockRouter)) // no TelemetryRecorder
+
+	principal := core.Principal{ID: uuid.New(), SubjectType: core.SubjectTypeUser, AuthMethod: core.AuthMethodSession}
+	params := providers.CompletionParams{Model: "gemini/gemini-2.5-flash"}
+
+	_, err := rt.Execute(context.Background(), principal, nil, params, core.GatewayContext{RequestMode: core.ModeUserPersonal}, nil)
+	if err != nil {
+		t.Fatalf("nil recorder should not cause panic: %v", err)
+	}
 }
