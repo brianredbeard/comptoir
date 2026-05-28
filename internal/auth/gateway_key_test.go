@@ -1,0 +1,273 @@
+package auth
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/pashagolub/pgxmock/v3"
+)
+
+type mockVaultClient struct {
+	secrets  map[string]map[string]interface{}
+	setError error
+}
+
+func (m *mockVaultClient) GetSecret(path string) (map[string]interface{}, error) {
+	if s, ok := m.secrets[path]; ok {
+		return s, nil
+	}
+	return nil, nil
+}
+
+func (m *mockVaultClient) SetSecret(path string, data map[string]interface{}) error {
+	if m.setError != nil {
+		return m.setError
+	}
+	if m.secrets == nil {
+		m.secrets = make(map[string]map[string]interface{})
+	}
+	m.secrets[path] = data
+	return nil
+}
+
+func TestIsGatewayKey(t *testing.T) {
+	tests := []struct {
+		token string
+		want  bool
+	}{
+		{"gk_abc123", true},
+		{"gk_", true},
+		{"cpat_abc123", false},
+		{"Bearer abc123", false},
+		{"", false},
+	}
+	for _, tt := range tests {
+		if got := IsGatewayKey(tt.token); got != tt.want {
+			t.Errorf("IsGatewayKey(%q) = %v, want %v", tt.token, got, tt.want)
+		}
+	}
+}
+
+func TestGatewayKeyStore_Create(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mock.Close()
+
+	vault := &mockVaultClient{}
+	store := NewGatewayKeyStore(mock, vault, []byte("test-hmac-secret"))
+
+	wsID := uuid.New()
+	ownerID := uuid.New()
+
+	mock.ExpectQuery("INSERT INTO gateway_keys").
+		WithArgs(pgxmock.AnyArg(), wsID, "Test Key", "A test key", pgxmock.AnyArg(), pgxmock.AnyArg(), ownerID, pgxmock.AnyArg()).
+		WillReturnRows(pgxmock.NewRows([]string{"created_at"}).AddRow(time.Now()))
+
+	result, err := store.Create(context.Background(), wsID, "Test Key", "A test key", ownerID, nil)
+	if err != nil {
+		t.Fatalf("Create failed: %v", err)
+	}
+
+	if !IsGatewayKey(result.Token) {
+		t.Errorf("token should have gk_ prefix, got %q", result.Token)
+	}
+	if result.WorkspaceID != wsID {
+		t.Errorf("workspace_id = %s, want %s", result.WorkspaceID, wsID)
+	}
+	if result.OwnerUserID != ownerID {
+		t.Errorf("owner_user_id = %s, want %s", result.OwnerUserID, ownerID)
+	}
+
+	// Vault should have one secret stored
+	if len(vault.secrets) != 1 {
+		t.Errorf("expected 1 vault secret, got %d", len(vault.secrets))
+	}
+
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("unfulfilled expectations: %s", err)
+	}
+}
+
+func TestGatewayKeyStore_Create_NoVault(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mock.Close()
+
+	store := NewGatewayKeyStore(mock, nil, []byte("test-hmac-secret"))
+
+	_, err = store.Create(context.Background(), uuid.New(), "Test", "", uuid.New(), nil)
+	if err == nil {
+		t.Fatal("expected error when Vault is nil")
+	}
+}
+
+func TestGatewayKeyStore_ValidateKey(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mock.Close()
+
+	vault := &mockVaultClient{}
+	store := NewGatewayKeyStore(mock, vault, []byte("test-hmac-secret"))
+
+	// First create a key to get a valid plaintext
+	wsID := uuid.New()
+	ownerID := uuid.New()
+	keyID := uuid.New()
+
+	mock.ExpectQuery("INSERT INTO gateway_keys").
+		WithArgs(pgxmock.AnyArg(), wsID, "Test Key", "", pgxmock.AnyArg(), pgxmock.AnyArg(), ownerID, pgxmock.AnyArg()).
+		WillReturnRows(pgxmock.NewRows([]string{"created_at"}).AddRow(time.Now()))
+
+	result, err := store.Create(context.Background(), wsID, "Test Key", "", ownerID, nil)
+	if err != nil {
+		t.Fatalf("Create failed: %v", err)
+	}
+
+	// Now validate the key
+	mock.ExpectQuery("SELECT id, workspace_id").
+		WithArgs(pgxmock.AnyArg()). // HMAC hash
+		WillReturnRows(pgxmock.NewRows([]string{
+			"id", "workspace_id", "name", "description", "owner_user_id",
+			"enabled", "created_at", "last_used_at", "expires_at",
+		}).AddRow(keyID, wsID, "Test Key", "", ownerID, true, time.Now(), nil, nil))
+
+	gk, err := store.ValidateKey(context.Background(), result.Token)
+	if err != nil {
+		t.Fatalf("ValidateKey failed: %v", err)
+	}
+	if gk.ID != keyID {
+		t.Errorf("key ID = %s, want %s", gk.ID, keyID)
+	}
+	if gk.WorkspaceID != wsID {
+		t.Errorf("workspace_id = %s, want %s", gk.WorkspaceID, wsID)
+	}
+
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("unfulfilled expectations: %s", err)
+	}
+}
+
+func TestGatewayKeyStore_ValidateKey_Disabled(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mock.Close()
+
+	store := NewGatewayKeyStore(mock, nil, []byte("test-hmac-secret"))
+
+	mock.ExpectQuery("SELECT id, workspace_id").
+		WithArgs(pgxmock.AnyArg()).
+		WillReturnRows(pgxmock.NewRows([]string{
+			"id", "workspace_id", "name", "description", "owner_user_id",
+			"enabled", "created_at", "last_used_at", "expires_at",
+		}).AddRow(uuid.New(), uuid.New(), "Test", "", uuid.New(), false, time.Now(), nil, nil))
+
+	_, err = store.ValidateKey(context.Background(), "gk_test-token-value")
+	if err == nil {
+		t.Fatal("expected error for disabled key")
+	}
+}
+
+func TestGatewayKeyStore_ValidateKey_Expired(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mock.Close()
+
+	store := NewGatewayKeyStore(mock, nil, []byte("test-hmac-secret"))
+	pastTime := time.Now().Add(-24 * time.Hour)
+
+	mock.ExpectQuery("SELECT id, workspace_id").
+		WithArgs(pgxmock.AnyArg()).
+		WillReturnRows(pgxmock.NewRows([]string{
+			"id", "workspace_id", "name", "description", "owner_user_id",
+			"enabled", "created_at", "last_used_at", "expires_at",
+		}).AddRow(uuid.New(), uuid.New(), "Test", "", uuid.New(), true, time.Now(), nil, &pastTime))
+
+	_, err = store.ValidateKey(context.Background(), "gk_test-token-value")
+	if err == nil {
+		t.Fatal("expected error for expired key")
+	}
+}
+
+func TestGatewayKeyStore_ValidateKey_CacheHit(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mock.Close()
+
+	vault := &mockVaultClient{}
+	store := NewGatewayKeyStore(mock, vault, []byte("test-hmac-secret"))
+
+	wsID := uuid.New()
+	ownerID := uuid.New()
+	keyID := uuid.New()
+	token := "gk_cached-test-token"
+
+	// First call: DB query
+	mock.ExpectQuery("SELECT id, workspace_id").
+		WithArgs(pgxmock.AnyArg()).
+		WillReturnRows(pgxmock.NewRows([]string{
+			"id", "workspace_id", "name", "description", "owner_user_id",
+			"enabled", "created_at", "last_used_at", "expires_at",
+		}).AddRow(keyID, wsID, "Test", "", ownerID, true, time.Now(), nil, nil))
+
+	gk1, err := store.ValidateKey(context.Background(), token)
+	if err != nil {
+		t.Fatalf("first validate failed: %v", err)
+	}
+
+	// Second call: should hit cache (no DB query expected)
+	gk2, err := store.ValidateKey(context.Background(), token)
+	if err != nil {
+		t.Fatalf("second validate failed: %v", err)
+	}
+
+	if gk1.ID != gk2.ID {
+		t.Errorf("cache returned different key: %s vs %s", gk1.ID, gk2.ID)
+	}
+
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("unfulfilled expectations: %s", err)
+	}
+}
+
+func TestGatewayKeyStore_Revoke(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mock.Close()
+
+	store := NewGatewayKeyStore(mock, nil, []byte("test-hmac-secret"))
+	keyID := uuid.New()
+
+	mock.ExpectQuery("SELECT vault_path, hmac_hash").
+		WithArgs(keyID).
+		WillReturnRows(pgxmock.NewRows([]string{"vault_path", "hmac_hash"}).
+			AddRow("secret/data/gateway-keys/"+keyID.String(), []byte("hash")))
+
+	mock.ExpectExec("UPDATE gateway_keys SET enabled").
+		WithArgs(keyID).
+		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+
+	err = store.Revoke(context.Background(), keyID)
+	if err != nil {
+		t.Fatalf("Revoke failed: %v", err)
+	}
+
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("unfulfilled expectations: %s", err)
+	}
+}

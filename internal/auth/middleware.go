@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -10,9 +11,13 @@ import (
 	"github.com/redhat/chatplatform/pkg/models"
 )
 
-// Middleware returns HTTP middleware that validates sessions, PATs, or OIDC Bearer tokens
-// Order: session cookie → PAT (cpat_ prefix) → OIDC Bearer token
-func Middleware(sessions SessionStoreInterface, users UserStoreInterface, authProvider Provider, patStore PATStoreInterface) func(http.Handler) http.Handler {
+// Middleware returns HTTP middleware that validates sessions, PATs, gateway keys, or OIDC Bearer tokens
+// Order: session cookie → PAT (cpat_ prefix) → gateway key (gk_ prefix) → OIDC Bearer token
+func Middleware(sessions SessionStoreInterface, users UserStoreInterface, authProvider Provider, patStore PATStoreInterface, gatewayKeyStore ...*GatewayKeyStore) func(http.Handler) http.Handler {
+	var gkStore *GatewayKeyStore
+	if len(gatewayKeyStore) > 0 {
+		gkStore = gatewayKeyStore[0]
+	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// 1. Try session cookie first
@@ -82,6 +87,43 @@ func Middleware(sessions SessionStoreInterface, users UserStoreInterface, authPr
 					ctx = WithScopes(ctx, scopes)
 					ctx = WithAccessToken(ctx, tokenStr)
 					next.ServeHTTP(w, r.WithContext(ctx))
+					return
+				}
+
+				// 2b. Gateway key (gk_ prefix) — workspace-scoped API key
+				if IsGatewayKey(tokenStr) && gkStore != nil {
+					gk, err := gkStore.ValidateKey(r.Context(), tokenStr)
+					if err != nil {
+						api.WriteError(w, http.StatusUnauthorized, "INVALID_KEY", "invalid or expired gateway key")
+						return
+					}
+
+					// Resolve owner user
+					user, err := users.GetByID(r.Context(), gk.OwnerUserID)
+					if err != nil {
+						api.WriteError(w, http.StatusUnauthorized, "USER_NOT_FOUND", "gateway key owner not found")
+						return
+					}
+
+					principal := &PrincipalContext{
+						PrincipalType:         PrincipalUser,
+						PrincipalID:           user.Subject,
+						AuthMethod:            AuthMethodGatewayKey,
+						KeycloakSubject:       user.Subject,
+						GatewayKeyID:          &gk.ID,
+						GatewayKeyWorkspaceID: &gk.WorkspaceID,
+					}
+					if user.ID != uuid.Nil {
+						principal.UserID = &user.ID
+					}
+
+					ctx := WithPrincipal(r.Context(), principal)
+					ctx = WithUser(ctx, user)
+					ctx = WithAccessToken(ctx, tokenStr)
+					next.ServeHTTP(w, r.WithContext(ctx))
+
+					// Update last_used_at async (non-blocking)
+					go gkStore.UpdateLastUsed(context.Background(), gk.ID)
 					return
 				}
 

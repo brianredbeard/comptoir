@@ -18,6 +18,7 @@ const (
 	AuthMethodOIDCBearer       AuthMethod = "oidc_bearer"
 	AuthMethodPAT              AuthMethod = "pat"
 	AuthMethodClientCredential AuthMethod = "client_credentials"
+	AuthMethodGatewayKey       AuthMethod = "gateway_key"
 )
 
 // PrincipalContext captures the authenticated actor and auth method in request context
@@ -36,4 +37,8 @@ type PrincipalContext struct {
 	// Keycloak identity
 	KeycloakSubject  string
 	KeycloakClientID *string
+
+	// Gateway key identity (set when AuthMethod == AuthMethodGatewayKey)
+	GatewayKeyID          *uuid.UUID // gateway key UUID for budget wiring
+	GatewayKeyWorkspaceID *uuid.UUID // key's workspace for workspace binding validation
 }
