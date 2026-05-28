@@ -43,6 +43,26 @@ func TestBudgetResult_Fields(t *testing.T) {
 	}
 }
 
+func TestFilteredCandidate_Fields(t *testing.T) {
+	fc := FilteredCandidate{
+		DeploymentID: "deploy-uuid-123",
+		ProviderName: "gemini",
+		ModelID:      "models/gemini-2.5-flash",
+		FilterName:   "health",
+		Reason:       "unhealthy",
+	}
+
+	if fc.DeploymentID != "deploy-uuid-123" {
+		t.Errorf("expected DeploymentID deploy-uuid-123, got %q", fc.DeploymentID)
+	}
+	if fc.FilterName != "health" {
+		t.Errorf("expected FilterName health, got %q", fc.FilterName)
+	}
+	if fc.Reason != "unhealthy" {
+		t.Errorf("expected Reason unhealthy, got %q", fc.Reason)
+	}
+}
+
 func TestUsageEvent_Fields(t *testing.T) {
 	workspaceID := uuid.New()
 	event := UsageEvent{
@@ -278,5 +298,402 @@ func TestRouteRequest_NilWorkspaceID(t *testing.T) {
 	}
 	if req.Principal.SubjectType != SubjectTypeServiceAccount {
 		t.Errorf("expected service_account, got %v", req.Principal.SubjectType)
+	}
+}
+
+func TestCapabilities_Fields(t *testing.T) {
+	caps := Capabilities{
+		SupportsTools:    true,
+		MaxContextTokens: 128000,
+	}
+
+	if !caps.SupportsTools {
+		t.Error("expected SupportsTools=true")
+	}
+	if caps.MaxContextTokens != 128000 {
+		t.Errorf("expected 128000, got %d", caps.MaxContextTokens)
+	}
+}
+
+func TestCapabilities_ZeroValues(t *testing.T) {
+	var caps Capabilities
+
+	if caps.SupportsTools {
+		t.Error("expected zero value SupportsTools=false")
+	}
+	if caps.MaxContextTokens != 0 {
+		t.Errorf("expected zero value 0, got %d", caps.MaxContextTokens)
+	}
+}
+
+func TestModelDetail_Fields(t *testing.T) {
+	detail := ModelDetail{
+		ID:           "gemini/models/gemini-2.5-flash",
+		Name:         "Gemini 2.5 Flash",
+		Provider:     "gemini",
+		ProviderType: "gemini",
+		Capabilities: Capabilities{
+			SupportsTools:    true,
+			MaxContextTokens: 1000000,
+		},
+		CreatedAt: 1234567890,
+	}
+
+	if detail.ID != "gemini/models/gemini-2.5-flash" {
+		t.Errorf("unexpected ID: %q", detail.ID)
+	}
+	if detail.Name != "Gemini 2.5 Flash" {
+		t.Errorf("unexpected Name: %q", detail.Name)
+	}
+	if detail.Provider != "gemini" {
+		t.Errorf("unexpected Provider: %q", detail.Provider)
+	}
+	if detail.ProviderType != "gemini" {
+		t.Errorf("unexpected ProviderType: %q", detail.ProviderType)
+	}
+	if !detail.Capabilities.SupportsTools {
+		t.Error("expected SupportsTools=true")
+	}
+	if detail.Capabilities.MaxContextTokens != 1000000 {
+		t.Errorf("expected 1000000, got %d", detail.Capabilities.MaxContextTokens)
+	}
+	if detail.CreatedAt != 1234567890 {
+		t.Errorf("expected 1234567890, got %d", detail.CreatedAt)
+	}
+}
+
+func TestErrModelNotFound_Defined(t *testing.T) {
+	if ErrModelNotFound == nil {
+		t.Fatal("ErrModelNotFound is nil")
+	}
+	if ErrModelNotFound.Error() != "model not found" {
+		t.Errorf("expected 'model not found', got %q", ErrModelNotFound.Error())
+	}
+	if !errors.Is(ErrModelNotFound, ErrModelNotFound) {
+		t.Error("errors.Is failed for ErrModelNotFound")
+	}
+}
+
+func TestRequestMode_StringRepresentation(t *testing.T) {
+	tests := []struct {
+		name     string
+		mode     RequestMode
+		expected string
+	}{
+		{"workspace scoped", ModeWorkspaceScoped, "workspace_scoped"},
+		{"user personal", ModeUserPersonal, "user_personal"},
+		{"service account", ModeServiceAccount, "service_account"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if string(tt.mode) != tt.expected {
+				t.Errorf("expected %q, got %q", tt.expected, string(tt.mode))
+			}
+		})
+	}
+}
+
+func TestGatewayContext_ZeroValue(t *testing.T) {
+	var ctx GatewayContext
+
+	if ctx.RequestMode != "" {
+		t.Errorf("expected empty RequestMode, got %q", ctx.RequestMode)
+	}
+	if ctx.EndpointID != nil {
+		t.Errorf("expected nil EndpointID, got %v", ctx.EndpointID)
+	}
+	if ctx.WorkspaceID != nil {
+		t.Errorf("expected nil WorkspaceID, got %v", ctx.WorkspaceID)
+	}
+	if ctx.IntegrationKeyID != nil {
+		t.Errorf("expected nil IntegrationKeyID, got %v", ctx.IntegrationKeyID)
+	}
+}
+
+func TestGatewayContext_Fields(t *testing.T) {
+	endpointID := uuid.New()
+	workspaceID := uuid.New()
+	keyID := uuid.New()
+
+	ctx := GatewayContext{
+		RequestMode:      ModeWorkspaceScoped,
+		EndpointID:       &endpointID,
+		WorkspaceID:      &workspaceID,
+		IntegrationKeyID: &keyID,
+	}
+
+	if ctx.RequestMode != ModeWorkspaceScoped {
+		t.Errorf("expected ModeWorkspaceScoped, got %q", ctx.RequestMode)
+	}
+	if ctx.EndpointID == nil {
+		t.Fatal("expected non-nil EndpointID")
+	}
+	if *ctx.EndpointID != endpointID {
+		t.Errorf("EndpointID mismatch")
+	}
+	if ctx.WorkspaceID == nil {
+		t.Fatal("expected non-nil WorkspaceID")
+	}
+	if *ctx.WorkspaceID != workspaceID {
+		t.Errorf("WorkspaceID mismatch")
+	}
+	if ctx.IntegrationKeyID == nil {
+		t.Fatal("expected non-nil IntegrationKeyID")
+	}
+	if *ctx.IntegrationKeyID != keyID {
+		t.Errorf("IntegrationKeyID mismatch")
+	}
+}
+
+func TestRouteRequest_WithGatewayContext(t *testing.T) {
+	endpointID := uuid.New()
+	workspaceID := uuid.New()
+
+	req := RouteRequest{
+		Principal: Principal{
+			ID:          uuid.New(),
+			SubjectType: SubjectTypeUser,
+			AuthMethod:  AuthMethodSession,
+		},
+		WorkspaceID: &workspaceID,
+		Model:       "gemini/models/gemini-2.5-flash",
+		Gateway: GatewayContext{
+			RequestMode: ModeWorkspaceScoped,
+			EndpointID:  &endpointID,
+			WorkspaceID: &workspaceID,
+		},
+	}
+
+	if req.Gateway.RequestMode != ModeWorkspaceScoped {
+		t.Errorf("expected ModeWorkspaceScoped, got %q", req.Gateway.RequestMode)
+	}
+	if req.Gateway.EndpointID == nil {
+		t.Fatal("expected non-nil Gateway.EndpointID")
+	}
+	if *req.Gateway.EndpointID != endpointID {
+		t.Errorf("Gateway.EndpointID mismatch")
+	}
+}
+
+func TestResolvedModel_ResolvedCase(t *testing.T) {
+	offeringID := uuid.New()
+	familyID := uuid.New()
+
+	resolved := ResolvedModel{
+		RawInput:          "gpt-4o",
+		OfferingID:        &offeringID,
+		FamilyID:          &familyID,
+		ProviderName:      "openai",
+		UpstreamModelID:   "gpt-4o",
+		CompatibilityAlias: "gpt-4o",
+		IsPassthrough:     false,
+	}
+
+	if resolved.RawInput != "gpt-4o" {
+		t.Errorf("unexpected RawInput: %q", resolved.RawInput)
+	}
+	if resolved.OfferingID == nil {
+		t.Error("expected non-nil OfferingID for resolved case")
+	}
+	if *resolved.OfferingID != offeringID {
+		t.Error("OfferingID mismatch")
+	}
+	if resolved.FamilyID == nil {
+		t.Error("expected non-nil FamilyID for resolved case")
+	}
+	if *resolved.FamilyID != familyID {
+		t.Error("FamilyID mismatch")
+	}
+	if resolved.ProviderName != "openai" {
+		t.Errorf("unexpected ProviderName: %q", resolved.ProviderName)
+	}
+	if resolved.UpstreamModelID != "gpt-4o" {
+		t.Errorf("unexpected UpstreamModelID: %q", resolved.UpstreamModelID)
+	}
+	if resolved.IsPassthrough {
+		t.Error("expected IsPassthrough=false for resolved case")
+	}
+}
+
+func TestResolvedModel_PassthroughCase(t *testing.T) {
+	resolved := ResolvedModel{
+		RawInput:        "customProvider/customModel",
+		OfferingID:      nil,
+		FamilyID:        nil,
+		ProviderName:    "customProvider",
+		UpstreamModelID: "customModel",
+		IsPassthrough:   true,
+	}
+
+	if resolved.RawInput != "customProvider/customModel" {
+		t.Errorf("unexpected RawInput: %q", resolved.RawInput)
+	}
+	if resolved.OfferingID != nil {
+		t.Error("expected nil OfferingID for passthrough case")
+	}
+	if resolved.FamilyID != nil {
+		t.Error("expected nil FamilyID for passthrough case")
+	}
+	if resolved.ProviderName != "customProvider" {
+		t.Errorf("unexpected ProviderName: %q", resolved.ProviderName)
+	}
+	if resolved.UpstreamModelID != "customModel" {
+		t.Errorf("unexpected UpstreamModelID: %q", resolved.UpstreamModelID)
+	}
+	if !resolved.IsPassthrough {
+		t.Error("expected IsPassthrough=true for passthrough case")
+	}
+}
+
+func TestUsageEvent_DualWriteFields(t *testing.T) {
+	workspaceID := uuid.New()
+	offeringID := uuid.New()
+	familyID := uuid.New()
+
+	event := UsageEvent{
+		UserID:              uuid.New(),
+		WorkspaceID:         &workspaceID,
+		ProviderName:        "openai",
+		ModelID:             "gpt-4o",
+		ProviderOfferingID:  &offeringID,
+		ModelFamilyID:       &familyID,
+		ConversationID:      uuid.New(),
+		MessageID:           uuid.New(),
+		InputTokens:         100,
+		OutputTokens:        50,
+	}
+
+	// Legacy string fields
+	if event.ProviderName != "openai" {
+		t.Errorf("expected openai, got %q", event.ProviderName)
+	}
+	if event.ModelID != "gpt-4o" {
+		t.Errorf("expected gpt-4o, got %q", event.ModelID)
+	}
+
+	// New UUID fields
+	if event.ProviderOfferingID == nil {
+		t.Error("expected non-nil ProviderOfferingID")
+	}
+	if *event.ProviderOfferingID != offeringID {
+		t.Error("ProviderOfferingID mismatch")
+	}
+	if event.ModelFamilyID == nil {
+		t.Error("expected non-nil ModelFamilyID")
+	}
+	if *event.ModelFamilyID != familyID {
+		t.Error("ModelFamilyID mismatch")
+	}
+}
+
+func TestUsageEvent_PassthroughNilIDs(t *testing.T) {
+	event := UsageEvent{
+		UserID:             uuid.New(),
+		WorkspaceID:        nil,
+		ProviderName:       "customProvider",
+		ModelID:            "customModel",
+		ProviderOfferingID: nil,
+		ModelFamilyID:      nil,
+		ConversationID:     uuid.Nil,
+		MessageID:          uuid.Nil,
+		InputTokens:        10,
+		OutputTokens:       5,
+	}
+
+	// Passthrough: nil UUID fields
+	if event.ProviderOfferingID != nil {
+		t.Error("expected nil ProviderOfferingID for passthrough")
+	}
+	if event.ModelFamilyID != nil {
+		t.Error("expected nil ModelFamilyID for passthrough")
+	}
+
+	// Legacy strings still populated
+	if event.ProviderName != "customProvider" {
+		t.Errorf("expected customProvider, got %q", event.ProviderName)
+	}
+	if event.ModelID != "customModel" {
+		t.Errorf("expected customModel, got %q", event.ModelID)
+	}
+}
+
+func TestRouteRequest_Helpers_WithResolvedModel(t *testing.T) {
+	offeringID := uuid.New()
+	familyID := uuid.New()
+
+	req := RouteRequest{
+		Principal: Principal{
+			ID:          uuid.New(),
+			SubjectType: SubjectTypeUser,
+			AuthMethod:  AuthMethodSession,
+		},
+		WorkspaceID: nil,
+		Model:       "gpt-4o", // raw alias
+		Resolved: &ResolvedModel{
+			RawInput:        "gpt-4o",
+			OfferingID:      &offeringID,
+			FamilyID:        &familyID,
+			ProviderName:    "openai",
+			UpstreamModelID: "gpt-4o",
+			IsPassthrough:   false,
+		},
+	}
+
+	// Helpers should prefer Resolved fields over SplitModelID
+	if req.ProviderName() != "openai" {
+		t.Errorf("expected openai from resolved, got %q", req.ProviderName())
+	}
+	if req.ModelID() != "gpt-4o" {
+		t.Errorf("expected gpt-4o from resolved, got %q", req.ModelID())
+	}
+}
+
+func TestRouteRequest_Helpers_FallbackToSplitModelID(t *testing.T) {
+	req := RouteRequest{
+		Principal: Principal{
+			ID:          uuid.New(),
+			SubjectType: SubjectTypeUser,
+			AuthMethod:  AuthMethodSession,
+		},
+		WorkspaceID: nil,
+		Model:       "gemini/models/gemini-2.5-flash", // composite ID
+		Resolved:    nil,                               // no resolved model
+	}
+
+	// Helpers should fall back to SplitModelID when Resolved is nil
+	if req.ProviderName() != "gemini" {
+		t.Errorf("expected gemini from SplitModelID, got %q", req.ProviderName())
+	}
+	if req.ModelID() != "models/gemini-2.5-flash" {
+		t.Errorf("expected models/gemini-2.5-flash from SplitModelID, got %q", req.ModelID())
+	}
+}
+
+func TestRouteRequest_Helpers_PassthroughStillFallsBack(t *testing.T) {
+	req := RouteRequest{
+		Principal: Principal{
+			ID:          uuid.New(),
+			SubjectType: SubjectTypeUser,
+			AuthMethod:  AuthMethodSession,
+		},
+		WorkspaceID: nil,
+		Model:       "azure/gpt-4o",
+		Resolved: &ResolvedModel{
+			RawInput:        "azure/gpt-4o",
+			OfferingID:      nil,
+			FamilyID:        nil,
+			ProviderName:    "azure",
+			UpstreamModelID: "gpt-4o",
+			IsPassthrough:   true,
+		},
+	}
+
+	// Even with Resolved set, passthrough uses resolved fields (not SplitModelID)
+	if req.ProviderName() != "azure" {
+		t.Errorf("expected azure from resolved passthrough, got %q", req.ProviderName())
+	}
+	if req.ModelID() != "gpt-4o" {
+		t.Errorf("expected gpt-4o from resolved passthrough, got %q", req.ModelID())
 	}
 }
