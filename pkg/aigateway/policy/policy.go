@@ -9,11 +9,18 @@ import (
 )
 
 // Request represents the policy evaluation context for a gateway request.
-// Carries principal identity, model, and optional workspace context.
+// Carries principal identity, model, workspace context, gateway execution context, tool identities,
+// and content fields for guardrail inspection.
 type Request struct {
-	Principal   core.Principal // authenticated actor
-	Model       string         // requested model
-	WorkspaceID *uuid.UUID     // workspace context (nil when not provided)
+	Principal      core.Principal      // authenticated actor
+	Model          string              // requested model
+	WorkspaceID    *uuid.UUID          // workspace context (nil when not provided)
+	GatewayContext core.GatewayContext // gateway execution context (endpoint, mode, key binding)
+	ToolIDs        []string            // normalized tool IDs from request (nil when no tools)
+
+	// Content inspection fields (Phase 9: populated by runtime for GuardrailStage)
+	UserMessages []string // extracted user message contents for guardrail content inspection
+	MaxTokens    *int     // requested max_tokens for guardrail token limit checks (nil if not specified)
 }
 
 // RouteInfo contains routing resolution data for post-route policy evaluation.
@@ -21,6 +28,7 @@ type Request struct {
 type RouteInfo struct {
 	ProviderName  string // provider name resolved by router
 	ResolvedModel string // model ID as the provider sees it
+	DeploymentID  string // deployment UUID string (from RouteDecision.DeploymentID)
 }
 
 // Stage defines a preflight policy stage that runs before routing.

@@ -45,9 +45,11 @@ func TestPipeline_EvaluatePreflight(t *testing.T) {
 		AuthMethod:  core.AuthMethodSession,
 	}
 	req := &Request{
-		Principal:   principal,
-		Model:       "test-model",
-		WorkspaceID: nil,
+		Principal:      principal,
+		Model:          "test-model",
+		WorkspaceID:    nil,
+		GatewayContext: core.GatewayContext{},
+		ToolIDs:        nil,
 	}
 
 	t.Run("empty pipeline passes", func(t *testing.T) {
@@ -114,9 +116,11 @@ func TestPipeline_EvaluatePostRoute(t *testing.T) {
 		AuthMethod:  core.AuthMethodSession,
 	}
 	req := &Request{
-		Principal:   principal,
-		Model:       "test-model",
-		WorkspaceID: nil,
+		Principal:      principal,
+		Model:          "test-model",
+		WorkspaceID:    nil,
+		GatewayContext: core.GatewayContext{},
+		ToolIDs:        nil,
 	}
 	route := &RouteInfo{
 		ProviderName:  "test-provider",
@@ -163,4 +167,98 @@ func TestPipeline_EvaluatePostRoute(t *testing.T) {
 func TestPipeline_SatisfiesEvaluator(t *testing.T) {
 	// Compile-time check that Pipeline satisfies Evaluator
 	var _ Evaluator = (*Pipeline)(nil)
+}
+
+func TestRequest_WithGatewayContext(t *testing.T) {
+	endpointID := uuid.New()
+	workspaceID := uuid.New()
+	keyID := uuid.New()
+
+	req := Request{
+		Principal: core.Principal{
+			ID:          uuid.New(),
+			SubjectType: core.SubjectTypeUser,
+			AuthMethod:  core.AuthMethodSession,
+		},
+		Model:       "gemini/models/gemini-2.5-flash",
+		WorkspaceID: &workspaceID,
+		GatewayContext: core.GatewayContext{
+			RequestMode:      core.ModeWorkspaceScoped,
+			EndpointID:       &endpointID,
+			WorkspaceID:      &workspaceID,
+			IntegrationKeyID: &keyID,
+		},
+	}
+
+	if req.GatewayContext.RequestMode != core.ModeWorkspaceScoped {
+		t.Errorf("expected ModeWorkspaceScoped, got %q", req.GatewayContext.RequestMode)
+	}
+	if req.GatewayContext.EndpointID == nil {
+		t.Fatal("expected non-nil EndpointID")
+	}
+	if *req.GatewayContext.EndpointID != endpointID {
+		t.Errorf("EndpointID mismatch")
+	}
+}
+
+func TestRequest_WithToolIDs(t *testing.T) {
+	req := Request{
+		Principal: core.Principal{
+			ID:          uuid.New(),
+			SubjectType: core.SubjectTypeUser,
+			AuthMethod:  core.AuthMethodSession,
+		},
+		Model:   "openai/gpt-4o",
+		ToolIDs: []string{"weather_lookup", "calculator", "search_tool"},
+	}
+
+	if len(req.ToolIDs) != 3 {
+		t.Errorf("expected 3 tool IDs, got %d", len(req.ToolIDs))
+	}
+	if req.ToolIDs[0] != "weather_lookup" {
+		t.Errorf("expected first tool ID weather_lookup, got %q", req.ToolIDs[0])
+	}
+}
+
+func TestRequest_ZeroValueToolIDs(t *testing.T) {
+	req := Request{
+		Principal: core.Principal{
+			ID:          uuid.New(),
+			SubjectType: core.SubjectTypeServiceAccount,
+		},
+		Model:   "test-model",
+		ToolIDs: nil,
+	}
+
+	if req.ToolIDs != nil {
+		t.Errorf("expected nil ToolIDs, got %v", req.ToolIDs)
+	}
+}
+
+func TestRouteInfo_WithDeploymentID(t *testing.T) {
+	deploymentID := uuid.New().String()
+	route := RouteInfo{
+		ProviderName:  "gemini",
+		ResolvedModel: "models/gemini-2.5-flash",
+		DeploymentID:  deploymentID,
+	}
+
+	if route.DeploymentID != deploymentID {
+		t.Errorf("expected deployment ID %s, got %s", deploymentID, route.DeploymentID)
+	}
+	if route.ProviderName != "gemini" {
+		t.Errorf("expected gemini, got %q", route.ProviderName)
+	}
+}
+
+func TestRouteInfo_EmptyDeploymentID(t *testing.T) {
+	route := RouteInfo{
+		ProviderName:  "openai",
+		ResolvedModel: "gpt-4o",
+		DeploymentID:  "",
+	}
+
+	if route.DeploymentID != "" {
+		t.Errorf("expected empty DeploymentID, got %q", route.DeploymentID)
+	}
 }

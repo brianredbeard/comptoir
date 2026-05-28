@@ -128,6 +128,53 @@ func TestSSEWriter_WriteDone(t *testing.T) {
 	}
 }
 
+func TestSSEWriter_WriteTypedEvent(t *testing.T) {
+	w := httptest.NewRecorder()
+	writer, err := NewSSEWriter(w)
+	if err != nil {
+		t.Fatalf("NewSSEWriter: %v", err)
+	}
+
+	eventData := map[string]interface{}{
+		"id":     "resp_123",
+		"status": "in_progress",
+	}
+
+	if err := writer.WriteTypedEvent("response.created", eventData); err != nil {
+		t.Fatalf("WriteTypedEvent: %v", err)
+	}
+
+	output := w.Body.String()
+
+	// Should have event: line, data: line, and blank line
+	lines := strings.Split(output, "\n")
+	if len(lines) < 3 {
+		t.Fatalf("expected at least 3 lines (event, data, blank), got %d", len(lines))
+	}
+
+	// Verify event: line
+	if lines[0] != "event: response.created" {
+		t.Errorf("event line: got %q, want 'event: response.created'", lines[0])
+	}
+
+	// Verify data: line
+	if !strings.HasPrefix(lines[1], "data: ") {
+		t.Errorf("data line: expected to start with 'data: ', got %q", lines[1])
+	}
+
+	// Verify JSON is valid
+	jsonStr := strings.TrimPrefix(lines[1], "data: ")
+	var decoded map[string]interface{}
+	if err := json.Unmarshal([]byte(jsonStr), &decoded); err != nil {
+		t.Errorf("WriteTypedEvent produced invalid JSON: %v", err)
+	}
+
+	// Verify blank line
+	if lines[2] != "" {
+		t.Errorf("expected blank line, got %q", lines[2])
+	}
+}
+
 // nonFlusherWriter is a test helper that does NOT implement http.Flusher
 type nonFlusherWriter struct {
 	header http.Header

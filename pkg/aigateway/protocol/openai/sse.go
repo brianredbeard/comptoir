@@ -73,3 +73,19 @@ func (s *SSEWriter) WriteDone() error {
 	s.flusher.Flush()
 	return nil
 }
+
+// WriteTypedEvent writes a typed SSE event for the Responses API.
+// Format: event: <eventType>\ndata: <json>\n\n
+// This is distinct from WriteChunk which writes bare data: frames.
+func (s *SSEWriter) WriteTypedEvent(eventType string, data any) error {
+	jsonData, err := json.Marshal(data)
+	if err != nil {
+		return fmt.Errorf("marshal event data: %w", err)
+	}
+
+	if _, err := fmt.Fprintf(s.w, "event: %s\ndata: %s\n\n", eventType, jsonData); err != nil {
+		return fmt.Errorf("write typed event: %w", err)
+	}
+	s.flusher.Flush()
+	return nil
+}
