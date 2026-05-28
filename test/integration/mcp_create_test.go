@@ -147,6 +147,10 @@ func (f *failingChecker) ReadRelationships(ctx context.Context, req rebac.ReadRe
 	return f.delegate.ReadRelationships(ctx, req)
 }
 
+func (f *failingChecker) CheckBulk(ctx context.Context, reqs []rebac.CheckRequest) ([]bool, error) {
+	return f.delegate.CheckBulk(ctx, reqs)
+}
+
 // TestMCPCreate_CompensatingDelete tests that the handler's compensation path
 // works correctly: DB create succeeds → SpiceDB write fails → handler deletes DB rows.
 func TestMCPCreate_CompensatingDelete(t *testing.T) {

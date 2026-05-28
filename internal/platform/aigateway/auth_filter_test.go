@@ -38,6 +38,10 @@ func (m *mockCheckerForAuthFilter) ReadRelationships(_ context.Context, _ rebac.
 	return nil, nil
 }
 
+func (m *mockCheckerForAuthFilter) CheckBulk(_ context.Context, _ []rebac.CheckRequest) ([]bool, error) {
+	return nil, errors.New("not implemented")
+}
+
 func testDeployment(id uuid.UUID) core.Deployment {
 	return core.Deployment{
 		ID:           id,
