@@ -2,6 +2,7 @@ package usage
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -47,7 +48,7 @@ type ActorMetadata struct {
 	AuthMethod    string
 }
 
-// resolveChargebackMetadata determines workspace and cost-center attribution
+// resolveChargebackMetadata determines workspace and cost-center attribution for user principals
 func (s *Store) resolveChargebackMetadata(ctx context.Context, userID uuid.UUID, workspaceID *uuid.UUID) (ChargebackMetadata, error) {
 	if workspaceID == nil {
 		var costCenter *string
@@ -87,6 +88,35 @@ func (s *Store) resolveChargebackMetadata(ctx context.Context, userID uuid.UUID,
 	return meta, nil
 }
 
+// resolveServiceAccountMetadata determines workspace and cost-center attribution for service account principals.
+// Service accounts have no database table — they exist only in Keycloak/SpiceDB.
+// Metadata is resolved from workspace context when available.
+func (s *Store) resolveServiceAccountMetadata(ctx context.Context, principalID uuid.UUID, workspaceID *uuid.UUID) (ChargebackMetadata, error) {
+	if workspaceID == nil {
+		// Non-workspace SA request: minimal metadata
+		// Future: resolve SA ownership from Keycloak client metadata
+		return ChargebackMetadata{
+			WorkspaceIDSnapshot: nil,
+			WorkspaceName:       "Service Account",
+			CostCenter:          nil,
+		}, nil
+	}
+
+	// Workspace-scoped SA request: query workspace table directly (no user join)
+	var meta ChargebackMetadata
+	err := s.pool.QueryRow(ctx, `
+		SELECT name, NULLIF(BTRIM(cost_center), '')
+		FROM workspaces
+		WHERE id = $1
+	`, *workspaceID).Scan(&meta.WorkspaceName, &meta.CostCenter)
+	if err != nil {
+		return ChargebackMetadata{}, fmt.Errorf("resolve SA workspace chargeback metadata: %w", err)
+	}
+
+	meta.WorkspaceIDSnapshot = workspaceID
+	return meta, nil
+}
+
 // Record inserts a usage record with cost calculation.
 // Falls back to zero cost if pricing lookup fails (provider may return aliased model IDs).
 // Use ValidatePricing for upfront rejection of unpriced models.
@@ -98,12 +128,24 @@ func (s *Store) Record(ctx context.Context, userID uuid.UUID, workspaceID *uuid.
 		PrincipalID:   userID.String(),
 		AuthMethod:    "unknown",
 	}
-	return s.RecordWithActor(ctx, userID, workspaceID, providerName, modelID, conversationID, messageID, inputTokens, outputTokens, actorMeta)
+	return s.RecordWithActor(ctx, userID, workspaceID, providerName, modelID, conversationID, messageID, inputTokens, outputTokens, actorMeta, nil, nil, nil, nil, nil)
+}
+
+// RouteMetadata holds Phase 8B routing metadata for usage records (optional, stored in JSONB column).
+type RouteMetadata struct {
+	DeploymentID string `json:"deployment_id,omitempty"`
+	FallbackUsed bool   `json:"fallback_used"`          // explicit true/false for analytics
+	RetryCount   int    `json:"retry_count"`             // explicit 0 for analytics
+	Degraded     bool   `json:"degraded"`                // explicit true/false for analytics
 }
 
 // RecordWithActor inserts a usage record with actor principal metadata.
 // Falls back to zero cost if pricing lookup fails.
-func (s *Store) RecordWithActor(ctx context.Context, userID uuid.UUID, workspaceID *uuid.UUID, providerName, modelID string, conversationID, messageID uuid.UUID, inputTokens, outputTokens int, actor ActorMetadata) error {
+// providerOfferingID and modelFamilyID are nullable (nil for passthrough requests).
+// Phase 8B: routeMetadata is nullable (nil when unavailable or before migration 000048 runs).
+// Phase 8: integrationKeyID is nullable (nil when request not bound to an integration key).
+// Phase 8: chargebackTags are supplemental metadata (never override server-derived cost_center).
+func (s *Store) RecordWithActor(ctx context.Context, userID uuid.UUID, workspaceID *uuid.UUID, providerName, modelID string, conversationID, messageID uuid.UUID, inputTokens, outputTokens int, actor ActorMetadata, providerOfferingID, modelFamilyID *uuid.UUID, routeMetadata *RouteMetadata, integrationKeyID *uuid.UUID, chargebackTags []string) error {
 	inputRate, outputRate, providerID, err := s.LookupCostRates(ctx, providerName, modelID)
 	if err != nil {
 		// Model not found or aliased by provider — record with zero cost rather than dropping the row
@@ -112,12 +154,61 @@ func (s *Store) RecordWithActor(ctx context.Context, userID uuid.UUID, workspace
 		outputRate = nil
 	}
 
-	meta, err := s.resolveChargebackMetadata(ctx, userID, workspaceID)
-	if err != nil {
-		return err
+	// Dispatch chargeback resolution based on actor type
+	var meta ChargebackMetadata
+	if actor.PrincipalType == "service_account" {
+		// Service account path: no user table join
+		// userID will be stored as NULL (SA rows bypass user_id FK)
+		meta, err = s.resolveServiceAccountMetadata(ctx, userID, workspaceID)
+		if err != nil {
+			return err
+		}
+	} else {
+		// User path: existing resolution logic
+		meta, err = s.resolveChargebackMetadata(ctx, userID, workspaceID)
+		if err != nil {
+			return err
+		}
 	}
 
 	costUSD := CalculateCost(inputTokens, outputTokens, inputRate, outputRate)
+
+	// Phase 8B: serialize route metadata to JSON if present
+	var routeMetadataJSON []byte
+	if routeMetadata != nil {
+		routeMetadataJSON, err = json.Marshal(routeMetadata)
+		if err != nil {
+			return fmt.Errorf("marshal route metadata: %w", err)
+		}
+	}
+
+	// Parse deployment_id from routeMetadata.DeploymentID (string → UUID)
+	// Phase 8: deployment_id moved to top-level column from JSONB
+	var deploymentID *uuid.UUID
+	if routeMetadata != nil && routeMetadata.DeploymentID != "" {
+		parsedDeploymentID, err := uuid.Parse(routeMetadata.DeploymentID)
+		if err == nil {
+			deploymentID = &parsedDeploymentID
+		}
+		// Ignore parse errors — deployment_id stays nil
+	}
+
+	// Convert uuid.Nil to nil for nullable FK columns (conversation_id, message_id)
+	// Phase 8: conversation_id and message_id made nullable (gateway requests have no conversation)
+	var conversationIDPtr, messageIDPtr *uuid.UUID
+	if conversationID != uuid.Nil {
+		conversationIDPtr = &conversationID
+	}
+	if messageID != uuid.Nil {
+		messageIDPtr = &messageID
+	}
+
+	// Service account rows: user_id=NULL
+	// User rows: user_id=<actual UUID>
+	var userIDPtr *uuid.UUID
+	if actor.PrincipalType != "service_account" {
+		userIDPtr = &userID
+	}
 
 	_, err = s.pool.Exec(ctx, `
 		INSERT INTO token_usage (
@@ -135,10 +226,16 @@ func (s *Store) RecordWithActor(ctx context.Context, userID uuid.UUID, workspace
 			cost_center,
 			actor_principal_type,
 			actor_principal_id,
-			auth_method
+			auth_method,
+			provider_offering_id,
+			model_family_id,
+			route_metadata,
+			deployment_id,
+			integration_key_id,
+			chargeback_tags
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
-	`, userID, workspaceID, meta.WorkspaceIDSnapshot, meta.WorkspaceName, providerID, modelID, conversationID, messageID, inputTokens, outputTokens, costUSD, meta.CostCenter, actor.PrincipalType, actor.PrincipalID, actor.AuthMethod)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
+	`, userIDPtr, workspaceID, meta.WorkspaceIDSnapshot, meta.WorkspaceName, providerID, modelID, conversationIDPtr, messageIDPtr, inputTokens, outputTokens, costUSD, meta.CostCenter, actor.PrincipalType, actor.PrincipalID, actor.AuthMethod, providerOfferingID, modelFamilyID, routeMetadataJSON, deploymentID, integrationKeyID, chargebackTags)
 	if err != nil {
 		return fmt.Errorf("record usage: %w", err)
 	}

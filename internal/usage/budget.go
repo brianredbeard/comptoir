@@ -58,6 +58,7 @@ func (s *Store) GetUserBudget(ctx context.Context, userID uuid.UUID) (budget *fl
 }
 
 // CalculateBudgetPeriod returns the start and end times for the current budget period
+// Deprecated: Use CalculateBudgetPeriodTyped for multi-scope budgets with configurable period types.
 func CalculateBudgetPeriod(now time.Time, resetDay int) (start, end time.Time) {
 	year, month, day := now.Date()
 	loc := now.Location()
@@ -73,6 +74,59 @@ func CalculateBudgetPeriod(now time.Time, resetDay int) (start, end time.Time) {
 	}
 	return start, end
 }
+
+// CalculateBudgetPeriodTyped returns the start and end times for the current budget period
+// with configurable period type (daily, weekly, monthly). All periods use UTC to avoid DST edge cases.
+func CalculateBudgetPeriodTyped(now time.Time, periodType string, resetDay int) (start, end time.Time) {
+	// Convert to UTC for all period calculations
+	nowUTC := now.UTC()
+	year, month, day := nowUTC.Date()
+
+	switch periodType {
+	case "daily":
+		// Period starts at midnight UTC today
+		start = time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+		end = start.AddDate(0, 0, 1)
+		return start, end
+
+	case "weekly":
+		// Period starts on reset_day (1=Monday..7=Sunday) of the current week
+		currentWeekday := int(nowUTC.Weekday())
+		if currentWeekday == 0 {
+			currentWeekday = 7 // Sunday = 7 (Go's time.Weekday uses 0=Sunday, we use 1=Mon..7=Sun)
+		}
+
+		// Days since last reset_day
+		daysSinceReset := (currentWeekday - resetDay + 7) % 7
+		if currentWeekday == resetDay {
+			daysSinceReset = 0 // Today is the reset day
+		}
+
+		start = time.Date(year, month, day, 0, 0, 0, 0, time.UTC).AddDate(0, 0, -daysSinceReset)
+		end = start.AddDate(0, 0, 7)
+		return start, end
+
+	case "monthly":
+		// Monthly period logic: same as CalculateBudgetPeriod but in UTC
+		if day < resetDay {
+			// Current period started last month
+			start = time.Date(year, month, resetDay, 0, 0, 0, 0, time.UTC).AddDate(0, -1, 0)
+			end = time.Date(year, month, resetDay, 0, 0, 0, 0, time.UTC)
+		} else {
+			// Current period started this month
+			start = time.Date(year, month, resetDay, 0, 0, 0, 0, time.UTC)
+			end = time.Date(year, month, resetDay, 0, 0, 0, 0, time.UTC).AddDate(0, 1, 0)
+		}
+		return start, end
+
+	default:
+		// Fallback: daily
+		start = time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+		end = start.AddDate(0, 0, 1)
+		return start, end
+	}
+}
+
 
 // CheckBudget determines budget status and usage percentage
 func CheckBudget(spent float64, budget *float64) (status BudgetStatus, threshold float64) {

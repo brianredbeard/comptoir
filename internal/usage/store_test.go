@@ -39,10 +39,10 @@ func TestUsageStore_Record(t *testing.T) {
 		WillReturnRows(pgxmock.NewRows([]string{"name", "cost_center"}).
 			AddRow("Test Workspace", &testCostCenter))
 
-	// Mock INSERT with calculated cost and actor metadata
+	// Mock INSERT with calculated cost and actor metadata (21 args: +deployment_id, +integration_key_id, +chargeback_tags)
 	expectedCost := float64(100)*inputRate + float64(200)*outputRate
 	mock.ExpectExec("INSERT INTO token_usage").
-		WithArgs(userID, &workspaceID, &workspaceID, "Test Workspace", providerID, "gpt-4o", pgxmock.AnyArg(), pgxmock.AnyArg(), 100, 200, expectedCost, &testCostCenter, "user", userID.String(), "unknown").
+		WithArgs(pgxmock.AnyArg(), &workspaceID, &workspaceID, "Test Workspace", providerID, "gpt-4o", pgxmock.AnyArg(), pgxmock.AnyArg(), 100, 200, expectedCost, &testCostCenter, "user", userID.String(), "unknown", (*uuid.UUID)(nil), (*uuid.UUID)(nil), pgxmock.AnyArg(), (*uuid.UUID)(nil), (*uuid.UUID)(nil), pgxmock.AnyArg()).
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
 	err = store.Record(context.Background(), userID, &workspaceID, "TestProvider", "gpt-4o", uuid.New(), uuid.New(), 100, 200)
@@ -77,13 +77,17 @@ func TestRecordUsage_PersistsActorAndBillingMetadata(t *testing.T) {
 		WillReturnRows(pgxmock.NewRows([]string{"name", "cost_center"}).
 			AddRow("Test Workspace", &costCenter))
 
-	// Mock INSERT - now includes actor metadata
+	// Mock INSERT - now includes actor metadata (21 args: +deployment_id, +integration_key_id, +chargeback_tags)
 	expectedCost := float64(50)*inputRate + float64(75)*outputRate
 	mock.ExpectExec("INSERT INTO token_usage").
 		WithArgs(
-			userID, &workspaceID, &workspaceID, "Test Workspace", providerID, "model-x",
+			pgxmock.AnyArg(), &workspaceID, &workspaceID, "Test Workspace", providerID, "model-x",
 			pgxmock.AnyArg(), pgxmock.AnyArg(), 50, 75, expectedCost, &costCenter,
 			"user", "auth0|user123", "session", // actor metadata
+			(*uuid.UUID)(nil), (*uuid.UUID)(nil), // offering/family IDs (nil for legacy tests)
+			pgxmock.AnyArg(),                     // Phase 8B: route_metadata
+			(*uuid.UUID)(nil), (*uuid.UUID)(nil), // Phase 8: deployment_id, integration_key_id
+			pgxmock.AnyArg(),                     // Phase 8: chargeback_tags
 		).
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
@@ -93,7 +97,7 @@ func TestRecordUsage_PersistsActorAndBillingMetadata(t *testing.T) {
 		AuthMethod:    "session",
 	}
 
-	err = store.RecordWithActor(context.Background(), userID, &workspaceID, "Provider", "model-x", uuid.New(), uuid.New(), 50, 75, actorMeta)
+	err = store.RecordWithActor(context.Background(), userID, &workspaceID, "Provider", "model-x", uuid.New(), uuid.New(), 50, 75, actorMeta, nil, nil, nil, nil, nil)
 	require.NoError(t, err)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
@@ -375,7 +379,7 @@ func TestUsageStore_Record_SnapshotsWorkspaceMetadata(t *testing.T) {
 
 	mock.ExpectExec("INSERT INTO token_usage").
 		WithArgs(
-			userID,
+			pgxmock.AnyArg(),
 			&workspaceID,
 			&workspaceID,
 			"Engineering",
@@ -390,6 +394,10 @@ func TestUsageStore_Record_SnapshotsWorkspaceMetadata(t *testing.T) {
 			"user",
 			userID.String(),
 			"unknown",
+			(*uuid.UUID)(nil), (*uuid.UUID)(nil), // offering/family IDs
+			pgxmock.AnyArg(),                     // Phase 8B: route_metadata
+			(*uuid.UUID)(nil), (*uuid.UUID)(nil), // Phase 8: deployment_id, integration_key_id
+			pgxmock.AnyArg(),                     // Phase 8: chargeback_tags
 		).
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
@@ -422,7 +430,7 @@ func TestUsageStore_Record_UsesUserDefaultCostCenterForPersonalChats(t *testing.
 	var nilWorkspaceID *uuid.UUID
 	mock.ExpectExec("INSERT INTO token_usage").
 		WithArgs(
-			userID,
+			pgxmock.AnyArg(),
 			nilWorkspaceID,
 			nilWorkspaceID,
 			"Personal",
@@ -437,6 +445,10 @@ func TestUsageStore_Record_UsesUserDefaultCostCenterForPersonalChats(t *testing.
 			"user",
 			userID.String(),
 			"unknown",
+			(*uuid.UUID)(nil), (*uuid.UUID)(nil), // offering/family IDs
+			pgxmock.AnyArg(),                     // Phase 8B: route_metadata
+			(*uuid.UUID)(nil), (*uuid.UUID)(nil), // Phase 8: deployment_id, integration_key_id
+			pgxmock.AnyArg(),                     // Phase 8: chargeback_tags
 		).
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
@@ -458,5 +470,106 @@ func TestUsageStore_ValidatePricing_ReturnsErrorWhenRatesMissing(t *testing.T) {
 
 	err = store.ValidatePricing(context.Background(), "openai/gpt-4o")
 	require.ErrorIs(t, err, ErrPricingNotConfigured)
+}
+
+func TestRecordWithActor_DualWrite(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	require.NoError(t, err)
+	defer mock.Close()
+
+	store := &Store{pool: mock}
+
+	userID := uuid.New()
+	workspaceID := uuid.New()
+	providerID := uuid.New()
+	offeringID := uuid.New()
+	familyID := uuid.New()
+	inputRate := 0.00001
+	outputRate := 0.00002
+
+	// Mock LookupCostRates
+	rateRows := pgxmock.NewRows([]string{"cost_per_input_token", "cost_per_output_token", "id"}).
+		AddRow(&inputRate, &outputRate, providerID)
+	mock.ExpectQuery("SELECT (.+) FROM provider_models").
+		WithArgs("openai", "gpt-4o").
+		WillReturnRows(rateRows)
+
+	// Mock chargeback metadata
+	costCenter := "CC-DUAL"
+	mock.ExpectQuery("SELECT ws.name, COALESCE").
+		WithArgs(userID, workspaceID).
+		WillReturnRows(pgxmock.NewRows([]string{"name", "cost_center"}).
+			AddRow("Dual Write Workspace", &costCenter))
+
+	// Mock INSERT — now with 21 columns (+deployment_id, +integration_key_id, +chargeback_tags)
+	expectedCost := float64(100)*inputRate + float64(200)*outputRate
+	mock.ExpectExec("INSERT INTO token_usage").
+		WithArgs(
+			pgxmock.AnyArg(), &workspaceID, &workspaceID, "Dual Write Workspace", providerID, "gpt-4o",
+			pgxmock.AnyArg(), pgxmock.AnyArg(), 100, 200, expectedCost, &costCenter,
+			"user", userID.String(), "session",
+			&offeringID, &familyID, // UUID fields
+			pgxmock.AnyArg(),       // Phase 8B: route_metadata JSONB (nil in this test)
+			(*uuid.UUID)(nil), (*uuid.UUID)(nil), // Phase 8: deployment_id, integration_key_id
+			pgxmock.AnyArg(),                     // Phase 8: chargeback_tags
+		).
+		WillReturnResult(pgxmock.NewResult("INSERT", 1))
+
+	actorMeta := ActorMetadata{
+		PrincipalType: "user",
+		PrincipalID:   userID.String(),
+		AuthMethod:    "session",
+	}
+
+	err = store.RecordWithActor(context.Background(), userID, &workspaceID, "openai", "gpt-4o", uuid.New(), uuid.New(), 100, 200, actorMeta, &offeringID, &familyID, nil, nil, nil)
+	require.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestRecordWithActor_PassthroughNilIDs(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	require.NoError(t, err)
+	defer mock.Close()
+
+	store := &Store{pool: mock}
+
+	userID := uuid.New()
+	workspaceID := uuid.New()
+	providerID := uuid.New()
+
+	// Mock LookupCostRates
+	mock.ExpectQuery("SELECT (.+) FROM provider_models").
+		WithArgs("customProvider", "customModel").
+		WillReturnRows(pgxmock.NewRows([]string{"cost_per_input_token", "cost_per_output_token", "id"}).
+			AddRow(nil, nil, providerID))
+
+	// Mock chargeback metadata
+	mock.ExpectQuery("SELECT ws.name, COALESCE").
+		WithArgs(userID, workspaceID).
+		WillReturnRows(pgxmock.NewRows([]string{"name", "cost_center"}).
+			AddRow("Passthrough Workspace", nil))
+
+	// Mock INSERT — nil offering/family IDs for passthrough
+	mock.ExpectExec("INSERT INTO token_usage").
+		WithArgs(
+			pgxmock.AnyArg(), &workspaceID, &workspaceID, "Passthrough Workspace", providerID, "customModel",
+			pgxmock.AnyArg(), pgxmock.AnyArg(), 10, 5, 0.0, (*string)(nil),
+			"user", userID.String(), "pat",
+			(*uuid.UUID)(nil), (*uuid.UUID)(nil), // nil UUID fields for passthrough
+			pgxmock.AnyArg(),                     // Phase 8B: route_metadata (nil in this test)
+			(*uuid.UUID)(nil), (*uuid.UUID)(nil), // Phase 8: deployment_id, integration_key_id
+			pgxmock.AnyArg(),                     // Phase 8: chargeback_tags
+		).
+		WillReturnResult(pgxmock.NewResult("INSERT", 1))
+
+	actorMeta := ActorMetadata{
+		PrincipalType: "user",
+		PrincipalID:   userID.String(),
+		AuthMethod:    "pat",
+	}
+
+	err = store.RecordWithActor(context.Background(), userID, &workspaceID, "customProvider", "customModel", uuid.New(), uuid.New(), 10, 5, actorMeta, nil, nil, nil, nil, nil)
+	require.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
 }
 
