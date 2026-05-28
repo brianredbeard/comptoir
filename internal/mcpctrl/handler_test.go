@@ -162,6 +162,10 @@ func (m *mockChecker) ReadRelationships(ctx context.Context, req rebac.ReadRelat
 	return nil, nil
 }
 
+func (m *mockChecker) CheckBulk(_ context.Context, _ []rebac.CheckRequest) ([]bool, error) {
+	return nil, nil
+}
+
 type mockConfigStore struct {
 	configs map[string]json.RawMessage
 }

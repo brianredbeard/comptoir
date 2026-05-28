@@ -146,6 +146,10 @@ func (m *mockCheckerTool) ReadRelationships(ctx context.Context, req rebac.ReadR
 	return nil, nil
 }
 
+func (m *mockCheckerTool) CheckBulk(_ context.Context, _ []rebac.CheckRequest) ([]bool, error) {
+	return nil, nil
+}
+
 func TestStreamWithToolLoop_NoToolCalls(t *testing.T) {
 	ctx := context.Background()
 

@@ -88,6 +88,10 @@ func (m *mockCheckerChat) ReadRelationships(ctx context.Context, req rebac.ReadR
 	return nil, nil
 }
 
+func (m *mockCheckerChat) CheckBulk(_ context.Context, _ []rebac.CheckRequest) ([]bool, error) {
+	return nil, nil
+}
+
 func chatUserCtx() context.Context {
 	return auth.WithUser(context.Background(), &models.User{
 		ID:    uuid.New(),

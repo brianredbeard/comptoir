@@ -31,6 +31,15 @@ func (m *mockChecker) ReadRelationships(ctx context.Context, req rebac.ReadRelat
 	return []rebac.Relationship{}, nil
 }
 
+func (m *mockChecker) CheckBulk(ctx context.Context, reqs []rebac.CheckRequest) ([]bool, error) {
+	// Return all-allowed for bulk checks
+	results := make([]bool, len(reqs))
+	for i := range results {
+		results[i] = m.allowAll
+	}
+	return results, nil
+}
+
 // newMockChecker creates an allow-all mock checker for tests
 func newMockChecker() rebac.Checker {
 	return &mockChecker{allowAll: true}

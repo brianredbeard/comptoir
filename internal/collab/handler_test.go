@@ -69,6 +69,10 @@ func (m *mockChecker) ReadRelationships(ctx context.Context, req rebac.ReadRelat
 	return m.readRels, m.readErr
 }
 
+func (m *mockChecker) CheckBulk(_ context.Context, _ []rebac.CheckRequest) ([]bool, error) {
+	return nil, nil
+}
+
 func TestHandleUpdate_Unauthorized(t *testing.T) {
 	h := NewHandler(nil, nil, nil)
 

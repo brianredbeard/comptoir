@@ -39,6 +39,10 @@ func (m *mockChecker) ReadRelationships(ctx context.Context, req rebac.ReadRelat
 	return nil, nil
 }
 
+func (m *mockChecker) CheckBulk(_ context.Context, _ []rebac.CheckRequest) ([]bool, error) {
+	return nil, nil
+}
+
 func TestRequirePermission_UserPrincipal(t *testing.T) {
 	ctx := context.Background()
 	userID := uuid.New()

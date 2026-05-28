@@ -87,6 +87,10 @@ func (m *mockChecker) ReadRelationships(ctx context.Context, req rebac.ReadRelat
 	return nil, nil
 }
 
+func (m *mockChecker) CheckBulk(_ context.Context, _ []rebac.CheckRequest) ([]bool, error) {
+	return nil, nil
+}
+
 func authContext() context.Context {
 	return auth.WithUser(context.Background(), &models.User{
 		ID:          uuid.New(),
