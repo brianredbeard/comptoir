@@ -105,10 +105,10 @@ definition gateway_key {
 
 definition budget {
     relation workspace: workspace
-    relation admin: user | service_account | team#member
-    relation consumer: user | service_account | team#member
+    relation admin: user | service_account | team#member | workspace
+    relation consumer: user | user:* | service_account | service_account:* | team#member
     permission manage = workspace->manage + admin
-    permission consume = manage + consumer
+    permission consume = manage + consumer + workspace->invoke_gateway
     permission view = manage + workspace->view_billing
 }
 
@@ -137,7 +137,14 @@ definition agent {
 definition gateway_endpoint {
     relation workspace: workspace
     relation admin: user | service_account | team#member
-    relation invoker: user | service_account | team#member
+    relation invoker: user | user:* | service_account | service_account:* | team#member
     permission manage = workspace->manage + admin
     permission invoke = manage + invoker + workspace->gateway_invoker
+}
+
+definition tool {
+    relation admin: user | service_account | team#member
+    relation user_access: user | user:* | service_account | team#member
+    permission manage = admin
+    permission use = manage + user_access
 }
