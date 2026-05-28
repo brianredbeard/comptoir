@@ -2,8 +2,10 @@ package aigateway
 
 import (
 	"context"
+	"errors"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/pashagolub/pgxmock/v4"
 	"github.com/redhat/chatplatform/internal/rebac"
 )
@@ -51,8 +53,10 @@ func TestEncodeSpiceDBID_NoAliasing(t *testing.T) {
 }
 
 type mockCheckerForBootstrap struct {
-	writtenUpdates []rebac.RelationshipUpdate
-	writeErr       error
+	writtenUpdates     []rebac.RelationshipUpdate
+	writeErr           error
+	existingRelations  []rebac.Relationship // returned by ReadRelationships
+	readRelationshipsErr error              // error from ReadRelationships
 }
 
 func (m *mockCheckerForBootstrap) Check(_ context.Context, _ rebac.CheckRequest) (bool, error) {
@@ -73,7 +77,11 @@ func (m *mockCheckerForBootstrap) WriteRelationships(_ context.Context, updates 
 }
 
 func (m *mockCheckerForBootstrap) ReadRelationships(_ context.Context, _ rebac.ReadRelationshipsRequest) ([]rebac.Relationship, error) {
-	return nil, nil
+	return m.existingRelations, m.readRelationshipsErr
+}
+
+func (m *mockCheckerForBootstrap) CheckBulk(_ context.Context, _ []rebac.CheckRequest) ([]bool, error) {
+	return nil, errors.New("not implemented")
 }
 
 func TestEnsureGatewayTuples_BootstrapsAllResources(t *testing.T) {
@@ -101,14 +109,18 @@ func TestEnsureGatewayTuples_BootstrapsAllResources(t *testing.T) {
 		AddRow("uuid-2", "gemini")
 	mock.ExpectQuery("SELECT pm.id, mp.name").WillReturnRows(deploymentRows)
 
+	// Workspace tuples query for budget bootstrap — empty
+	mock.ExpectQuery("SELECT id FROM workspaces").
+		WillReturnRows(pgxmock.NewRows([]string{"id"}))
+
 	checker := &mockCheckerForBootstrap{}
 
-	err = EnsureGatewayTuples(context.Background(), checker, mock)
+	err = EnsureGatewayTuples(context.Background(), checker, mock, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	// Verify all three resource types were written
+	// Verify resource types were written (model, provider, deployment, gateway_endpoint)
 	resourceTypes := make(map[string]int)
 	for _, u := range checker.writtenUpdates {
 		resourceTypes[u.ResourceType]++
@@ -172,15 +184,19 @@ func TestEnsureGatewayTuples_NoEnabledDeployments(t *testing.T) {
 		WillReturnRows(pgxmock.NewRows([]string{"name"}))
 	mock.ExpectQuery("SELECT pm.id, mp.name").
 		WillReturnRows(pgxmock.NewRows([]string{"id", "name"}))
+	// Workspace query for budget bootstrap — empty
+	mock.ExpectQuery("SELECT id FROM workspaces").
+		WillReturnRows(pgxmock.NewRows([]string{"id"}))
 
 	checker := &mockCheckerForBootstrap{}
 
-	err = EnsureGatewayTuples(context.Background(), checker, mock)
+	err = EnsureGatewayTuples(context.Background(), checker, mock, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if len(checker.writtenUpdates) != 0 {
-		t.Errorf("expected 0 writes for empty DB, got %d", len(checker.writtenUpdates))
+	// Expect 8 endpoint tuples (4 endpoints × 2 subject types: user + service_account) + 0 from DB = 8
+	if len(checker.writtenUpdates) != 8 {
+		t.Errorf("expected 8 writes (endpoints only), got %d", len(checker.writtenUpdates))
 	}
 
 	if err := mock.ExpectationsWereMet(); err != nil {
@@ -201,10 +217,13 @@ func TestEnsureGatewayTuples_DeploymentProviderRelation(t *testing.T) {
 		WillReturnRows(pgxmock.NewRows([]string{"name"}).AddRow("openai"))
 	mock.ExpectQuery("SELECT pm.id, mp.name").
 		WillReturnRows(pgxmock.NewRows([]string{"id", "name"}).AddRow("deploy-uuid-1", "openai"))
+	// Workspace query for budget bootstrap — empty
+	mock.ExpectQuery("SELECT id FROM workspaces").
+		WillReturnRows(pgxmock.NewRows([]string{"id"}))
 
 	checker := &mockCheckerForBootstrap{}
 
-	err = EnsureGatewayTuples(context.Background(), checker, mock)
+	err = EnsureGatewayTuples(context.Background(), checker, mock, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -233,5 +252,233 @@ func TestEnsureGatewayTuples_DeploymentProviderRelation(t *testing.T) {
 
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Errorf("unfulfilled expectations: %v", err)
+	}
+}
+
+func TestEnsureEndpointTuples(t *testing.T) {
+	checker := &mockCheckerForBootstrap{}
+
+	err := ensureEndpointTuples(context.Background(), checker)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// Verify 8 endpoint tuples written (4 endpoints × 2 subject types: user + service_account)
+	if len(checker.writtenUpdates) != 8 {
+		t.Errorf("expected 8 updates, got %d", len(checker.writtenUpdates))
+	}
+
+	// Verify all are gateway_endpoint#invoker tuples with wildcard access
+	for _, update := range checker.writtenUpdates {
+		if update.ResourceType != "gateway_endpoint" {
+			t.Errorf("expected gateway_endpoint, got %q", update.ResourceType)
+		}
+		if update.Relation != "invoker" {
+			t.Errorf("expected invoker relation, got %q", update.Relation)
+		}
+		if update.SubjectType != "user" && update.SubjectType != "service_account" {
+			t.Errorf("expected user or service_account subject, got %q", update.SubjectType)
+		}
+		if update.SubjectID != "*" {
+			t.Errorf("expected wildcard, got %q", update.SubjectID)
+		}
+	}
+}
+
+func TestEnsureBudgetTuples(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatalf("failed to create mock: %v", err)
+	}
+	defer mock.Close()
+
+	// Workspaces query returns 2 workspaces
+	wsID1 := uuid.New().String()
+	wsID2 := uuid.New().String()
+	rows := pgxmock.NewRows([]string{"id"}).
+		AddRow(wsID1).
+		AddRow(wsID2)
+	mock.ExpectQuery("SELECT id FROM workspaces").WillReturnRows(rows)
+
+	checker := &mockCheckerForBootstrap{}
+
+	err = ensureBudgetTuples(context.Background(), checker, mock)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// Task 10: Now writes 2 relations per workspace (workspace + admin) = 4 updates total
+	if len(checker.writtenUpdates) != 4 {
+		t.Errorf("expected 4 updates (2 workspaces × 2 relations), got %d", len(checker.writtenUpdates))
+	}
+
+	// Verify budget resource IDs and relations
+	expectedBudgetIDs := []string{"budget-" + wsID1, "budget-" + wsID2}
+	expectedRelations := map[string]bool{"workspace": true, "admin": true}
+
+	for _, update := range checker.writtenUpdates {
+		if update.ResourceType != "budget" {
+			t.Errorf("expected budget, got %q", update.ResourceType)
+		}
+		// Resource ID should be one of the two budget IDs
+		found := false
+		for _, expectedID := range expectedBudgetIDs {
+			if update.ResourceID == expectedID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("unexpected budget ID %s", update.ResourceID)
+		}
+		// Relation should be workspace or admin
+		if !expectedRelations[update.Relation] {
+			t.Errorf("unexpected relation %q", update.Relation)
+		}
+		if update.SubjectType != "workspace" {
+			t.Errorf("expected workspace subject type, got %q", update.SubjectType)
+		}
+		// SubjectID should be the workspace ID itself (not wildcard)
+		if update.SubjectID != wsID1 && update.SubjectID != wsID2 {
+			t.Errorf("expected workspace ID (%s or %s), got %q", wsID1, wsID2, update.SubjectID)
+		}
+	}
+
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("unfulfilled expectations: %s", err)
+	}
+}
+
+func TestEnsureBudgetTuples_NoWorkspaces(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatalf("failed to create mock: %v", err)
+	}
+	defer mock.Close()
+
+	// Empty result set
+	rows := pgxmock.NewRows([]string{"id"})
+	mock.ExpectQuery("SELECT id FROM workspaces").WillReturnRows(rows)
+
+	checker := &mockCheckerForBootstrap{}
+
+	err = ensureBudgetTuples(context.Background(), checker, mock)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// No tuples should be written
+	if len(checker.writtenUpdates) != 0 {
+		t.Errorf("expected 0 updates, got %d", len(checker.writtenUpdates))
+	}
+}
+
+func TestEnsureToolTuples_NoKnownTools(t *testing.T) {
+	checker := &mockCheckerForBootstrap{}
+
+	err := ensureToolTuples(context.Background(), checker, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// No tuples written when no known tools configured
+	if len(checker.writtenUpdates) != 0 {
+		t.Errorf("expected 0 updates, got %d", len(checker.writtenUpdates))
+	}
+}
+
+func TestEnsureToolTuples_WithKnownTools(t *testing.T) {
+	checker := &mockCheckerForBootstrap{}
+
+	err := ensureToolTuples(context.Background(), checker, []string{"weather_lookup", "calculator"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// 2 tool tuples written (one per known tool)
+	if len(checker.writtenUpdates) != 2 {
+		t.Errorf("expected 2 updates, got %d", len(checker.writtenUpdates))
+	}
+
+	for _, u := range checker.writtenUpdates {
+		if u.ResourceType != "tool" {
+			t.Errorf("expected tool resource type, got %q", u.ResourceType)
+		}
+		if u.Relation != "user_access" {
+			t.Errorf("expected user_access relation, got %q", u.Relation)
+		}
+		if u.SubjectID != "*" {
+			t.Errorf("expected wildcard, got %q", u.SubjectID)
+		}
+	}
+}
+
+func TestEnsureEndpointTuples_PreExistingSkips(t *testing.T) {
+	// When invoker relations already exist, bootstrap should NOT overwrite them
+	checker := &mockCheckerForBootstrap{
+		existingRelations: []rebac.Relationship{
+			{ResourceType: "gateway_endpoint", Relation: "invoker", SubjectType: "user", SubjectID: "specific-user"},
+		},
+	}
+
+	err := ensureEndpointTuples(context.Background(), checker)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// No writes — existing tuples preserved
+	if len(checker.writtenUpdates) != 0 {
+		t.Errorf("expected 0 writes when tuples pre-exist, got %d", len(checker.writtenUpdates))
+	}
+}
+
+func TestEnsureEndpointTuples_ReadErrorSkips(t *testing.T) {
+	// When ReadRelationships fails, bootstrap should skip (fail-closed), NOT overwrite
+	checker := &mockCheckerForBootstrap{
+		readRelationshipsErr: errors.New("spicedb transient error"),
+	}
+
+	err := ensureEndpointTuples(context.Background(), checker)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// No writes — fail-closed on read error
+	if len(checker.writtenUpdates) != 0 {
+		t.Errorf("expected 0 writes on read error (fail-closed), got %d", len(checker.writtenUpdates))
+	}
+}
+
+func TestEnsureToolTuples_PreExistingSkips(t *testing.T) {
+	checker := &mockCheckerForBootstrap{
+		existingRelations: []rebac.Relationship{
+			{ResourceType: "tool", Relation: "user_access", SubjectType: "user", SubjectID: "specific-user"},
+		},
+	}
+
+	err := ensureToolTuples(context.Background(), checker, []string{"weather_lookup"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// No writes — existing tuples preserved
+	if len(checker.writtenUpdates) != 0 {
+		t.Errorf("expected 0 writes when tuples pre-exist, got %d", len(checker.writtenUpdates))
+	}
+}
+
+func TestEnsureToolTuples_ReadErrorSkips(t *testing.T) {
+	checker := &mockCheckerForBootstrap{
+		readRelationshipsErr: errors.New("spicedb transient error"),
+	}
+
+	err := ensureToolTuples(context.Background(), checker, []string{"weather_lookup"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// No writes — fail-closed on read error
+	if len(checker.writtenUpdates) != 0 {
+		t.Errorf("expected 0 writes on read error (fail-closed), got %d", len(checker.writtenUpdates))
 	}
 }

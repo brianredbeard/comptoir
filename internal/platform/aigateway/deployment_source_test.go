@@ -16,14 +16,15 @@ func TestDBDeploymentSource_ListCandidates_HappyPath(t *testing.T) {
 	defer mock.Close()
 
 	depID := uuid.New()
+	providerID := uuid.New()
 	rows := pgxmock.NewRows([]string{
 		"id", "model_id", "display_name", "is_enabled",
 		"cost_per_input_token", "cost_per_output_token", "supports_tools",
-		"name", "type",
+		"provider_id", "name", "type",
 	}).AddRow(
 		depID, "gpt-4o", "GPT-4o", true,
 		float64Ptr(0.00001), float64Ptr(0.00003), true,
-		"openai", "openai",
+		providerID, "openai", "openai",
 	)
 
 	mock.ExpectQuery("SELECT pm.id").
@@ -67,14 +68,15 @@ func TestDBDeploymentSource_GeminiModelID(t *testing.T) {
 	defer mock.Close()
 
 	depID := uuid.New()
+	providerID := uuid.New()
 	rows := pgxmock.NewRows([]string{
 		"id", "model_id", "display_name", "is_enabled",
 		"cost_per_input_token", "cost_per_output_token", "supports_tools",
-		"name", "type",
+		"provider_id", "name", "type",
 	}).AddRow(
 		depID, "models/gemini-2.5-flash", "Gemini 2.5 Flash", true,
 		(*float64)(nil), (*float64)(nil), false,
-		"gemini", "gemini",
+		providerID, "gemini", "gemini",
 	)
 
 	// Key assertion: model_id with internal slash is passed correctly
@@ -112,7 +114,7 @@ func TestDBDeploymentSource_NoResults(t *testing.T) {
 	rows := pgxmock.NewRows([]string{
 		"id", "model_id", "display_name", "is_enabled",
 		"cost_per_input_token", "cost_per_output_token", "supports_tools",
-		"name", "type",
+		"provider_id", "name", "type",
 	})
 
 	mock.ExpectQuery("SELECT pm.id").
