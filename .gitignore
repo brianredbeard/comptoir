@@ -45,6 +45,7 @@ chatplatform.log
 
 # Uploads
 data/uploads/
+data/responses.jsonl
 web/coverage/
 .worktrees/
 .provider_key

@@ -16,6 +16,7 @@ import (
 	"github.com/go-chi/cors"
 	"github.com/google/uuid"
 	"github.com/joho/godotenv"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/redhat/chatplatform/internal/admin"
 	"github.com/redhat/chatplatform/internal/agents"
@@ -39,8 +40,10 @@ import (
 	"github.com/redhat/chatplatform/internal/platform/runtime"
 	"github.com/redhat/chatplatform/internal/platform/vault"
 	"github.com/redhat/chatplatform/pkg/aigateway/policy"
+	oaiproto "github.com/redhat/chatplatform/pkg/aigateway/protocol/openai"
 	gwRouter "github.com/redhat/chatplatform/pkg/aigateway/router"
 	gwRuntime "github.com/redhat/chatplatform/pkg/aigateway/runtime"
+	"github.com/redhat/chatplatform/pkg/aigateway/telemetry"
 	"github.com/redhat/chatplatform/internal/prompts"
 	appRebac "github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/internal/saved"
@@ -139,7 +142,8 @@ func run(logger *slog.Logger) error {
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   []string{"http://localhost:3000", "http://127.0.0.1:3000"},
 		AllowedMethods:   []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
-		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-Request-ID"},
+		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-Request-ID", "X-Chargeback-Tags"},
+		ExposedHeaders:   []string{"X-Gateway-Version", "X-Gateway-Provider", "X-Gateway-Deployment", "X-Gateway-Model", "X-Gateway-Retry-Count", "X-Gateway-Fallback", "X-Gateway-Degraded"}, // Phase 8B
 		AllowCredentials: true,
 		MaxAge:           300,
 	}))
@@ -385,7 +389,7 @@ func run(logger *slog.Logger) error {
 
 		// Bootstrap gateway resource tuples (model, provider, model_deployment) for ReBAC authorization
 		if rt.AuthzChecker != nil && rt.DB.Pool != nil {
-			if err := aigateway.EnsureGatewayTuples(ctx, rt.AuthzChecker, rt.DB.Pool.Pool); err != nil {
+			if err := aigateway.EnsureGatewayTuples(ctx, rt.AuthzChecker, rt.DB.Pool.Pool, cfg.KnownTools); err != nil {
 				slog.Error("failed to bootstrap gateway tuples — ReBAC authorization will fail or fail-open", "error", err)
 			}
 		}
@@ -396,11 +400,15 @@ func run(logger *slog.Logger) error {
 			r.Use(openaicompat.OpenAIErrorRewriterMiddleware)
 			r.Use(authMiddleware)
 			if rt.DB.Pool != nil {
+				// Phase 8: Read multi-scope budget feature flag (default: OFF)
+				multiScopeBudgetEnabled := os.Getenv("BUDGET_MULTI_SCOPE_ENABLED") == "true"
+
 				// Create runtime adapters
 				var modelRouter gwRuntime.Router
 				var gwBudgetChecker gwRuntime.BudgetChecker
 				var gwUsageRecorder gwRuntime.UsageRecorder
 				var gwCatalog gwRuntime.Catalog
+				var healthTracker *gwRouter.HealthTracker
 				if providerRegistry != nil && rt.DB.Pool != nil {
 					deploymentSource := aigateway.NewDBDeploymentSource(rt.DB.Pool.Pool)
 					executorFactory := aigateway.NewRegistryExecutorFactory(providerRegistry)
@@ -408,47 +416,147 @@ func run(logger *slog.Logger) error {
 					if rt.AuthzChecker != nil {
 						authFilter = aigateway.NewReBACSAuthFilter(rt.AuthzChecker, false)
 					}
-					modelRouter = gwRouter.New(
+					// Create health tracker for operational routing
+					healthTracker = gwRouter.NewHealthTracker(gwRouter.HealthConfig{
+						DegradedThreshold:  2,
+						UnhealthyThreshold: 5,
+						CooldownDuration:   30 * time.Second,
+						RecoveryThreshold:  2,
+					})
+					healthFilter := gwRouter.NewHealthFilter(healthTracker, true)
+
+					// Collect router options
+					routerOpts := []gwRouter.Option{
 						gwRouter.WithDeploymentSource(deploymentSource),
 						gwRouter.WithAuthorizationFilter(authFilter),
 						gwRouter.WithExecutorFactory(executorFactory),
-					)
+						gwRouter.WithHealthTracker(healthTracker),
+						gwRouter.WithFilters(healthFilter),
+						gwRouter.WithPreferenceResolver(gwRouter.NewStaticPreferenceResolver(gwRouter.PreferHealthFirst)),
+					}
+
+					// Phase 8: Add budget lookup for provider/deployment budget filtering (when enabled)
+					if multiScopeBudgetEnabled && usageStore != nil {
+						budgetLookup := aigateway.NewBudgetLookupAdapter(usageStore)
+						routerOpts = append(routerOpts, gwRouter.WithBudgetLookup(budgetLookup))
+					}
+
+					modelRouter = gwRouter.New(routerOpts...)
 				}
-				if usageStore != nil {
-					adapter := aigateway.NewUsageAdapter(usageStore)
+				// UsageAdapter is already set above in router construction block
+				// This fallback handles cases where router construction is skipped
+				if usageStore != nil && gwBudgetChecker == nil {
+					adapter := aigateway.NewUsageAdapterWithOptions(
+						usageStore,
+						aigateway.WithMultiScopeBudgets(multiScopeBudgetEnabled),
+					)
 					gwBudgetChecker = adapter
 					gwUsageRecorder = adapter
 				}
-				if modelLister != nil {
-					gwCatalog = aigateway.NewCatalogAdapter(modelLister)
+				// Catalog adapter queries DB directly (pool-based)
+				gwCatalog = aigateway.NewCatalogAdapter(rt.DB.Pool.Pool)
+
+				// Build model resolver from catalog (optional — fallback to SplitModelID if unavailable)
+				var resolverMgr gwRuntime.ModelResolver
+				catalogAdapter := gwCatalog.(*aigateway.CatalogAdapter)
+				resolverMgr, err := aigateway.NewResolverManager(ctx, catalogAdapter)
+				if err != nil {
+					slog.Warn("resolver initialization failed — using SplitModelID fallback", "error", err)
+					resolverMgr = nil
+				} else {
+					// Start periodic resolver refresh (60s interval)
+					go func() {
+						ticker := time.NewTicker(60 * time.Second)
+						defer ticker.Stop()
+						for range ticker.C {
+							if err := resolverMgr.(*aigateway.ResolverManager).Refresh(ctx); err != nil {
+								slog.Warn("resolver refresh failed", "error", err)
+							}
+						}
+					}()
 				}
 
 				// Create policy pipeline with ReBAC stages
 				var gwPolicy policy.Evaluator
 				if rt.AuthzChecker != nil {
+					// Parse enforcement modes from config
+					workspaceMode := aigateway.ParseEnforcementMode(cfg.WorkspaceEnforcementMode)
+					toolMode := aigateway.ParseEnforcementMode(cfg.ToolEnforcementMode)
+
+					// Full 7-stage pipeline — all stages always wired
+					// Stages with rollout modes (workspace, tool) default to log
 					gwPolicy = policy.NewPipeline(
 						policy.WithPreflightStages(
-							aigateway.NewWorkspaceInvokeStage(rt.AuthzChecker),
+							aigateway.NewGatewayEntryStage(rt.AuthzChecker),
+							aigateway.NewWorkspaceInvokeStageWithMode(rt.AuthzChecker, workspaceMode),
+							aigateway.NewBudgetAuthzStageWithMultiScope(rt.AuthzChecker, multiScopeBudgetEnabled),
 							aigateway.NewModelUseStage(rt.AuthzChecker),
+							aigateway.NewToolUseStageWithMode(rt.AuthzChecker, toolMode),
 						),
 						policy.WithPostRouteStages(
 							aigateway.NewProviderUseStage(rt.AuthzChecker),
+							aigateway.NewDeploymentUseStage(rt.AuthzChecker), // Post-route audit/deny. Coexists with ReBACSAuthFilter (routing-time candidate pruning).
 						),
 					)
 				} else {
 					slog.Warn("SpiceDB not available — gateway policy evaluation disabled")
 				}
 
+				// Read-only endpoint policy — only GatewayEntryStage (no model/tool/budget context for catalog queries)
+				var gwReadOnlyPolicy policy.Evaluator
+				if rt.AuthzChecker != nil {
+					gwReadOnlyPolicy = policy.NewPipeline(
+						policy.WithPreflightStages(
+							aigateway.NewGatewayEntryStage(rt.AuthzChecker),
+						),
+					)
+				}
+
+				// Phase 8B: Create telemetry adapter for routing metadata
+				gatewayMetrics := telemetry.NewMetrics(prometheus.DefaultRegisterer)
+				telemetryAdapter := aigateway.NewTelemetryAdapter(gatewayMetrics, logger)
+
+				// Read feature flag for gateway headers (default: OFF)
+				headersEnabled := os.Getenv("GATEWAY_HEADERS_ENABLED") == "true"
+
 				// Create gateway runtime
-				gatewayRuntime := gwRuntime.New(
+				runtimeOpts := []gwRuntime.Option{
 					gwRuntime.WithRouter(modelRouter),
+					gwRuntime.WithResolver(resolverMgr),
 					gwRuntime.WithBudgetChecker(gwBudgetChecker),
 					gwRuntime.WithUsageRecorder(gwUsageRecorder),
 					gwRuntime.WithCatalog(gwCatalog),
 					gwRuntime.WithPolicy(gwPolicy),
-				)
+					gwRuntime.WithTelemetryRecorder(telemetryAdapter), // Phase 8B
+				}
+				// Wire health tracker as HealthReporter if router has one
+				if healthTracker != nil {
+					runtimeOpts = append(runtimeOpts, gwRuntime.WithHealthReporter(healthTracker))
+				}
+				gatewayRuntime := gwRuntime.New(runtimeOpts...)
 
-				openaiHandler := openaicompat.NewHandler(gatewayRuntime)
+				// Create response store for conversation chaining
+				responseStore, err := oaiproto.NewJSONLResponseStore("data/responses.jsonl", 24*time.Hour)
+				if err != nil {
+					slog.Error("failed to create response store", "error", err)
+					slog.Warn("responses endpoint conversation chaining will be disabled")
+					// Continue without store — basic responses work, chaining returns 400
+					openaiHandler := openaicompat.NewHandler(gatewayRuntime,
+						openaicompat.WithGatewayPolicy(gwReadOnlyPolicy),
+						openaicompat.WithGatewayHeaders(headersEnabled)) // Phase 8B
+					openaiHandler.RegisterRoutes(r)
+				} else {
+					openaiHandler := openaicompat.NewHandler(gatewayRuntime,
+						openaicompat.WithResponseStore(responseStore),
+						openaicompat.WithGatewayPolicy(gwReadOnlyPolicy),
+						openaicompat.WithGatewayHeaders(headersEnabled)) // Phase 8B
+					openaiHandler.RegisterRoutes(r)
+				}
+			} else {
+				// LOCAL mode: Postgres not available
+				// Register routes but without router — causes Execute to return ErrNotConfigured (503)
+				slog.Info("Registering OpenAI endpoints in LOCAL mode (will return 503)")
+				openaiHandler := openaicompat.NewHandler(gwRuntime.New())
 				openaiHandler.RegisterRoutes(r)
 			}
 		})
@@ -541,7 +649,13 @@ func run(logger *slog.Logger) error {
 					configStore := admin.NewConfigStore(rt.DB.Pool.Pool)
 					wizardHandler := admin.NewWizardHandler(providerRegistry)
 					adminHandler := admin.NewHandler(providerStore, modelStore, adminUserStore, auditStoreGlobal, configStore, wizardHandler, vaultClient)
-					usageHandler := usage.NewHandler(usageStore)
+					// Phase 8: Wire usage handler with ReBAC checker for scoped budget tuple seeding
+					var usageHandler *usage.Handler
+					if rt.AuthzChecker != nil {
+						usageHandler = usage.NewHandlerWithChecker(usageStore, rt.AuthzChecker)
+					} else {
+						usageHandler = usage.NewHandler(usageStore)
+					}
 
 					adminHandler.RegisterRoutes(r)
 

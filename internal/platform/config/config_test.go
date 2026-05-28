@@ -152,3 +152,88 @@ func TestExternalURL(t *testing.T) {
 		assert.Equal(t, "", cfg.ExternalURL)
 	})
 }
+
+func TestWorkspaceEnforcementMode(t *testing.T) {
+	t.Run("defaults to log", func(t *testing.T) {
+		os.Clearenv()
+
+		cfg, err := Load()
+		require.NoError(t, err)
+		assert.Equal(t, "log", cfg.WorkspaceEnforcementMode)
+	})
+
+	t.Run("loads log from env", func(t *testing.T) {
+		os.Setenv("CHATPLATFORM_WORKSPACE_ENFORCEMENT", "log")
+		defer os.Unsetenv("CHATPLATFORM_WORKSPACE_ENFORCEMENT")
+
+		cfg, err := Load()
+		require.NoError(t, err)
+		assert.Equal(t, "log", cfg.WorkspaceEnforcementMode)
+	})
+
+	t.Run("loads warn from env", func(t *testing.T) {
+		os.Setenv("CHATPLATFORM_WORKSPACE_ENFORCEMENT", "warn")
+		defer os.Unsetenv("CHATPLATFORM_WORKSPACE_ENFORCEMENT")
+
+		cfg, err := Load()
+		require.NoError(t, err)
+		assert.Equal(t, "warn", cfg.WorkspaceEnforcementMode)
+	})
+
+	t.Run("loads enforce from env", func(t *testing.T) {
+		os.Setenv("CHATPLATFORM_WORKSPACE_ENFORCEMENT", "enforce")
+		defer os.Unsetenv("CHATPLATFORM_WORKSPACE_ENFORCEMENT")
+
+		cfg, err := Load()
+		require.NoError(t, err)
+		assert.Equal(t, "enforce", cfg.WorkspaceEnforcementMode)
+	})
+
+	t.Run("rejects invalid mode", func(t *testing.T) {
+		os.Setenv("CHATPLATFORM_WORKSPACE_ENFORCEMENT", "invalid")
+		defer os.Unsetenv("CHATPLATFORM_WORKSPACE_ENFORCEMENT")
+
+		_, err := Load()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "invalid workspace enforcement mode")
+		assert.Contains(t, err.Error(), "invalid")
+	})
+}
+
+func TestToolEnforcementMode(t *testing.T) {
+	t.Run("defaults to log", func(t *testing.T) {
+		os.Clearenv()
+
+		cfg, err := Load()
+		require.NoError(t, err)
+		assert.Equal(t, "log", cfg.ToolEnforcementMode)
+	})
+
+	t.Run("rejects invalid mode", func(t *testing.T) {
+		os.Setenv("CHATPLATFORM_TOOL_ENFORCEMENT", "invalid")
+		defer os.Unsetenv("CHATPLATFORM_TOOL_ENFORCEMENT")
+
+		_, err := Load()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "invalid tool enforcement mode")
+	})
+}
+
+func TestKnownTools(t *testing.T) {
+	t.Run("defaults to empty", func(t *testing.T) {
+		os.Clearenv()
+
+		cfg, err := Load()
+		require.NoError(t, err)
+		assert.Empty(t, cfg.KnownTools)
+	})
+
+	t.Run("parses comma-separated", func(t *testing.T) {
+		os.Setenv("CHATPLATFORM_KNOWN_TOOLS", "weather_lookup,calculator,search")
+		defer os.Unsetenv("CHATPLATFORM_KNOWN_TOOLS")
+
+		cfg, err := Load()
+		require.NoError(t, err)
+		assert.Equal(t, []string{"weather_lookup", "calculator", "search"}, cfg.KnownTools)
+	})
+}

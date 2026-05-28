@@ -19,8 +19,11 @@ type Config struct {
 	OTLP        OTLPConfig
 	RAG         RAGConfig
 	Upload          UploadConfig
-	ListenAddr      string
-	MCPAllowedHosts []string // hostnames allowed to bypass SSRF check for MCP proxying
+	ListenAddr              string
+	MCPAllowedHosts          []string // hostnames allowed to bypass SSRF check for MCP proxying
+	WorkspaceEnforcementMode string   // log, warn, or enforce (default: log)
+	ToolEnforcementMode      string   // log, warn, or enforce (default: log)
+	KnownTools               []string // tool function names with SpiceDB identity (seeded at bootstrap)
 }
 
 // ProvidersConfig defines runtime provider selections
@@ -142,8 +145,19 @@ func Load() (*Config, error) {
 		Upload: UploadConfig{
 			Dir: getEnvOrDefault("CHATPLATFORM_UPLOAD_DIR", "data/uploads/"),
 		},
-		ListenAddr:      getEnvOrDefault("CHATPLATFORM_LISTEN_ADDR", ":8080"),
-		MCPAllowedHosts: parseCommaSeparated(os.Getenv("CHATPLATFORM_MCP_ALLOWED_HOSTS")),
+		ListenAddr:              getEnvOrDefault("CHATPLATFORM_LISTEN_ADDR", ":8080"),
+		MCPAllowedHosts:         parseCommaSeparated(os.Getenv("CHATPLATFORM_MCP_ALLOWED_HOSTS")),
+		WorkspaceEnforcementMode: getEnvOrDefault("CHATPLATFORM_WORKSPACE_ENFORCEMENT", "log"),
+		ToolEnforcementMode:      getEnvOrDefault("CHATPLATFORM_TOOL_ENFORCEMENT", "log"),
+		KnownTools:               parseCommaSeparated(os.Getenv("CHATPLATFORM_KNOWN_TOOLS")),
+	}
+
+	// Validate enforcement modes
+	if err := validateWorkspaceEnforcement(cfg.WorkspaceEnforcementMode); err != nil {
+		return nil, err
+	}
+	if err := validateEnforcementMode(cfg.ToolEnforcementMode, "tool"); err != nil {
+		return nil, err
 	}
 
 	return cfg, nil
@@ -199,4 +213,17 @@ func parseCommaSeparated(s string) []string {
 		}
 	}
 	return result
+}
+
+func validateWorkspaceEnforcement(mode string) error {
+	return validateEnforcementMode(mode, "workspace")
+}
+
+func validateEnforcementMode(mode, name string) error {
+	switch mode {
+	case "log", "warn", "enforce":
+		return nil
+	default:
+		return fmt.Errorf("invalid %s enforcement mode %q: must be log, warn, or enforce", name, mode)
+	}
 }
