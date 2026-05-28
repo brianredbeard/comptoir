@@ -20,6 +20,103 @@ import (
 	oaiproto "github.com/redhat/chatplatform/pkg/aigateway/protocol/openai"
 )
 
+func TestExtractPrincipal(t *testing.T) {
+	userID := uuid.New()
+
+	t.Run("extracts user principal", func(t *testing.T) {
+		req := httptest.NewRequest("POST", "/test", nil)
+		ctx := auth.WithPrincipal(req.Context(), &auth.PrincipalContext{
+			UserID:        &userID,
+			PrincipalType: auth.PrincipalUser,
+			AuthMethod:    auth.AuthMethodSession,
+			Scopes:        []string{"chat:write"},
+		})
+		req = req.WithContext(ctx)
+
+		principal, workspaceID, err := extractPrincipal(req)
+		if err != nil {
+			t.Fatalf("extractPrincipal: %v", err)
+		}
+
+		if principal.ID != userID {
+			t.Errorf("Principal ID: got %s, want %s", principal.ID, userID)
+		}
+		if principal.SubjectType != core.SubjectTypeUser {
+			t.Errorf("SubjectType: got %v, want user", principal.SubjectType)
+		}
+		if principal.AuthMethod != core.AuthMethodSession {
+			t.Errorf("AuthMethod: got %v, want session", principal.AuthMethod)
+		}
+		if len(principal.Scopes) != 1 || principal.Scopes[0] != "chat:write" {
+			t.Errorf("Scopes: got %v, want [chat:write]", principal.Scopes)
+		}
+		if workspaceID != nil {
+			t.Errorf("WorkspaceID: got %v, want nil", workspaceID)
+		}
+	})
+
+	t.Run("extracts workspace ID from header", func(t *testing.T) {
+		wsID := uuid.New()
+		req := httptest.NewRequest("POST", "/test", nil)
+		req.Header.Set("X-Workspace-ID", wsID.String())
+		ctx := auth.WithPrincipal(req.Context(), &auth.PrincipalContext{
+			UserID:        &userID,
+			PrincipalType: auth.PrincipalUser,
+			AuthMethod:    auth.AuthMethodSession,
+		})
+		req = req.WithContext(ctx)
+
+		_, workspaceID, err := extractPrincipal(req)
+		if err != nil {
+			t.Fatalf("extractPrincipal: %v", err)
+		}
+
+		if workspaceID == nil {
+			t.Fatal("WorkspaceID: got nil, want UUID")
+		}
+		if *workspaceID != wsID {
+			t.Errorf("WorkspaceID: got %s, want %s", *workspaceID, wsID)
+		}
+	})
+
+	t.Run("returns error for invalid workspace ID", func(t *testing.T) {
+		req := httptest.NewRequest("POST", "/test", nil)
+		req.Header.Set("X-Workspace-ID", "not-a-uuid")
+		ctx := auth.WithPrincipal(req.Context(), &auth.PrincipalContext{
+			UserID:        &userID,
+			PrincipalType: auth.PrincipalUser,
+		})
+		req = req.WithContext(ctx)
+
+		_, _, err := extractPrincipal(req)
+		if err == nil {
+			t.Fatal("expected error for invalid workspace ID, got nil")
+		}
+	})
+
+	t.Run("returns error when no principal in context", func(t *testing.T) {
+		req := httptest.NewRequest("POST", "/test", nil)
+
+		_, _, err := extractPrincipal(req)
+		if err == nil {
+			t.Fatal("expected error for missing principal, got nil")
+		}
+	})
+
+	t.Run("returns error when principal has no ID", func(t *testing.T) {
+		req := httptest.NewRequest("POST", "/test", nil)
+		ctx := auth.WithPrincipal(req.Context(), &auth.PrincipalContext{
+			PrincipalType: auth.PrincipalUser,
+		})
+		req = req.WithContext(ctx)
+
+		_, _, err := extractPrincipal(req)
+		if err == nil {
+			t.Fatal("expected error for principal with no ID, got nil")
+		}
+	})
+}
+
 // Mock runtime interfaces for handler tests
 
 type mockRouter struct {
@@ -27,8 +124,14 @@ type mockRouter struct {
 	err      error
 }
 
-func (m *mockRouter) Route(_ context.Context, _ *core.RouteRequest) (*runtime.RouteDecision, error) {
-	return m.decision, m.err
+func (m *mockRouter) Route(_ context.Context, _ *core.RouteRequest) (*runtime.RoutePlan, error) {
+	if m.err != nil {
+		return nil, m.err
+	}
+	return &runtime.RoutePlan{
+		Primary:     *m.decision,
+		RetryPolicy: runtime.NoRetryPolicy(),
+	}, nil
 }
 
 type mockExecutor struct {
@@ -73,13 +176,23 @@ func (m *mockBudgetChecker) CheckBudget(_ context.Context, _ core.Principal) (co
 	return m.budget, m.budgetErr
 }
 
+func (m *mockBudgetChecker) CheckBudgetMulti(_ context.Context, _ core.Principal, _ core.GatewayContext) (core.BudgetResult, error) {
+	return m.budget, m.budgetErr
+}
+
 type mockCatalog struct {
-	models []core.ModelInfo
-	err    error
+	models      []core.ModelInfo
+	err         error
+	modelDetail *core.ModelDetail
+	getModelErr error
 }
 
 func (m *mockCatalog) ListModels(_ context.Context) ([]core.ModelInfo, error) {
 	return m.models, m.err
+}
+
+func (m *mockCatalog) GetModel(_ context.Context, _ string) (*core.ModelDetail, error) {
+	return m.modelDetail, m.getModelErr
 }
 
 type mockPolicyEvaluator struct {
@@ -997,5 +1110,276 @@ func TestHandleChatCompletions_PolicyDenialReturns403(t *testing.T) {
 
 	if w.Code != http.StatusForbidden {
 		t.Errorf("expected 403 for policy denial, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+// Test: HandleGetModel returns model detail for valid model
+func TestHandleGetModel_Success(t *testing.T) {
+	catalog := &mockCatalog{
+		modelDetail: &core.ModelDetail{
+			ID:           "gemini/models/gemini-2.5-flash",
+			Name:         "Gemini 2.5 Flash",
+			Provider:     "gemini",
+			ProviderType: "gemini",
+			Capabilities: core.Capabilities{
+				SupportsTools:    true,
+				MaxContextTokens: 1000000,
+			},
+			CreatedAt: 1234567890,
+		},
+	}
+
+	rt := runtime.New(runtime.WithCatalog(catalog))
+	h := NewHandler(rt)
+
+	// Create router with real route path (under /openai/v1)
+	r := chi.NewRouter()
+	r.Route("/openai/v1", func(r chi.Router) {
+		r.Get("/models/*", h.HandleGetModel)
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/openai/v1/models/gemini/models/gemini-2.5-flash", nil)
+	userID := uuid.New()
+	principal := &auth.PrincipalContext{
+		PrincipalType: auth.PrincipalUser,
+		PrincipalID:   userID.String(),
+		UserID:        &userID,
+		AuthMethod:    auth.AuthMethodSession,
+	}
+	req = req.WithContext(auth.WithPrincipal(req.Context(), principal))
+	w := httptest.NewRecorder()
+
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var resp oaiproto.ModelDetailResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("failed to parse response: %v", err)
+	}
+
+	if resp.ID != "gemini/models/gemini-2.5-flash" {
+		t.Errorf("expected gemini/models/gemini-2.5-flash, got %q", resp.ID)
+	}
+	if resp.Object != "model" {
+		t.Errorf("expected object=model, got %q", resp.Object)
+	}
+	if resp.OwnedBy != "gemini" {
+		t.Errorf("expected owned_by=gemini, got %q", resp.OwnedBy)
+	}
+	if !resp.Capabilities.SupportsTools {
+		t.Error("expected SupportsTools=true")
+	}
+	if resp.Capabilities.MaxContextTokens != 1000000 {
+		t.Errorf("expected 1000000, got %d", resp.Capabilities.MaxContextTokens)
+	}
+}
+
+// Test: HandleGetModel returns 404 for nonexistent model
+func TestHandleGetModel_NotFound(t *testing.T) {
+	catalog := &mockCatalog{
+		getModelErr: core.ErrModelNotFound,
+	}
+
+	rt := runtime.New(runtime.WithCatalog(catalog))
+	h := NewHandler(rt)
+
+	r := chi.NewRouter()
+	r.Route("/openai/v1", func(r chi.Router) {
+		r.Get("/models/*", h.HandleGetModel)
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/openai/v1/models/nonexistent/model", nil)
+	userID := uuid.New()
+	principal := &auth.PrincipalContext{
+		PrincipalType: auth.PrincipalUser,
+		PrincipalID:   userID.String(),
+		UserID:        &userID,
+		AuthMethod:    auth.AuthMethodSession,
+	}
+	req = req.WithContext(auth.WithPrincipal(req.Context(), principal))
+	w := httptest.NewRecorder()
+
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusNotFound {
+		t.Errorf("expected 404, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var errResp oaiproto.Error
+	if err := json.Unmarshal(w.Body.Bytes(), &errResp); err != nil {
+		t.Fatalf("failed to parse error response: %v", err)
+	}
+
+	if !strings.Contains(errResp.Error.Message, "not found") {
+		t.Errorf("expected 'not found' in error message, got %q", errResp.Error.Message)
+	}
+}
+
+// Test: HandleGetModel returns 400 for empty model ID
+func TestHandleGetModel_EmptyID(t *testing.T) {
+	rt := runtime.New(runtime.WithCatalog(&mockCatalog{}))
+	h := NewHandler(rt)
+
+	r := chi.NewRouter()
+	r.Route("/openai/v1", func(r chi.Router) {
+		r.Get("/models/*", h.HandleGetModel)
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/openai/v1/models/", nil)
+	userID := uuid.New()
+	principal := &auth.PrincipalContext{
+		PrincipalType: auth.PrincipalUser,
+		PrincipalID:   userID.String(),
+		UserID:        &userID,
+		AuthMethod:    auth.AuthMethodSession,
+	}
+	req = req.WithContext(auth.WithPrincipal(req.Context(), principal))
+	w := httptest.NewRecorder()
+
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("expected 400 for empty ID, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+// Test: HandleGetModel handles model IDs with slashes correctly
+func TestHandleGetModel_SlashInModelID(t *testing.T) {
+	catalog := &mockCatalog{
+		modelDetail: &core.ModelDetail{
+			ID:           "gemini/models/gemini-2.5-flash",
+			Name:         "Gemini 2.5 Flash",
+			Provider:     "gemini",
+			ProviderType: "gemini",
+			Capabilities: core.Capabilities{
+				SupportsTools:    false,
+				MaxContextTokens: 1000000,
+			},
+			CreatedAt: 0,
+		},
+	}
+
+	rt := runtime.New(runtime.WithCatalog(catalog))
+	h := NewHandler(rt)
+
+	r := chi.NewRouter()
+	r.Route("/openai/v1", func(r chi.Router) {
+		r.Get("/models/*", h.HandleGetModel)
+	})
+
+	// URL contains full OpenAI v1 path with model ID containing internal slashes
+	req := httptest.NewRequest(http.MethodGet, "/openai/v1/models/gemini/models/gemini-2.5-flash", nil)
+	userID := uuid.New()
+	principal := &auth.PrincipalContext{
+		PrincipalType: auth.PrincipalUser,
+		PrincipalID:   userID.String(),
+		UserID:        &userID,
+		AuthMethod:    auth.AuthMethodSession,
+	}
+	req = req.WithContext(auth.WithPrincipal(req.Context(), principal))
+	w := httptest.NewRecorder()
+
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var resp oaiproto.ModelDetailResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("failed to parse response: %v", err)
+	}
+
+	if resp.ID != "gemini/models/gemini-2.5-flash" {
+		t.Errorf("expected full model ID with slashes, got %q", resp.ID)
+	}
+}
+
+func TestHandleListModels_PolicyDenied(t *testing.T) {
+	catalog := &mockCatalog{
+		models: []core.ModelInfo{
+			{ID: "test/model", Name: "Test", Provider: "test"},
+		},
+	}
+	rt := newTestRuntime(nil, nil, catalog)
+
+	// Policy evaluator that denies preflight
+	denyPolicy := &mockPolicyEvaluator{preflightErr: policy.ErrPolicyDenied}
+	h := NewHandler(rt, WithGatewayPolicy(denyPolicy))
+
+	r := chi.NewRouter()
+	h.RegisterRoutes(r)
+
+	req := httptest.NewRequest(http.MethodGet, "/openai/v1/models", nil)
+	req = withUserAndPrincipal(req)
+	w := httptest.NewRecorder()
+
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusForbidden {
+		t.Errorf("expected 403, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestHandleGetModel_PolicyDenied(t *testing.T) {
+	catalog := &mockCatalog{
+		models: []core.ModelInfo{
+			{ID: "test/model", Name: "Test", Provider: "test"},
+		},
+	}
+	rt := newTestRuntime(nil, nil, catalog)
+
+	// Policy evaluator that denies preflight
+	denyPolicy := &mockPolicyEvaluator{preflightErr: policy.ErrPolicyDenied}
+	h := NewHandler(rt, WithGatewayPolicy(denyPolicy))
+
+	r := chi.NewRouter()
+	h.RegisterRoutes(r)
+
+	req := httptest.NewRequest(http.MethodGet, "/openai/v1/models/test/model", nil)
+	req = withUserAndPrincipal(req)
+	w := httptest.NewRecorder()
+
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusForbidden {
+		t.Errorf("expected 403, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestHandleListModels_PolicyCapturesEndpointID(t *testing.T) {
+	catalog := &mockCatalog{
+		models: []core.ModelInfo{
+			{ID: "test/model", Name: "Test", Provider: "test"},
+		},
+	}
+	rt := newTestRuntime(nil, nil, catalog)
+
+	capturedReq := &policy.Request{}
+	allowPolicy := &mockPolicyEvaluator{capturedReq: capturedReq}
+	h := NewHandler(rt, WithGatewayPolicy(allowPolicy))
+
+	r := chi.NewRouter()
+	h.RegisterRoutes(r)
+
+	req := httptest.NewRequest(http.MethodGet, "/openai/v1/models", nil)
+	req = withUserAndPrincipal(req)
+	w := httptest.NewRecorder()
+
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// Verify endpoint ID is EndpointModelList
+	if capturedReq.GatewayContext.EndpointID == nil {
+		t.Fatal("expected non-nil EndpointID in policy request")
+	}
+	if *capturedReq.GatewayContext.EndpointID != EndpointModelList {
+		t.Errorf("expected EndpointModelList %s, got %s", EndpointModelList, *capturedReq.GatewayContext.EndpointID)
 	}
 }

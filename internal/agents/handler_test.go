@@ -206,6 +206,12 @@ func (m *mockCheckerForbidden) ReadRelationships(ctx context.Context, req rebac.
 	return nil, nil
 }
 
+func (m *mockCheckerForbidden) CheckBulk(ctx context.Context, reqs []rebac.CheckRequest) ([]bool, error) {
+	results := make([]bool, len(reqs))
+	// All checks return false (forbidden)
+	return results, nil
+}
+
 type mockStoreError struct {
 	mockStore
 }
@@ -262,6 +268,18 @@ func (m *mockChecker) WriteRelationships(ctx context.Context, updates []rebac.Re
 }
 func (m *mockChecker) ReadRelationships(ctx context.Context, req rebac.ReadRelationshipsRequest) ([]rebac.Relationship, error) {
 	return []rebac.Relationship{}, nil
+}
+
+func (m *mockChecker) CheckBulk(ctx context.Context, reqs []rebac.CheckRequest) ([]bool, error) {
+	results := make([]bool, len(reqs))
+	for i := range results {
+		if m.checkResult != nil {
+			results[i] = *m.checkResult
+		} else {
+			results[i] = true
+		}
+	}
+	return results, nil
 }
 
 func TestHandler_CreateBlueprint_Unauthenticated(t *testing.T) {

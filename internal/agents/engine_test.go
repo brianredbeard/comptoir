@@ -34,6 +34,10 @@ func (m *mockCheckerEngine) ReadRelationships(ctx context.Context, req rebac.Rea
 	return nil, nil
 }
 
+func (m *mockCheckerEngine) CheckBulk(_ context.Context, _ []rebac.CheckRequest) ([]bool, error) {
+	return nil, nil
+}
+
 func TestEngine_StartStop(t *testing.T) {
 	mock, err := pgxmock.NewPool()
 	require.NoError(t, err)

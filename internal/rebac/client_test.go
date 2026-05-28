@@ -76,3 +76,45 @@ func TestReadRelationships_InvalidEndpoint(t *testing.T) {
 	assert.Error(t, err)
 	assert.Nil(t, relationships)
 }
+
+func TestCheckBulk_ConnectionError(t *testing.T) {
+	// Verifies CheckBulk returns error when SpiceDB is unreachable.
+	// Success path tested via integration tests (requires live SpiceDB).
+	client, err := NewClient("localhost:50051", "test-token", true)
+	require.NoError(t, err)
+	defer client.Close()
+
+	reqs := []CheckRequest{
+		{ResourceType: "model", ResourceID: "gpt-4", Permission: "use", SubjectType: "user", SubjectID: "user-123"},
+		{ResourceType: "model", ResourceID: "claude", Permission: "use", SubjectType: "user", SubjectID: "user-123"},
+	}
+
+	results, err := client.CheckBulk(context.Background(), reqs)
+	require.Error(t, err, "expected connection error when SpiceDB is not running")
+	assert.Nil(t, results)
+}
+
+func TestCheckBulk_EmptyRequestList(t *testing.T) {
+	client, err := NewClient("localhost:50051", "test-token", true)
+	require.NoError(t, err)
+	defer client.Close()
+
+	results, err := client.CheckBulk(context.Background(), []CheckRequest{})
+	require.NoError(t, err)
+	assert.Empty(t, results)
+}
+
+func TestCheckBulk_NilRequestList(t *testing.T) {
+	client, err := NewClient("localhost:50051", "test-token", true)
+	require.NoError(t, err)
+	defer client.Close()
+
+	results, err := client.CheckBulk(context.Background(), nil)
+	require.NoError(t, err)
+	assert.Empty(t, results)
+}
+
+func TestCheckBulk_InterfaceImplementation(t *testing.T) {
+	// Verify CheckBulk is part of Checker interface
+	var _ Checker = (*Client)(nil)
+}

@@ -34,6 +34,7 @@ var (
 // Checker defines the permission checking interface
 type Checker interface {
 	Check(ctx context.Context, req CheckRequest) (bool, error)
+	CheckBulk(ctx context.Context, reqs []CheckRequest) ([]bool, error)
 	LookupResources(ctx context.Context, req LookupRequest) (*LookupResult, error)
 	LookupSubjects(ctx context.Context, req LookupRequest) ([]string, error)
 	WriteRelationships(ctx context.Context, updates []RelationshipUpdate) error
@@ -102,6 +103,76 @@ func (c *Client) Check(ctx context.Context, req CheckRequest) (bool, error) {
 	}
 
 	return allowed, nil
+}
+
+// CheckBulk performs multiple permission checks in a single SpiceDB round-trip.
+// Returns a slice of boolean results corresponding to each request.
+// Returns empty slice for empty or nil request slices (no error).
+func (c *Client) CheckBulk(ctx context.Context, reqs []CheckRequest) ([]bool, error) {
+	if len(reqs) == 0 {
+		return []bool{}, nil
+	}
+
+	// Build bulk request items
+	items := make([]*v1.CheckBulkPermissionsRequestItem, len(reqs))
+	for i, req := range reqs {
+		items[i] = &v1.CheckBulkPermissionsRequestItem{
+			Resource: &v1.ObjectReference{
+				ObjectType: req.ResourceType,
+				ObjectId:   req.ResourceID,
+			},
+			Permission: req.Permission,
+			Subject: &v1.SubjectReference{
+				Object: &v1.ObjectReference{
+					ObjectType: req.SubjectType,
+					ObjectId:   req.SubjectID,
+				},
+			},
+		}
+	}
+
+	start := time.Now()
+	resp, err := c.client.CheckBulkPermissions(ctx, &v1.CheckBulkPermissionsRequest{
+		Consistency: &v1.Consistency{
+			Requirement: &v1.Consistency_FullyConsistent{FullyConsistent: true},
+		},
+		Items: items,
+	})
+
+	duration := time.Since(start).Seconds()
+	checkDuration.Observe(duration)
+
+	if err != nil {
+		checksTotal.WithLabelValues("error").Inc()
+		return nil, fmt.Errorf("bulk check permission: %w", err)
+	}
+
+	// Extract results
+	results := make([]bool, len(resp.Pairs))
+	for i, pair := range resp.Pairs {
+		// Check if this pair has an error
+		if errStatus := pair.GetError(); errStatus != nil {
+			checksTotal.WithLabelValues("error").Inc()
+			return nil, fmt.Errorf("check %d failed: %s", i, errStatus.Message)
+		}
+
+		// Extract permission result
+		item := pair.GetItem()
+		if item == nil {
+			checksTotal.WithLabelValues("error").Inc()
+			return nil, fmt.Errorf("check %d: no result item", i)
+		}
+
+		allowed := item.Permissionship == v1.CheckPermissionResponse_PERMISSIONSHIP_HAS_PERMISSION
+		results[i] = allowed
+		if allowed {
+			checksTotal.WithLabelValues("allowed").Inc()
+		} else {
+			checksTotal.WithLabelValues("denied").Inc()
+		}
+	}
+
+	return results, nil
 }
 
 // LookupResources finds resources accessible to a subject, with server-side pagination

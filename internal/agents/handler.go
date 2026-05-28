@@ -80,13 +80,142 @@ type StoreInterface interface {
 }
 
 type Handler struct {
-	store          StoreInterface
-	checker        rebac.Checker
-	cancelNotifier CancelNotifier // optional, for engine integration
+	store             StoreInterface
+	checker           rebac.Checker
+	cancelNotifier    CancelNotifier // optional, for engine integration
+	agentRebacEnabled bool           // Phase 9: feature flag for agent ReBAC enforcement
 }
 
 func NewHandler(store StoreInterface, checker rebac.Checker) *Handler {
 	return &Handler{store: store, checker: checker}
+}
+
+// WithAgentRebac enables or disables agent ReBAC enforcement.
+func (h *Handler) WithAgentRebac(enabled bool) *Handler {
+	h.agentRebacEnabled = enabled
+	return h
+}
+
+// checkAgentPermission checks a SpiceDB permission on an agent resource.
+// Returns true if allowed (or if agentRebacEnabled is false).
+// On denial or error, writes 403 response and returns false.
+func (h *Handler) checkAgentPermission(w http.ResponseWriter, r *http.Request, resourceID, permission string) bool {
+	if !h.agentRebacEnabled {
+		return true
+	}
+
+	principal := auth.PrincipalFromContext(r.Context())
+	if principal == nil {
+		api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "agent operation not authorized")
+		return false
+	}
+
+	subjectType := "user"
+	subjectID := principal.PrincipalID
+	if principal.PrincipalType == auth.PrincipalServiceAccount {
+		subjectType = "service_account"
+	}
+
+	allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
+		ResourceType: "agent",
+		ResourceID:   resourceID,
+		Permission:   permission,
+		SubjectType:  subjectType,
+		SubjectID:    subjectID,
+	})
+	if err != nil {
+		slog.Error("agent ReBAC check failed", "error", err, "resource", resourceID, "permission", permission)
+		api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "agent operation not authorized")
+		return false
+	}
+	if !allowed {
+		api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "agent operation not authorized")
+		return false
+	}
+	return true
+}
+
+// checkWorkspacePermission checks a workspace-level permission for agent operations.
+func (h *Handler) checkWorkspacePermission(w http.ResponseWriter, r *http.Request, workspaceID, permission string) bool {
+	if !h.agentRebacEnabled {
+		return true
+	}
+
+	principal := auth.PrincipalFromContext(r.Context())
+	if principal == nil {
+		api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "agent operation not authorized")
+		return false
+	}
+
+	subjectType := "user"
+	subjectID := principal.PrincipalID
+	if principal.PrincipalType == auth.PrincipalServiceAccount {
+		subjectType = "service_account"
+	}
+
+	allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
+		ResourceType: "workspace",
+		ResourceID:   workspaceID,
+		Permission:   permission,
+		SubjectType:  subjectType,
+		SubjectID:    subjectID,
+	})
+	if err != nil || !allowed {
+		api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "agent operation not authorized")
+		return false
+	}
+	return true
+}
+
+// writeAgentTuples writes SpiceDB tuples for a new agent resource.
+func (h *Handler) writeAgentTuples(ctx context.Context, resourceID string, workspaceID uuid.UUID) {
+	if !h.agentRebacEnabled || h.checker == nil {
+		return
+	}
+	updates := []rebac.RelationshipUpdate{{
+		Operation:    rebac.RelationshipCreate,
+		ResourceType: "agent",
+		ResourceID:   resourceID,
+		Relation:     "workspace",
+		SubjectType:  "workspace",
+		SubjectID:    workspaceID.String(),
+	}}
+	if err := h.checker.WriteRelationships(ctx, updates); err != nil {
+		slog.Warn("failed to write agent tuples", "resource", resourceID, "error", err)
+	}
+}
+
+// deleteAgentTuples deletes all SpiceDB tuples for an agent resource.
+func (h *Handler) deleteAgentTuples(ctx context.Context, resourceID string) {
+	if !h.agentRebacEnabled || h.checker == nil {
+		return
+	}
+	rels, err := h.checker.ReadRelationships(ctx, rebac.ReadRelationshipsRequest{
+		ResourceType: "agent",
+		ResourceID:   resourceID,
+		Relation:     "",
+	})
+	if err != nil {
+		slog.Warn("failed to read agent tuples for deletion", "resource", resourceID, "error", err)
+		return
+	}
+	if len(rels) == 0 {
+		return
+	}
+	var deletes []rebac.RelationshipUpdate
+	for _, rel := range rels {
+		deletes = append(deletes, rebac.RelationshipUpdate{
+			Operation:    rebac.RelationshipDelete,
+			ResourceType: rel.ResourceType,
+			ResourceID:   rel.ResourceID,
+			Relation:     rel.Relation,
+			SubjectType:  rel.SubjectType,
+			SubjectID:    rel.SubjectID,
+		})
+	}
+	if err := h.checker.WriteRelationships(ctx, deletes); err != nil {
+		slog.Warn("failed to delete agent tuples", "resource", resourceID, "error", err)
+	}
 }
 
 // WithCancelNotifier sets the cancel notifier for engine integration
@@ -163,6 +292,9 @@ func (h *Handler) HandleCreateBlueprint(w http.ResponseWriter, r *http.Request) 
 		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to create blueprint")
 		return
 	}
+
+	// Phase 9: Write agent tuple for new blueprint
+	h.writeAgentTuples(r.Context(), bp.ID.String(), wsID)
 
 	actorType, actorID := auth.ActorInfo(r.Context())
 	audit.LogEvent(r.Context(), actorID, actorType, "agent_blueprint.create", "agent_blueprint", bp.ID.String())
@@ -347,6 +479,9 @@ func (h *Handler) HandleDeleteBlueprint(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
+
+	// Phase 9: Delete agent tuples before DB delete
+	h.deleteAgentTuples(r.Context(), bpID.String())
 
 	if err := h.store.DeleteBlueprint(r.Context(), wsID, bpID); err != nil {
 		slog.Error("delete blueprint failed", "error", err, "blueprint_id", bpID)
@@ -542,6 +677,9 @@ func (h *Handler) HandleCreateInstall(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusBadRequest, "INSTALL_FAILED", err.Error())
 		return
 	}
+
+	// Phase 9: Write agent tuple for new install
+	h.writeAgentTuples(r.Context(), install.ID.String(), wsID)
 
 	actorType, actorID := auth.ActorInfo(r.Context())
 	audit.LogEvent(r.Context(), actorID, actorType, "agent_install.create", "agent_install", install.ID.String())
@@ -747,6 +885,9 @@ func (h *Handler) HandleDeleteInstall(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to delete install")
 		return
 	}
+
+	// Phase 9: Delete agent tuples
+	h.deleteAgentTuples(r.Context(), installID.String())
 
 	actorType, actorID := auth.ActorInfo(r.Context())
 	audit.LogEvent(r.Context(), actorID, actorType, "agent_install.delete", "agent_install", installID.String())
