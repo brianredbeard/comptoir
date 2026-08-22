@@ -285,3 +285,81 @@ internal/platform/aigateway/telemetry_adapter_test.go
 internal/openaicompat/handler_test.go
 internal/openaicompat/integration_test.go
 ```
+
+---
+
+## Addendum — 2026-08-22 re-audit
+
+The original review above is partly stale and one of its "PASS" verdicts was
+wrong. Corrections against the current tree:
+
+### Findings that are now stale
+- **C1 (non-retryable telemetry gap) — RESOLVED.** Both the sync
+  (`runtime.go:332`) and streaming (`runtime.go:707`) non-retryable paths now
+  call `RecordCompletion`. The blocker no longer applies.
+- **S1 (service-account log missing `degraded`) — OBSOLETE.** The
+  service-account-only log path it describes no longer exists; SA usage is
+  persisted to the DB (Phase 8 Task 3), so there is no separate log to enrich.
+- **S2 (JSONB `omitempty` on booleans) — RESOLVED.** `omitempty` was removed
+  from the numeric/boolean route-metadata fields in `internal/usage/store.go`
+  (`fallback_used`, `retry_count`, `degraded` now serialize explicitly).
+
+### Finding the original review got wrong (AC#5 was NOT met)
+- **`degraded` was never persisted.** The review marked Task 8 done and asserted
+  (lines 122, 170) that user JSONB records carry `degraded`. They did not:
+  `core.UsageEvent` had no `Degraded` field, `Runtime.recordUsage` never copied
+  `RouteOutcome.Degraded`, and `UsageAdapter.Record` never set
+  `RouteMetadata.Degraded` — so the column always stored `false`. **Fixed
+  2026-08-22** (field added + both hops wired; runtime hop covered by
+  `TestExecute_DegradedRouteRecordedInUsage`).
+
+### Additional defect found and fixed
+- **Streaming post-route policy denial discarded its outcome** (`_ =` instead of
+  `RecordCompletion`), the streaming twin of C1. **Fixed 2026-08-22**, covered by
+  `TestExecuteStream_PostRoutePolicyDenialRecordsTelemetry`.
+
+### Task 9 (integration tests) — now COMPLETE (2026-08-22)
+When this addendum was first written the 18-case HTTP header matrix did not
+exist (only header unit tests in `headers_test.go`) and several failure-path
+telemetry assertions were missing. That work has since landed:
+
+- **18 HTTP scenarios** in `internal/openaicompat/headers_integration_test.go`:
+  12 success cases (`TestGatewayHeaders_SuccessMatrix/{chat,responses}/{sync,
+  streaming}/{normal,fallback,fallbackDegraded}`) + 6 edge cases
+  (`AllDeploymentsFail`, `AllFilteredOut` + telemetry, `StreamingNoFlusher`,
+  `NilOutcome`, `FlagDisabled`, `FlagEnabled`).
+- **Every terminal routing path** has explicit telemetry assertions in
+  `pkg/aigateway/runtime/runtime_test.go` (counters, not booleans): success,
+  post-route denial, non-retryable, context cancel, all-failed (sync + stream),
+  and all-filtered-out. Plus a sleep-free stream-drain regression test.
+- **Cross-package wiring**: CORS seven-header coverage (`cmd/server`), attempt
+  span events (`telemetry`), telemetry-adapter all-sinks, authorization filter
+  `unauthorized` reason (`router`), and `route_metadata` serialization for user
+  and service-account rows (`internal/usage`).
+
+See `docs/plans/IMPLEMENTATION_PROGRESS_8B.md` "Task 9 status (completed
+2026-08-22)" for the exact test names.
+
+### Additional production bugs found and fixed (2026-08-22)
+- **Streaming fallback never advanced.** `tryStreamWithRetries` returned a
+  `%v`-wrapped error that erased the underlying `ProviderError` from the chain,
+  so the streaming decisions loop classified a retryable failure as
+  non-retryable and returned instead of trying the fallback deployment (the sync
+  path returns the raw error and worked correctly). Fixed to return the raw last
+  error; covered by `TestExecuteStream_FallbackAdvancesOnRetryableError`.
+- **Streaming all-filtered-out discarded telemetry.** `ExecuteStream`'s
+  all-filtered-out branch built a `RouteOutcome` and discarded it via `_ =`
+  instead of calling `RecordCompletion` (a third instance of the same
+  discard-the-outcome pattern as C1 and the post-route-denial gap; the sync
+  `Execute` branch recorded correctly). Fixed; covered by
+  `TestExecuteStream_AllFilteredOut_RecordsTelemetry`. There are now no remaining
+  `_ = ...RouteOutcome` / `_ = ...buildFailureOutcome` discards in `pkg/aigateway`.
+
+### AC#5 reconciliation (service-account wording)
+The original AC#5 verdict referenced enriching a "service-account usage log".
+That log path no longer exists: service-account usage is persisted to
+`token_usage` with `user_id = NULL` (Phase 8 Task 3), and its `route_metadata`
+(including `degraded`) is now covered by
+`internal/usage/route_metadata_test.go:TestRecordWithActor_PersistsRouteMetadata_ServiceAccountNullUser`.
+AC#5 should be read as "service-account usage rows carry route metadata", which
+now holds for both user and service-account principals.
