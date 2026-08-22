@@ -120,8 +120,9 @@ func TestExtractPrincipal(t *testing.T) {
 // Mock runtime interfaces for handler tests
 
 type mockRouter struct {
-	decision *runtime.RouteDecision
-	err      error
+	decision  *runtime.RouteDecision
+	fallbacks []runtime.RouteDecision // optional ordered fallback chain (empty for most tests)
+	err       error
 }
 
 func (m *mockRouter) Route(_ context.Context, _ *core.RouteRequest) (*runtime.RoutePlan, error) {
@@ -130,6 +131,7 @@ func (m *mockRouter) Route(_ context.Context, _ *core.RouteRequest) (*runtime.Ro
 	}
 	return &runtime.RoutePlan{
 		Primary:     *m.decision,
+		Fallbacks:   m.fallbacks,
 		RetryPolicy: runtime.NoRetryPolicy(),
 	}, nil
 }
