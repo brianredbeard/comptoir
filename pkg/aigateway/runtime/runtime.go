@@ -580,7 +580,7 @@ func (rt *Runtime) ExecuteStream(ctx context.Context, principal core.Principal, 
 					SkipReason:   fc.Reason,
 				})
 			}
-			_ = &core.RouteOutcome{
+			outcome := &core.RouteOutcome{
 				PrimaryDeploymentID: "",
 				ActualDeploymentID:  "",
 				ProviderName:        "",
@@ -591,6 +591,9 @@ func (rt *Runtime) ExecuteStream(ctx context.Context, principal core.Principal, 
 				FinalStatus:         "error",
 				TotalLatency:        time.Since(routeStart),
 				Attempts:            allAttempts,
+			}
+			if rt.telemetryRecorder != nil {
+				rt.telemetryRecorder.RecordCompletion(ctx, outcome)
 			}
 		}
 		return nil, fmt.Errorf("route: %w", err)
@@ -633,8 +636,11 @@ func (rt *Runtime) ExecuteStream(ctx context.Context, principal core.Principal, 
 				ToolIDs:        toolIDs,
 			}
 			if err := rt.policy.EvaluatePostRoute(ctx, policyReq, routeInfo); err != nil {
-				// Phase 8B: build RouteOutcome for post-route policy denial
-				_ = rt.buildFailureOutcome(plan, decision, allAttempts, routeStart, i)
+				// Phase 8B: build RouteOutcome and record telemetry for post-route policy denial
+				outcome := rt.buildFailureOutcome(plan, decision, allAttempts, routeStart, i)
+				if rt.telemetryRecorder != nil {
+					rt.telemetryRecorder.RecordCompletion(ctx, outcome)
+				}
 				return nil, fmt.Errorf("post-route policy: %w", err)
 			}
 		}
