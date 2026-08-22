@@ -152,3 +152,36 @@ func TestAuthorizationCandidateFilter_FiltersDeployments(t *testing.T) {
 		t.Errorf("expected 1 candidate, got %d", len(result))
 	}
 }
+
+// Phase 8B Task 9: authorization filter must tag removed candidates with the
+// "unauthorized" reason so the filter trace is actionable.
+func TestAuthorizationCandidateFilter_FilterWithTrace_UnauthorizedReason(t *testing.T) {
+	principal := core.Principal{ID: uuid.New()}
+	deps := testDeployments(3)
+
+	// Only the first deployment is authorized; the other two must be traced.
+	authFilter := &mockAuthFilter{result: deps[:1]}
+	adapter := NewAuthorizationCandidateFilter(authFilter, principal)
+
+	passed, filtered, err := adapter.FilterWithTrace(context.Background(), deps)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(passed) != 1 {
+		t.Errorf("expected 1 passed candidate, got %d", len(passed))
+	}
+	if len(filtered) != 2 {
+		t.Fatalf("expected 2 filtered candidates, got %d", len(filtered))
+	}
+	for _, fc := range filtered {
+		if fc.Reason != "unauthorized" {
+			t.Errorf("Reason = %q, want unauthorized", fc.Reason)
+		}
+		if fc.FilterName != "authorization" {
+			t.Errorf("FilterName = %q, want authorization", fc.FilterName)
+		}
+		if fc.DeploymentID == "" {
+			t.Error("expected filtered candidate to carry a DeploymentID")
+		}
+	}
+}

@@ -164,3 +164,60 @@ func TestLogRouteOutcome_NilSafe(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
 	LogRouteOutcome(logger, nil) // should not panic
 }
+
+// Phase 8B Task 9: per-attempt OTel span events must classify each attempt as
+// skip / failure / success and carry the specific skip reason.
+func TestAddAttemptEvents_EmitsClassifiedEvents(t *testing.T) {
+	sr := tracetest.NewSpanRecorder()
+	tp := trace.NewTracerProvider(trace.WithSpanProcessor(sr))
+	tracer := tp.Tracer("test")
+
+	ctx, span := tracer.Start(context.Background(), "test")
+	outcome := &core.RouteOutcome{
+		ProviderName: "gemini",
+		Attempts: []core.RouteAttempt{
+			{DeploymentID: "d0", ProviderName: "p0", Skipped: true, SkipReason: "unhealthy"},
+			{DeploymentID: "d1", ProviderName: "p1", AttemptNum: 1, ErrorClass: "retryable", ErrorMessage: "boom"},
+			{DeploymentID: "d2", ProviderName: "p2", AttemptNum: 1},
+		},
+	}
+
+	AddAttemptEvents(ctx, outcome)
+	span.End()
+
+	spans := sr.Ended()
+	if len(spans) != 1 {
+		t.Fatalf("expected 1 span, got %d", len(spans))
+	}
+	events := spans[0].Events()
+	if len(events) != 3 {
+		t.Fatalf("expected 3 attempt events, got %d", len(events))
+	}
+
+	byName := map[string]map[string]string{}
+	for _, e := range events {
+		attrs := map[string]string{}
+		for _, a := range e.Attributes {
+			attrs[string(a.Key)] = a.Value.Emit()
+		}
+		byName[e.Name] = attrs
+	}
+
+	skip, ok := byName["aigateway.route.skip"]
+	if !ok {
+		t.Fatal("expected a aigateway.route.skip event")
+	}
+	if skip["skip_reason"] != "unhealthy" {
+		t.Errorf("skip_reason: got %q, want unhealthy", skip["skip_reason"])
+	}
+	if _, ok := byName["aigateway.route.failure"]; !ok {
+		t.Error("expected a aigateway.route.failure event")
+	}
+	if _, ok := byName["aigateway.route.success"]; !ok {
+		t.Error("expected a aigateway.route.success event")
+	}
+}
+
+func TestAddAttemptEvents_NilSafe(t *testing.T) {
+	AddAttemptEvents(context.Background(), nil) // should not panic
+}
