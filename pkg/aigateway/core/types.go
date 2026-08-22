@@ -103,6 +103,7 @@ type UsageEvent struct {
 	DeploymentID        string     // deployment UUID that served the request
 	FallbackUsed        bool       // whether fallback was used
 	RetryCount          int        // total non-skipped attempts - 1
+	Degraded            bool       // whether the serving deployment was in a degraded health state
 	// Phase 8: budget and chargeback (Task 3, Task 5)
 	IntegrationKeyID    *uuid.UUID // integration key ID (nil if not bound to a key) — from GatewayContext
 	ChargebackTags      []string   // supplemental cost attribution tags from X-Chargeback-Tags header — from GatewayContext

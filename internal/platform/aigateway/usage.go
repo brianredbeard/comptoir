@@ -298,6 +298,7 @@ func (a *UsageAdapter) Record(ctx context.Context, principal core.Principal, eve
 			DeploymentID: event.DeploymentID,
 			FallbackUsed: event.FallbackUsed,
 			RetryCount:   event.RetryCount,
+			Degraded:     event.Degraded,
 		}
 	}
 

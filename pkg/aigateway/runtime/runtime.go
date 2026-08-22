@@ -476,6 +476,7 @@ func (rt *Runtime) recordUsage(ctx context.Context, principal core.Principal, wo
 		event.DeploymentID = outcome.ActualDeploymentID
 		event.FallbackUsed = outcome.FallbackUsed
 		event.RetryCount = outcome.RetryCount
+		event.Degraded = outcome.Degraded
 	}
 	// Phase 8: populate integration_key_id and chargeback_tags from gateway context
 	event.IntegrationKeyID = gatewayCtx.IntegrationKeyID
