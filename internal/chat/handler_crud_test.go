@@ -269,4 +269,22 @@ func TestHandleUpdateModel(t *testing.T) {
 		h.HandleUpdateModel(w, req)
 		assert.Equal(t, http.StatusOK, w.Code)
 	})
+
+	t.Run("forbidden without edit permission", func(t *testing.T) {
+		id := uuid.New()
+		conv := &models.Conversation{ID: id, ModelID: "original"}
+		store := &mockConvStore{convs: map[uuid.UUID]*models.Conversation{id: conv}}
+		checker := &mockCheckerChat{allowed: false}
+		h := NewHandler(store, nil, checker, nil)
+		body, _ := json.Marshal(map[string]string{"model_id": "anthropic/claude-3"})
+		req := httptest.NewRequest("PUT", "/conversations/"+id.String()+"/model", bytes.NewReader(body))
+		req = req.WithContext(chatUserCtx())
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", id.String())
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+		h.HandleUpdateModel(w, req)
+		assert.Equal(t, http.StatusNotFound, w.Code, "must not allow editing another user's conversation")
+		assert.Equal(t, "original", store.convs[id].ModelID, "model must be unchanged on denial")
+	})
 }

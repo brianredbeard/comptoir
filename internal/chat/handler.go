@@ -419,6 +419,20 @@ func (h *Handler) HandleUpdateModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Authorization check — need edit permission (mirrors HandleRename). Without
+	// this, any authenticated user could change another user's conversation model.
+	allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
+		ResourceType: "conversation",
+		ResourceID:   id.String(),
+		Permission:   "edit",
+		SubjectType:  "user",
+		SubjectID:    user.ID.String(),
+	})
+	if err != nil || !allowed {
+		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "conversation not found")
+		return
+	}
+
 	if err := h.store.UpdateModelID(r.Context(), id, body.ModelID); err != nil {
 		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to update model")
 		return
