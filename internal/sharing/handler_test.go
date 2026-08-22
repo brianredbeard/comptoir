@@ -65,10 +65,10 @@ func (m *mockShareStore) Delete(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
-type mockChecker struct{}
+type mockChecker struct{ denyAll bool }
 
 func (m *mockChecker) Check(ctx context.Context, req rebac.CheckRequest) (bool, error) {
-	return true, nil
+	return !m.denyAll, nil
 }
 
 func (m *mockChecker) LookupResources(ctx context.Context, req rebac.LookupRequest) (*rebac.LookupResult, error) {
@@ -208,6 +208,55 @@ type mockMessageStore struct {
 func (m *mockMessageStore) ListByConversation(ctx context.Context, conversationID uuid.UUID, cursor *uuid.UUID, limit int) ([]*models.Message, error) {
 	msgs := m.messages[conversationID]
 	return msgs, nil
+}
+
+func TestHandler_HandleExport_DeniesUnauthorized(t *testing.T) {
+	convStore := &mockConversationStore{conversations: make(map[uuid.UUID]*models.Conversation)}
+	msgStore := &mockMessageStore{messages: make(map[uuid.UUID][]*models.Message)}
+	// Checker denies: caller is not authorized to view this conversation.
+	handler := NewHandler(&mockShareStore{}, &mockChecker{denyAll: true})
+	handler.WithStores(convStore, msgStore)
+
+	conversationID := uuid.New()
+	convStore.conversations[conversationID] = &models.Conversation{ID: conversationID, Title: "Victim", ModelID: "gpt-4"}
+	msgStore.messages[conversationID] = []*models.Message{
+		{ID: uuid.New(), ConversationID: conversationID, Role: "user", Content: "secret"},
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/conversations/"+conversationID.String()+"/export?format=json", nil)
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", conversationID.String())
+	ctx := context.WithValue(authContext(), chi.RouteCtxKey, rctx)
+	req = req.WithContext(ctx)
+
+	rr := httptest.NewRecorder()
+	handler.HandleExport(rr, req)
+
+	assert.Equal(t, http.StatusForbidden, rr.Code, "export must deny callers without conversation view permission")
+	assert.NotContains(t, rr.Body.String(), "secret", "must not leak message content on denial")
+}
+
+func TestHandler_HandleExport_AllowsAuthorized(t *testing.T) {
+	convStore := &mockConversationStore{conversations: make(map[uuid.UUID]*models.Conversation)}
+	msgStore := &mockMessageStore{messages: make(map[uuid.UUID][]*models.Message)}
+	handler := NewHandler(&mockShareStore{}, &mockChecker{}) // allows
+	handler.WithStores(convStore, msgStore)
+
+	conversationID := uuid.New()
+	convStore.conversations[conversationID] = &models.Conversation{ID: conversationID, Title: "Mine", ModelID: "gpt-4"}
+	msgStore.messages[conversationID] = []*models.Message{
+		{ID: uuid.New(), ConversationID: conversationID, Role: "user", Content: "hello"},
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/conversations/"+conversationID.String()+"/export?format=json", nil)
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", conversationID.String())
+	req = req.WithContext(context.WithValue(authContext(), chi.RouteCtxKey, rctx))
+
+	rr := httptest.NewRecorder()
+	handler.HandleExport(rr, req)
+
+	assert.Equal(t, http.StatusOK, rr.Code)
 }
 
 func TestHandler_HandlePublicView_Success(t *testing.T) {

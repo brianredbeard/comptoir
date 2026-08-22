@@ -346,6 +346,20 @@ func (h *Handler) HandleExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Authorization: caller must be able to view this conversation (mirrors
+	// HandleListShares). Without this check, export is a cross-tenant IDOR.
+	allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
+		ResourceType: "conversation",
+		ResourceID:   conversationID.String(),
+		Permission:   "read",
+		SubjectType:  "user",
+		SubjectID:    user.ID.String(),
+	})
+	if err != nil || !allowed {
+		api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "not authorized to view this conversation")
+		return
+	}
+
 	format := r.URL.Query().Get("format")
 	if format == "" {
 		format = "markdown"
