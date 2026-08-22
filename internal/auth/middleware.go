@@ -48,7 +48,7 @@ func Middleware(sessions SessionStoreInterface, users UserStoreInterface, authPr
 					next.ServeHTTP(w, r.WithContext(ctx))
 					return
 				}
-				ClearSessionCookie(w)
+				ClearSessionCookie(w, r)
 			}
 
 			// Try Bearer token

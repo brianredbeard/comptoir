@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 
 	"github.com/google/uuid"
 	"github.com/redhat/chatplatform/internal/audit"
@@ -182,7 +183,7 @@ func (h *Handler) HandleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	SetSessionCookie(w, sessionID)
+	SetSessionCookie(w, r, sessionID)
 
 	// Redirect to app root
 	http.Redirect(w, r, "/", http.StatusFound)
@@ -194,7 +195,7 @@ func (h *Handler) HandleLogout(w http.ResponseWriter, r *http.Request) {
 	if sessionID != "" {
 		h.sessions.Delete(r.Context(), sessionID)
 	}
-	ClearSessionCookie(w)
+	ClearSessionCookie(w, r)
 
 	// Redirect to Keycloak end_session_endpoint to kill the SSO session
 	if h.oidc != nil && h.oidc.Provider != nil {
@@ -202,8 +203,14 @@ func (h *Handler) HandleLogout(w http.ResponseWriter, r *http.Request) {
 		issuer := h.oidc.Provider.Endpoint().AuthURL
 		// Derive logout URL from auth URL: replace /auth with /logout
 		logoutURL := issuer[:len(issuer)-len("/auth")] + "/logout"
-		redirectURI := "http://" + r.Host + "/"
-		http.Redirect(w, r, logoutURL+"?client_id="+h.oidc.OAuth2Config.ClientID+"&post_logout_redirect_uri="+redirectURI, http.StatusFound)
+		// Derive scheme from the request instead of forcing http:// (which would
+		// downgrade the post-logout redirect on HTTPS deployments).
+		scheme := "http"
+		if requestIsSecure(r) {
+			scheme = "https"
+		}
+		redirectURI := url.QueryEscape(scheme + "://" + r.Host + "/")
+		http.Redirect(w, r, logoutURL+"?client_id="+url.QueryEscape(h.oidc.OAuth2Config.ClientID)+"&post_logout_redirect_uri="+redirectURI, http.StatusFound)
 		return
 	}
 
@@ -221,7 +228,7 @@ func (h *Handler) HandleMe(w http.ResponseWriter, r *http.Request) {
 
 	session, ok := h.sessions.Get(r.Context(), sessionID)
 	if !ok {
-		ClearSessionCookie(w)
+		ClearSessionCookie(w, r)
 		api.WriteError(w, http.StatusUnauthorized, "SESSION_EXPIRED", "session expired")
 		return
 	}

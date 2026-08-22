@@ -88,27 +88,38 @@ func (s *MemorySessionStore) Delete(ctx context.Context, id string) {
 	s.mu.Unlock()
 }
 
-// SetSessionCookie sets the session cookie on the response
-func SetSessionCookie(w http.ResponseWriter, sessionID string) {
+// requestIsSecure reports whether the request arrived over HTTPS, honoring a
+// TLS-terminating reverse proxy via X-Forwarded-Proto.
+func requestIsSecure(r *http.Request) bool {
+	return r != nil && (r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https")
+}
+
+// SetSessionCookie sets the session cookie on the response. Secure is derived
+// from the request scheme so the session ID is not sent in cleartext on HTTPS
+// deployments (mirrors the oauth_state cookie).
+func SetSessionCookie(w http.ResponseWriter, r *http.Request, sessionID string) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    sessionID,
 		Path:     "/",
 		MaxAge:   sessionMaxAge,
 		HttpOnly: true,
-		Secure:   false, // Set dynamically via reverse proxy; SameSite=Lax provides CSRF protection
+		Secure:   requestIsSecure(r),
 		SameSite: http.SameSiteLaxMode,
 	})
 }
 
-// ClearSessionCookie removes the session cookie
-func ClearSessionCookie(w http.ResponseWriter) {
+// ClearSessionCookie removes the session cookie, matching the attributes used
+// when it was set so browsers reliably clear it.
+func ClearSessionCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    "",
 		Path:     "/",
 		MaxAge:   -1,
 		HttpOnly: true,
+		Secure:   requestIsSecure(r),
+		SameSite: http.SameSiteLaxMode,
 	})
 }
 

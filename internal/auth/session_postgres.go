@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -84,8 +85,12 @@ func (s *PostgresSessionStore) Get(ctx context.Context, id string) (*SessionData
 	return &data, true
 }
 
-// Delete removes a session from the database
+// Delete removes a session from the database.
 func (s *PostgresSessionStore) Delete(ctx context.Context, id string) {
-	// Best effort deletion - ignore errors
-	_ = s.pool.QueryRow(ctx, `DELETE FROM sessions WHERE id = $1`, id)
+	// Must use Exec: QueryRow defers execution to Scan (never called here), so
+	// the DELETE would not run and the pooled connection would leak — leaving
+	// logged-out sessions valid server-side until expiry.
+	if _, err := s.pool.Exec(ctx, `DELETE FROM sessions WHERE id = $1`, id); err != nil {
+		slog.Error("failed to delete session", "error", err)
+	}
 }

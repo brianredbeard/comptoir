@@ -83,12 +83,12 @@ func TestPostgresSessionStore_Delete(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("deletes session from database", func(t *testing.T) {
-		mock.ExpectQuery("DELETE FROM sessions").
+		// Delete must issue an Exec (not QueryRow) so the DELETE actually runs.
+		mock.ExpectExec("DELETE FROM sessions").
 			WithArgs("session-id").
-			WillReturnRows(pgxmock.NewRows([]string{}))
+			WillReturnResult(pgxmock.NewResult("DELETE", 1))
 
 		store.Delete(ctx, "session-id")
-		// Delete is best-effort, no error checking
 		assert.NoError(t, mock.ExpectationsWereMet())
 	})
 }

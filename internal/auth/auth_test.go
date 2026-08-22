@@ -108,7 +108,7 @@ func TestMiddleware_InvalidSession(t *testing.T) {
 
 func TestSetAndGetSessionCookie(t *testing.T) {
 	w := httptest.NewRecorder()
-	SetSessionCookie(w, "test-session-id")
+	SetSessionCookie(w, nil, "test-session-id")
 
 	resp := w.Result()
 	cookies := resp.Cookies()
@@ -120,7 +120,7 @@ func TestSetAndGetSessionCookie(t *testing.T) {
 
 func TestClearSessionCookie(t *testing.T) {
 	w := httptest.NewRecorder()
-	ClearSessionCookie(w)
+	ClearSessionCookie(w, nil)
 
 	resp := w.Result()
 	cookies := resp.Cookies()
