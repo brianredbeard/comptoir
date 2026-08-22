@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/mozilla-ai/any-llm-go/providers"
@@ -56,6 +59,7 @@ func (m *mockBudgetChecker) CheckBudgetMulti(_ context.Context, _ core.Principal
 
 type mockRouter struct {
 	decision    *RouteDecision
+	fallbacks   []RouteDecision // optional ordered fallback chain
 	err         error
 	capturedReq *core.RouteRequest
 }
@@ -69,6 +73,7 @@ func (m *mockRouter) Route(_ context.Context, req *core.RouteRequest) (*RoutePla
 	}
 	return &RoutePlan{
 		Primary:     *m.decision,
+		Fallbacks:   m.fallbacks,
 		RetryPolicy: NoRetryPolicy(),
 	}, nil
 }
@@ -352,6 +357,44 @@ func TestExecute_Success(t *testing.T) {
 	}
 	if event.OutputTokens != 5 {
 		t.Errorf("expected 5 output tokens, got %d", event.OutputTokens)
+	}
+}
+
+// Test: degraded routing state flows from the route decision into the recorded
+// usage event so route_metadata JSONB reflects true degraded routes (Phase 8B Task 8).
+func TestExecute_DegradedRouteRecordedInUsage(t *testing.T) {
+	executor := &mockExecutor{
+		completion: &providers.ChatCompletion{
+			ID:    "test-123",
+			Model: "resolved-model",
+			Choices: []providers.Choice{
+				{Message: providers.Message{Role: "assistant", Content: "Response"}},
+			},
+			Usage: &providers.Usage{PromptTokens: 10, CompletionTokens: 5},
+		},
+	}
+	decision := &RouteDecision{
+		Executor:      executor,
+		ResolvedModel: "resolved-model",
+		ProviderName:  "test-provider",
+		Degraded:      true,
+	}
+
+	usageRecorder := &mockUsageRecorder{recordedEvents: []core.UsageEvent{}}
+	rt := New(
+		WithRouter(&mockRouter{decision: decision}),
+		WithUsageRecorder(usageRecorder),
+	)
+
+	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(usageRecorder.recordedEvents) != 1 {
+		t.Fatalf("expected 1 usage event, got %d", len(usageRecorder.recordedEvents))
+	}
+	if !usageRecorder.recordedEvents[0].Degraded {
+		t.Error("expected recorded usage event to carry Degraded=true from route decision")
 	}
 }
 
@@ -891,6 +934,30 @@ func TestExecuteStream_PostRoutePolicyDenial(t *testing.T) {
 	}
 }
 
+// Test: Stream post-route policy denial emits completion telemetry (Phase 8B AC#2)
+func TestExecuteStream_PostRoutePolicyDenialRecordsTelemetry(t *testing.T) {
+	postRouteErr := fmt.Errorf("provider denied: %w", policy.ErrPolicyDenied)
+	executor := &mockExecutor{
+		chunks: []providers.ChatCompletionChunk{{ID: "test"}},
+	}
+	decision := &RouteDecision{Executor: executor, ResolvedModel: "test", ProviderName: "test"}
+
+	recorder := &mockTelemetryRecorder{}
+	rt := New(
+		WithPolicy(&mockPolicyEvaluator{postRouteErr: postRouteErr}),
+		WithRouter(&mockRouter{decision: decision}),
+		WithTelemetryRecorder(recorder),
+	)
+
+	_, err := rt.ExecuteStream(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
+	if err == nil {
+		t.Fatal("expected post-route error, got nil")
+	}
+	if recorder.completionCalls() != 1 {
+		t.Errorf("expected exactly 1 RecordCompletion on streaming post-route policy denial, got %d", recorder.completionCalls())
+	}
+}
+
 // Test: Full pipeline integration (preflight + post-route with mock stages)
 func TestExecute_FullPipelineIntegration(t *testing.T) {
 	// Create real pipeline with mock stages
@@ -1411,37 +1478,63 @@ func TestExecute_AllDeploymentsFailed_BuildsRouteOutcome(t *testing.T) {
 		},
 	}
 
-	rt := New(WithRouter(mockRouter))
+	recorder := &mockTelemetryRecorder{}
+	rt := New(WithRouter(mockRouter), WithTelemetryRecorder(recorder))
 	principal := core.Principal{ID: uuid.New(), SubjectType: core.SubjectTypeUser, AuthMethod: core.AuthMethodSession}
 	params := providers.CompletionParams{Model: "gemini/gemini-2.5-flash"}
 
-	result, err := rt.Execute(context.Background(), principal, nil, params, core.GatewayContext{RequestMode: core.ModeUserPersonal}, nil)
+	_, err := rt.Execute(context.Background(), principal, nil, params, core.GatewayContext{RequestMode: core.ModeUserPersonal}, nil)
 
 	// Should return error for all-deployments-failed
 	if err == nil {
 		t.Fatal("expected error when all deployments fail")
 	}
-	// For now, result will be nil since we return error
-	// Task 4 will add TelemetryRecorder that captures the outcome before return
-	_ = result
+	// Telemetry must be emitted even when every deployment fails (Phase 8B AC#2).
+	if recorder.completionCalls() != 1 {
+		t.Errorf("expected exactly 1 RecordCompletion on all-deployments-failed path, got %d", recorder.completionCalls())
+	}
+	if recorder.last() == nil || recorder.last().FinalStatus != "error" {
+		t.Errorf("expected outcome FinalStatus=error, got %+v", recorder.last())
+	}
 }
 
 // Phase 8B TelemetryRecorder tests
 
+// mockTelemetryRecorder counts calls (booleans cannot detect duplicate emission)
+// and optionally publishes each completion outcome on the `completed` channel so
+// tests can await the detached-context stream-drain path without sleeps.
 type mockTelemetryRecorder struct {
-	annotateRoutingCalled  bool
-	recordCompletionCalled bool
-	lastOutcome            *core.RouteOutcome
+	annotateCount   atomic.Int32
+	completionCount atomic.Int32
+	mu              sync.Mutex
+	lastOutcome     *core.RouteOutcome
+	completed       chan *core.RouteOutcome // optional; when non-nil, RecordCompletion publishes here
 }
 
 func (m *mockTelemetryRecorder) AnnotateRouting(_ context.Context, outcome *core.RouteOutcome) {
-	m.annotateRoutingCalled = true
+	m.annotateCount.Add(1)
+	m.mu.Lock()
 	m.lastOutcome = outcome
+	m.mu.Unlock()
 }
 
 func (m *mockTelemetryRecorder) RecordCompletion(_ context.Context, outcome *core.RouteOutcome) {
-	m.recordCompletionCalled = true
+	m.completionCount.Add(1)
+	m.mu.Lock()
 	m.lastOutcome = outcome
+	m.mu.Unlock()
+	if m.completed != nil {
+		m.completed <- outcome
+	}
+}
+
+func (m *mockTelemetryRecorder) annotateCalls() int32   { return m.annotateCount.Load() }
+func (m *mockTelemetryRecorder) completionCalls() int32 { return m.completionCount.Load() }
+
+func (m *mockTelemetryRecorder) last() *core.RouteOutcome {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.lastOutcome
 }
 
 func TestRuntime_WithTelemetryRecorder(t *testing.T) {
@@ -1465,14 +1558,14 @@ func TestRuntime_WithTelemetryRecorder(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	if !recorder.annotateRoutingCalled {
-		t.Error("expected AnnotateRouting to be called")
+	if recorder.annotateCalls() != 1 {
+		t.Errorf("expected exactly 1 AnnotateRouting, got %d", recorder.annotateCalls())
 	}
-	if !recorder.recordCompletionCalled {
-		t.Error("expected RecordCompletion to be called")
+	if recorder.completionCalls() != 1 {
+		t.Errorf("expected exactly 1 RecordCompletion, got %d", recorder.completionCalls())
 	}
-	if recorder.lastOutcome.ProviderName != "gemini" {
-		t.Errorf("expected provider gemini, got %s", recorder.lastOutcome.ProviderName)
+	if recorder.last().ProviderName != "gemini" {
+		t.Errorf("expected provider gemini, got %s", recorder.last().ProviderName)
 	}
 }
 
@@ -1495,4 +1588,378 @@ func TestRuntime_NilTelemetryRecorder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("nil recorder should not cause panic: %v", err)
 	}
+}
+
+// ============================================================================
+// Phase 8B Task 9: comprehensive terminal-path telemetry coverage.
+//
+// Contract under test:
+//   - Success paths (sync + streaming) call AnnotateRouting once (routing time)
+//     and RecordCompletion once (completion time).
+//   - Every failure path calls RecordCompletion exactly once, does NOT call
+//     AnnotateRouting (routing never committed), and yields FinalStatus="error".
+// Counters (not booleans) are used so accidental duplicate emission is caught.
+// ============================================================================
+
+func retryableProviderErr() error {
+	// 503 classifies as retryable, so the decisions loop advances to a fallback.
+	return &ProviderError{StatusCode: 503, Err: errors.New("upstream unavailable")}
+}
+
+func syncOKExecutor() *mockExecutor {
+	return &mockExecutor{completion: &providers.ChatCompletion{
+		ID:      "cmpl-ok",
+		Choices: []providers.Choice{{Message: providers.Message{Role: "assistant", Content: "hi"}}},
+		Usage:   &providers.Usage{PromptTokens: 5, CompletionTokens: 3},
+	}}
+}
+
+func streamOKExecutor() *mockExecutor {
+	return &mockExecutor{chunks: []providers.ChatCompletionChunk{
+		{ID: "c1", Choices: []providers.ChunkChoice{{Delta: providers.ChunkDelta{Role: "assistant", Content: "hi"}}}},
+		{ID: "c2", Choices: []providers.ChunkChoice{{Delta: providers.ChunkDelta{}, FinishReason: "stop"}}, Usage: &providers.Usage{PromptTokens: 5, CompletionTokens: 3}},
+	}}
+}
+
+func drainStream(res *StreamResult) {
+	if res == nil {
+		return
+	}
+	for range res.Chunks {
+	}
+	for range res.Errors {
+	}
+}
+
+// cancelingExecutor cancels the request context on invocation and returns an
+// error, exercising the context-cancellation terminal path.
+type cancelingExecutor struct{ cancel context.CancelFunc }
+
+func (e *cancelingExecutor) Completion(_ context.Context, _ providers.CompletionParams) (*providers.ChatCompletion, error) {
+	e.cancel()
+	return nil, errors.New("canceled mid-flight")
+}
+
+func (e *cancelingExecutor) CompletionStream(_ context.Context, _ providers.CompletionParams) (<-chan providers.ChatCompletionChunk, <-chan error) {
+	e.cancel()
+	chunks := make(chan providers.ChatCompletionChunk)
+	close(chunks)
+	errs := make(chan error, 1)
+	errs <- errors.New("canceled mid-flight")
+	close(errs)
+	return chunks, errs
+}
+
+func assertFailureTelemetry(t *testing.T, rec *mockTelemetryRecorder) {
+	t.Helper()
+	if got := rec.completionCalls(); got != 1 {
+		t.Errorf("RecordCompletion: got %d, want exactly 1", got)
+	}
+	if got := rec.annotateCalls(); got != 0 {
+		t.Errorf("AnnotateRouting: got %d, want 0 on a failure path", got)
+	}
+	if o := rec.last(); o == nil || o.FinalStatus != "error" {
+		t.Errorf("outcome FinalStatus: got %+v, want error", o)
+	}
+}
+
+func TestExecute_Success_RecordsTelemetryAndOutcomeFields(t *testing.T) {
+	decision := &RouteDecision{Executor: syncOKExecutor(), ResolvedModel: "m1", ProviderName: "p1", DeploymentID: "d1"}
+	rec := &mockTelemetryRecorder{}
+	rt := New(WithRouter(&mockRouter{decision: decision}), WithTelemetryRecorder(rec))
+
+	res, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if rec.annotateCalls() != 1 {
+		t.Errorf("AnnotateRouting: got %d, want 1", rec.annotateCalls())
+	}
+	if rec.completionCalls() != 1 {
+		t.Errorf("RecordCompletion: got %d, want 1", rec.completionCalls())
+	}
+	o := res.RouteOutcome
+	if o.FinalStatus != "success" {
+		t.Errorf("FinalStatus: got %q, want success", o.FinalStatus)
+	}
+	if o.ActualDeploymentID != "d1" || o.ProviderName != "p1" || o.ResolvedModel != "m1" {
+		t.Errorf("outcome identity wrong: %+v", o)
+	}
+	if o.FallbackUsed {
+		t.Error("FallbackUsed: got true, want false")
+	}
+	if o.RetryCount != 0 {
+		t.Errorf("RetryCount: got %d, want 0", o.RetryCount)
+	}
+	if o.Degraded {
+		t.Error("Degraded: got true, want false")
+	}
+	if len(o.Attempts) != 1 {
+		t.Errorf("Attempts: got %d, want 1", len(o.Attempts))
+	}
+}
+
+func TestExecute_DegradedSuccess_OutcomePropagates(t *testing.T) {
+	decision := &RouteDecision{Executor: syncOKExecutor(), ResolvedModel: "m1", ProviderName: "p1", DeploymentID: "d1", Degraded: true}
+	rec := &mockTelemetryRecorder{}
+	rt := New(WithRouter(&mockRouter{decision: decision}), WithTelemetryRecorder(rec))
+
+	res, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !res.RouteOutcome.Degraded {
+		t.Error("expected Degraded=true to propagate into outcome")
+	}
+}
+
+func TestExecuteStream_Success_RecordsTelemetry(t *testing.T) {
+	decision := &RouteDecision{Executor: streamOKExecutor(), ResolvedModel: "m1", ProviderName: "p1", DeploymentID: "d1"}
+	rec := &mockTelemetryRecorder{completed: make(chan *core.RouteOutcome, 1)}
+	rt := New(WithRouter(&mockRouter{decision: decision}), WithTelemetryRecorder(rec))
+
+	res, err := rt.ExecuteStream(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if rec.annotateCalls() != 1 {
+		t.Errorf("AnnotateRouting (routing time): got %d, want 1", rec.annotateCalls())
+	}
+	drainStream(res)
+	select {
+	case o := <-rec.completed:
+		if o.FinalStatus != "success" {
+			t.Errorf("FinalStatus: got %q, want success", o.FinalStatus)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for RecordCompletion after stream drain")
+	}
+	if rec.completionCalls() != 1 {
+		t.Errorf("RecordCompletion: got %d, want 1", rec.completionCalls())
+	}
+}
+
+// Streaming fallback: a retryable primary failure must advance to the fallback
+// deployment (mirrors the sync path). Regression test for the wrapped-error bug
+// where ClassifyError could not see the underlying ProviderError.
+func TestExecuteStream_FallbackAdvancesOnRetryableError(t *testing.T) {
+	primary := &RouteDecision{Executor: &mockExecutor{streamErr: retryableProviderErr()}, ResolvedModel: "m1", ProviderName: "p1", DeploymentID: "d1"}
+	fb := RouteDecision{Executor: streamOKExecutor(), ResolvedModel: "m2", ProviderName: "p2", DeploymentID: "d2"}
+	rec := &mockTelemetryRecorder{completed: make(chan *core.RouteOutcome, 1)}
+	rt := New(WithRouter(&mockRouter{decision: primary, fallbacks: []RouteDecision{fb}}), WithTelemetryRecorder(rec))
+
+	res, err := rt.ExecuteStream(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
+	if err != nil {
+		t.Fatalf("expected streaming fallback to succeed, got error: %v", err)
+	}
+	o := res.RouteOutcome
+	if !o.FallbackUsed {
+		t.Error("expected FallbackUsed=true after primary retryable failure")
+	}
+	if o.ProviderName != "p2" || o.ActualDeploymentID != "d2" {
+		t.Errorf("expected fallback provider p2/d2, got %s/%s", o.ProviderName, o.ActualDeploymentID)
+	}
+	drainStream(res)
+}
+
+func TestExecute_FallbackAdvancesOnRetryableError(t *testing.T) {
+	primary := &RouteDecision{Executor: &mockExecutor{compErr: retryableProviderErr()}, ResolvedModel: "m1", ProviderName: "p1", DeploymentID: "d1"}
+	fb := RouteDecision{Executor: syncOKExecutor(), ResolvedModel: "m2", ProviderName: "p2", DeploymentID: "d2"}
+	rec := &mockTelemetryRecorder{}
+	rt := New(WithRouter(&mockRouter{decision: primary, fallbacks: []RouteDecision{fb}}), WithTelemetryRecorder(rec))
+
+	res, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	o := res.RouteOutcome
+	if !o.FallbackUsed {
+		t.Error("expected FallbackUsed=true")
+	}
+	if o.ProviderName != "p2" || o.ActualDeploymentID != "d2" {
+		t.Errorf("expected fallback provider p2/d2, got %s/%s", o.ProviderName, o.ActualDeploymentID)
+	}
+	if o.RetryCount != 1 {
+		t.Errorf("RetryCount: got %d, want 1 (primary attempt + fallback attempt)", o.RetryCount)
+	}
+	if o.FinalStatus != "fallback" {
+		t.Errorf("FinalStatus: got %q, want fallback", o.FinalStatus)
+	}
+	if rec.completionCalls() != 1 {
+		t.Errorf("RecordCompletion: got %d, want 1", rec.completionCalls())
+	}
+}
+
+func TestExecute_PostRoutePolicyDenial_RecordsTelemetry(t *testing.T) {
+	decision := &RouteDecision{Executor: syncOKExecutor(), ResolvedModel: "m1", ProviderName: "p1", DeploymentID: "d1"}
+	rec := &mockTelemetryRecorder{}
+	rt := New(
+		WithRouter(&mockRouter{decision: decision}),
+		WithPolicy(&mockPolicyEvaluator{postRouteErr: fmt.Errorf("denied: %w", policy.ErrPolicyDenied)}),
+		WithTelemetryRecorder(rec),
+	)
+	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
+	if err == nil {
+		t.Fatal("expected post-route policy denial error")
+	}
+	assertFailureTelemetry(t, rec)
+}
+
+func TestExecute_NonRetryable_RecordsTelemetry(t *testing.T) {
+	decision := &RouteDecision{Executor: &mockExecutor{compErr: errors.New("bad request")}, ResolvedModel: "m1", ProviderName: "p1", DeploymentID: "d1"}
+	rec := &mockTelemetryRecorder{}
+	rt := New(WithRouter(&mockRouter{decision: decision}), WithTelemetryRecorder(rec))
+	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
+	if err == nil {
+		t.Fatal("expected non-retryable error")
+	}
+	assertFailureTelemetry(t, rec)
+}
+
+func TestExecuteStream_NonRetryable_RecordsTelemetry(t *testing.T) {
+	decision := &RouteDecision{Executor: &mockExecutor{streamErr: errors.New("bad request")}, ResolvedModel: "m1", ProviderName: "p1", DeploymentID: "d1"}
+	rec := &mockTelemetryRecorder{}
+	rt := New(WithRouter(&mockRouter{decision: decision}), WithTelemetryRecorder(rec))
+	_, err := rt.ExecuteStream(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
+	if err == nil {
+		t.Fatal("expected non-retryable stream error")
+	}
+	assertFailureTelemetry(t, rec)
+}
+
+func TestExecute_ContextCancel_RecordsTelemetry(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	decision := &RouteDecision{Executor: &cancelingExecutor{cancel: cancel}, ResolvedModel: "m1", ProviderName: "p1", DeploymentID: "d1"}
+	rec := &mockTelemetryRecorder{}
+	rt := New(WithRouter(&mockRouter{decision: decision}), WithTelemetryRecorder(rec))
+	_, err := rt.Execute(ctx, testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
+	if err == nil {
+		t.Fatal("expected context cancellation error")
+	}
+	assertFailureTelemetry(t, rec)
+}
+
+func TestExecuteStream_ContextCancel_RecordsTelemetry(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	decision := &RouteDecision{Executor: &cancelingExecutor{cancel: cancel}, ResolvedModel: "m1", ProviderName: "p1", DeploymentID: "d1"}
+	rec := &mockTelemetryRecorder{}
+	rt := New(WithRouter(&mockRouter{decision: decision}), WithTelemetryRecorder(rec))
+	_, err := rt.ExecuteStream(ctx, testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
+	if err == nil {
+		t.Fatal("expected context cancellation error")
+	}
+	assertFailureTelemetry(t, rec)
+}
+
+func TestExecuteStream_AllDeploymentsFailed_RecordsTelemetry(t *testing.T) {
+	primary := &RouteDecision{Executor: &mockExecutor{streamErr: retryableProviderErr()}, ResolvedModel: "m1", ProviderName: "p1", DeploymentID: "d1"}
+	fb := RouteDecision{Executor: &mockExecutor{streamErr: retryableProviderErr()}, ResolvedModel: "m2", ProviderName: "p2", DeploymentID: "d2"}
+	rec := &mockTelemetryRecorder{}
+	rt := New(WithRouter(&mockRouter{decision: primary, fallbacks: []RouteDecision{fb}}), WithTelemetryRecorder(rec))
+	_, err := rt.ExecuteStream(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
+	if err == nil {
+		t.Fatal("expected all-deployments-failed error")
+	}
+	assertFailureTelemetry(t, rec)
+}
+
+func TestExecute_AllFilteredOut_RecordsTelemetry(t *testing.T) {
+	filtered := &FilteredRouteError{
+		Err: errors.New("all candidates filtered"),
+		FilteredCandidates: []core.FilteredCandidate{
+			{DeploymentID: "d1", ProviderName: "p1", ModelID: "m1", FilterName: "health", Reason: "unhealthy"},
+			{DeploymentID: "d2", ProviderName: "p2", ModelID: "m2", FilterName: "authz", Reason: "unauthorized"},
+		},
+	}
+	rec := &mockTelemetryRecorder{}
+	rt := New(WithRouter(&mockRouter{err: filtered}), WithTelemetryRecorder(rec))
+	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
+	if err == nil {
+		t.Fatal("expected all-filtered-out error")
+	}
+	assertFailureTelemetry(t, rec)
+	o := rec.last()
+	if len(o.Attempts) != 2 {
+		t.Fatalf("expected 2 skipped attempts, got %d", len(o.Attempts))
+	}
+	reasons := map[string]bool{}
+	for _, a := range o.Attempts {
+		if !a.Skipped {
+			t.Errorf("attempt %s: expected Skipped=true", a.DeploymentID)
+		}
+		reasons[a.SkipReason] = true
+	}
+	if !reasons["unhealthy"] || !reasons["unauthorized"] {
+		t.Errorf("expected skip reasons {unhealthy, unauthorized}, got %v", reasons)
+	}
+}
+
+// ExecuteStream has its own all-filtered-out branch (separate from Execute); it
+// must record telemetry with preserved skip reasons just like the sync path.
+func TestExecuteStream_AllFilteredOut_RecordsTelemetry(t *testing.T) {
+	filtered := &FilteredRouteError{
+		Err: errors.New("all candidates filtered"),
+		FilteredCandidates: []core.FilteredCandidate{
+			{DeploymentID: "d1", ProviderName: "p1", ModelID: "m1", FilterName: "health", Reason: "unhealthy"},
+			{DeploymentID: "d2", ProviderName: "p2", ModelID: "m2", FilterName: "authz", Reason: "unauthorized"},
+		},
+	}
+	rec := &mockTelemetryRecorder{}
+	rt := New(WithRouter(&mockRouter{err: filtered}), WithTelemetryRecorder(rec))
+	_, err := rt.ExecuteStream(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
+	if err == nil {
+		t.Fatal("expected all-filtered-out error")
+	}
+	assertFailureTelemetry(t, rec)
+	o := rec.last()
+	if len(o.Attempts) != 2 {
+		t.Fatalf("expected 2 skipped attempts, got %d", len(o.Attempts))
+	}
+	reasons := map[string]bool{}
+	for _, a := range o.Attempts {
+		if !a.Skipped {
+			t.Errorf("attempt %s: expected Skipped=true", a.DeploymentID)
+		}
+		reasons[a.SkipReason] = true
+	}
+	if !reasons["unhealthy"] || !reasons["unauthorized"] {
+		t.Errorf("expected skip reasons {unhealthy, unauthorized}, got %v", reasons)
+	}
+}
+
+// Stream-drain regression: even when the handler stops consuming and cancels the
+// request context, the detached-context forwarding goroutine must still call
+// RecordCompletion exactly once, with final latency and attempts populated.
+func TestExecuteStream_RecordsCompletionAfterDrainOnEarlyReturn(t *testing.T) {
+	decision := &RouteDecision{Executor: streamOKExecutor(), ResolvedModel: "m1", ProviderName: "p1", DeploymentID: "d1"}
+	rec := &mockTelemetryRecorder{completed: make(chan *core.RouteOutcome, 1)}
+	rt := New(WithRouter(&mockRouter{decision: decision}), WithTelemetryRecorder(rec))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	res, err := rt.ExecuteStream(ctx, testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// Simulate handler early return: stop consuming chunks and cancel the request.
+	cancel()
+
+	select {
+	case o := <-rec.completed:
+		if o == nil {
+			t.Fatal("received nil outcome")
+		}
+		if o.TotalLatency <= 0 {
+			t.Error("expected TotalLatency to be populated after drain")
+		}
+		if len(o.Attempts) == 0 {
+			t.Error("expected Attempts to be populated after drain")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for RecordCompletion after early return")
+	}
+	if got := rec.completionCalls(); got != 1 {
+		t.Errorf("RecordCompletion: got %d, want exactly 1", got)
+	}
+	drainStream(res)
 }
