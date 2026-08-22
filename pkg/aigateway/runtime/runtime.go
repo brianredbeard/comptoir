@@ -815,7 +815,12 @@ func (rt *Runtime) tryStreamWithRetries(ctx context.Context, decision *RouteDeci
 		return nil, attempts, errors.New("empty stream")
 	}
 
-	return nil, attempts, fmt.Errorf("all stream attempts failed: %w", fmt.Errorf("%v: %w", lastErr, core.ErrAllFallbacksFailed))
+	// Return the raw last error (mirrors the sync attemptWithRetries path at the
+	// bottom of the sync loop): the caller's decisions loop classifies it to
+	// decide whether to advance to the next fallback. Wrapping it here with %v
+	// erased the underlying ProviderError from the chain, so ClassifyError saw
+	// a non-retryable default and streaming never fell back.
+	return nil, attempts, lastErr
 }
 
 // forwardStream forwards a committed stream to the client after the first chunk is received.
