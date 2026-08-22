@@ -54,6 +54,26 @@ import (
 	"github.com/redhat/chatplatform/pkg/models"
 )
 
+// gatewayExposedHeaders is the set of X-Gateway-* routing metadata headers the
+// server exposes to browsers via CORS (Phase 8B). Declared at package scope so
+// it is testable without booting the server; must stay in sync with
+// protocol/openai.SetGatewayHeaders.
+var gatewayExposedHeaders = []string{
+	"X-Gateway-Version",
+	"X-Gateway-Provider",
+	"X-Gateway-Deployment",
+	"X-Gateway-Model",
+	"X-Gateway-Retry-Count",
+	"X-Gateway-Fallback",
+	"X-Gateway-Degraded",
+}
+
+// gatewayMetricsRegisterer is the Prometheus registerer for gateway telemetry.
+// It defaults to the global registry so aigateway_* series are exposed on the
+// server's /metrics endpoint; declared at package scope (overridable) so the
+// wiring is verifiable in tests without booting the server.
+var gatewayMetricsRegisterer prometheus.Registerer = prometheus.DefaultRegisterer
+
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	slog.SetDefault(logger)
@@ -143,7 +163,7 @@ func run(logger *slog.Logger) error {
 		AllowedOrigins:   []string{"http://localhost:3000", "http://127.0.0.1:3000"},
 		AllowedMethods:   []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
 		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-Request-ID", "X-Chargeback-Tags"},
-		ExposedHeaders:   []string{"X-Gateway-Version", "X-Gateway-Provider", "X-Gateway-Deployment", "X-Gateway-Model", "X-Gateway-Retry-Count", "X-Gateway-Fallback", "X-Gateway-Degraded"}, // Phase 8B
+		ExposedHeaders:   gatewayExposedHeaders, // Phase 8B
 		AllowCredentials: true,
 		MaxAge:           300,
 	}))
@@ -513,7 +533,7 @@ func run(logger *slog.Logger) error {
 				}
 
 				// Phase 8B: Create telemetry adapter for routing metadata
-				gatewayMetrics := telemetry.NewMetrics(prometheus.DefaultRegisterer)
+				gatewayMetrics := telemetry.NewMetrics(gatewayMetricsRegisterer)
 				telemetryAdapter := aigateway.NewTelemetryAdapter(gatewayMetrics, logger)
 
 				// Read feature flag for gateway headers (default: OFF)
