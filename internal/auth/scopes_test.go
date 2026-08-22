@@ -38,85 +38,79 @@ func TestScopesFromContext(t *testing.T) {
 	})
 }
 
+func patReq(scopes []string) *http.Request {
+	req := httptest.NewRequest("GET", "/test", nil)
+	ctx := WithPrincipal(req.Context(), &PrincipalContext{
+		PrincipalType: PrincipalUser,
+		AuthMethod:    AuthMethodPAT,
+		Scopes:        scopes,
+	})
+	return req.WithContext(WithScopes(ctx, scopes))
+}
+
 func TestRequireScope(t *testing.T) {
-	t.Run("allows request when no scopes present (session auth)", func(t *testing.T) {
-		called := false
-		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			called = true
+	okHandler := func(called *bool) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			*called = true
 			w.WriteHeader(http.StatusOK)
 		})
+	}
 
-		middleware := RequireScope("admin")
-		wrapped := middleware(handler)
-
-		req := httptest.NewRequest("GET", "/test", nil)
-		// No scopes in context - should allow
+	t.Run("allows request for session auth (no principal)", func(t *testing.T) {
+		called := false
+		wrapped := RequireScope("admin")(okHandler(&called))
 		w := httptest.NewRecorder()
+		wrapped.ServeHTTP(w, httptest.NewRequest("GET", "/test", nil))
+		assert.True(t, called)
+		assert.Equal(t, http.StatusOK, w.Code)
+	})
 
+	t.Run("allows request for session principal regardless of scopes", func(t *testing.T) {
+		called := false
+		wrapped := RequireScope("admin")(okHandler(&called))
+		req := httptest.NewRequest("GET", "/test", nil)
+		req = req.WithContext(WithPrincipal(req.Context(), &PrincipalContext{AuthMethod: AuthMethodSession}))
+		w := httptest.NewRecorder()
 		wrapped.ServeHTTP(w, req)
-
 		assert.True(t, called)
 		assert.Equal(t, http.StatusOK, w.Code)
 	})
 
 	t.Run("allows request when PAT has required scope", func(t *testing.T) {
 		called := false
-		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			called = true
-			w.WriteHeader(http.StatusOK)
-		})
-
-		middleware := RequireScope("write")
-		wrapped := middleware(handler)
-
-		ctx := WithScopes(context.Background(), []string{"read", "write", "delete"})
-		req := httptest.NewRequest("GET", "/test", nil)
-		req = req.WithContext(ctx)
+		wrapped := RequireScope("write")(okHandler(&called))
 		w := httptest.NewRecorder()
-
-		wrapped.ServeHTTP(w, req)
-
+		wrapped.ServeHTTP(w, patReq([]string{"read", "write", "delete"}))
 		assert.True(t, called)
 		assert.Equal(t, http.StatusOK, w.Code)
 	})
 
 	t.Run("blocks request when PAT lacks required scope", func(t *testing.T) {
 		called := false
-		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			called = true
-		})
-
-		middleware := RequireScope("admin")
-		wrapped := middleware(handler)
-
-		ctx := WithScopes(context.Background(), []string{"read", "write"})
-		req := httptest.NewRequest("GET", "/test", nil)
-		req = req.WithContext(ctx)
+		wrapped := RequireScope("admin")(okHandler(&called))
 		w := httptest.NewRecorder()
-
-		wrapped.ServeHTTP(w, req)
-
-		assert.False(t, called, "handler should not be called when scope missing")
+		wrapped.ServeHTTP(w, patReq([]string{"read", "write"}))
+		assert.False(t, called)
 		assert.Equal(t, http.StatusForbidden, w.Code)
 	})
 
 	t.Run("blocks request when PAT has empty scopes", func(t *testing.T) {
 		called := false
-		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			called = true
-		})
-
-		middleware := RequireScope("read")
-		wrapped := middleware(handler)
-
-		ctx := WithScopes(context.Background(), []string{})
-		req := httptest.NewRequest("GET", "/test", nil)
-		req = req.WithContext(ctx)
+		wrapped := RequireScope("read")(okHandler(&called))
 		w := httptest.NewRecorder()
-
-		wrapped.ServeHTTP(w, req)
-
+		wrapped.ServeHTTP(w, patReq([]string{}))
 		assert.False(t, called)
+		assert.Equal(t, http.StatusForbidden, w.Code)
+	})
+
+	// The core vulnerability: a PAT created with no scopes (NULL → nil) must NOT
+	// be treated as full access.
+	t.Run("blocks request when PAT has nil scopes", func(t *testing.T) {
+		called := false
+		wrapped := RequireScope("read")(okHandler(&called))
+		w := httptest.NewRecorder()
+		wrapped.ServeHTTP(w, patReq(nil))
+		assert.False(t, called, "a scopeless PAT must have no access, not full access")
 		assert.Equal(t, http.StatusForbidden, w.Code)
 	})
 }

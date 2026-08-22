@@ -56,6 +56,13 @@ func (h *PATHandler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A token with no scopes has no access (RequireScope now denies scopeless
+	// PATs). Reject at creation so callers don't mint useless/ambiguous tokens.
+	if len(req.Scopes) == 0 {
+		api.WriteError(w, http.StatusBadRequest, "MISSING_SCOPES", "at least one scope is required")
+		return
+	}
+
 	var expiresAt *time.Time
 	if req.ExpiresIn != nil {
 		t := time.Now().AddDate(0, 0, *req.ExpiresIn)

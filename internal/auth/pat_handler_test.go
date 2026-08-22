@@ -63,6 +63,18 @@ func TestPATHandler_HandleCreate(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, w.Code)
 	})
 
+	t.Run("rejects empty scopes", func(t *testing.T) {
+		h := &PATHandler{store: &mockPATStore{}}
+		body, _ := json.Marshal(map[string]any{"name": "No Scopes", "scopes": []string{}})
+		req := httptest.NewRequest("POST", "/auth/tokens", bytes.NewReader(body))
+		req = req.WithContext(WithUser(context.Background(), &models.User{ID: uuid.New()}))
+		w := httptest.NewRecorder()
+
+		h.HandleCreate(w, req)
+
+		assert.Equal(t, http.StatusBadRequest, w.Code, "a scopeless token must be rejected")
+	})
+
 	t.Run("creates PAT successfully", func(t *testing.T) {
 		pat := &PATWithToken{
 			PAT: PAT{
