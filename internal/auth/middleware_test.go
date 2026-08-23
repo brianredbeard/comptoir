@@ -36,7 +36,7 @@ func TestMiddleware_NoAuth(t *testing.T) {
 	sessions := NewSessionStore()
 	users := &UserStore{}
 
-	mw := Middleware(sessions, users, nil, nil)
+	mw := Middleware(sessions, users, nil, nil, nil)
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -272,7 +272,7 @@ func TestMiddlewareChain_PATPath(t *testing.T) {
 	}
 
 	sessions := NewSessionStore()
-	mw := Middleware(sessions, users, nil, pats)
+	mw := Middleware(sessions, users, nil, pats, nil)
 
 	var capturedPrincipal *PrincipalContext
 	var capturedUser *models.User
@@ -319,7 +319,7 @@ func TestMiddlewareChain_OIDCUserPath(t *testing.T) {
 	}
 
 	sessions := NewSessionStore()
-	mw := Middleware(sessions, users, authProvider, nil)
+	mw := Middleware(sessions, users, authProvider, nil, nil)
 
 	var capturedPrincipal *PrincipalContext
 	var capturedUser *models.User
@@ -366,7 +366,7 @@ func TestMiddlewareChain_OIDCServiceAccountPath(t *testing.T) {
 	}
 
 	sessions := NewSessionStore()
-	mw := Middleware(sessions, users, authProvider, nil)
+	mw := Middleware(sessions, users, authProvider, nil, nil)
 
 	var capturedPrincipal *PrincipalContext
 	var capturedUser *models.User
@@ -436,7 +436,7 @@ func TestMiddlewareChain_OIDCFallbackPath(t *testing.T) {
 	}
 
 	sessions := NewSessionStore()
-	mw := Middleware(sessions, users, authProvider, nil)
+	mw := Middleware(sessions, users, authProvider, nil, nil)
 
 	var capturedPrincipal *PrincipalContext
 	var capturedToken string
@@ -469,7 +469,7 @@ func TestMiddlewareChain_InvalidBearer(t *testing.T) {
 	}
 
 	sessions := NewSessionStore()
-	mw := Middleware(sessions, users, authProvider, nil)
+	mw := Middleware(sessions, users, authProvider, nil, nil)
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -503,7 +503,7 @@ func TestMiddleware_ServiceAccountUUIDSubject(t *testing.T) {
 	}
 
 	sessions := NewSessionStore()
-	mw := Middleware(sessions, users, authProvider, nil)
+	mw := Middleware(sessions, users, authProvider, nil, nil)
 
 	var capturedPrincipal *PrincipalContext
 
@@ -544,7 +544,7 @@ func TestMiddleware_ServiceAccountNonUUIDSubjectRejects(t *testing.T) {
 	}
 
 	sessions := NewSessionStore()
-	mw := Middleware(sessions, users, authProvider, nil)
+	mw := Middleware(sessions, users, authProvider, nil, nil)
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Fatal("handler should not be called when SA has non-UUID subject")

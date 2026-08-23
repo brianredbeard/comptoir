@@ -77,7 +77,7 @@ func TestMiddleware_NoSession(t *testing.T) {
 	sessions := NewSessionStore()
 	users := &UserStore{} // nil pool — won't be called
 
-	mw := Middleware(sessions, users, nil, nil)
+	mw := Middleware(sessions, users, nil, nil, nil)
 	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		api.WriteJSON(w, http.StatusOK, map[string]string{"ok": "true"})
 	}))
@@ -93,7 +93,7 @@ func TestMiddleware_InvalidSession(t *testing.T) {
 	sessions := NewSessionStore()
 	users := &UserStore{}
 
-	mw := Middleware(sessions, users, nil, nil)
+	mw := Middleware(sessions, users, nil, nil, nil)
 	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		api.WriteJSON(w, http.StatusOK, map[string]string{"ok": "true"})
 	}))

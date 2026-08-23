@@ -307,7 +307,15 @@ func run(logger *slog.Logger) error {
 		}
 	}
 
-	authMiddleware := auth.Middleware(sessions, userStore, rt.AuthProvider, patStore, gatewayKeyStore)
+	// Service-account registry: upsert an SA into the directory when it
+	// authenticates (mirrors user upsert-on-login). Declared as the interface so
+	// a nil pool yields a true nil (no nil-pointer-in-interface).
+	var saStore auth.ServiceAccountUpserter
+	if rt.DB.Pool != nil {
+		saStore = auth.NewServiceAccountStore(rt.DB.Pool.Pool)
+	}
+
+	authMiddleware := auth.Middleware(sessions, userStore, rt.AuthProvider, patStore, saStore, gatewayKeyStore)
 
 	// Set up upload directory
 	if err := uploads.EnsureDir(cfg.Upload.Dir); err != nil {

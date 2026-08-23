@@ -39,7 +39,7 @@ func TestMiddlewareChain_GatewayKeyPath(t *testing.T) {
 	users := &mockUserStore{users: map[uuid.UUID]*models.User{ownerID: owner}}
 	sessions := NewSessionStore()
 
-	mw := Middleware(sessions, users, nil, nil, gkStore)
+	mw := Middleware(sessions, users, nil, nil, nil, gkStore)
 
 	var captured *PrincipalContext
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -70,7 +70,7 @@ func TestMiddlewareChain_GatewayKeyPath(t *testing.T) {
 func TestMiddlewareChain_GatewayKeyDisabledWithoutStore(t *testing.T) {
 	users := &mockUserStore{}
 	sessions := NewSessionStore()
-	mw := Middleware(sessions, users, nil, nil) // no gateway-key store
+	mw := Middleware(sessions, users, nil, nil, nil) // no gateway-key store
 
 	var reached bool
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

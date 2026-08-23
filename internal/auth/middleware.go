@@ -13,7 +13,7 @@ import (
 
 // Middleware returns HTTP middleware that validates sessions, PATs, gateway keys, or OIDC Bearer tokens
 // Order: session cookie → PAT (cpat_ prefix) → gateway key (gk_ prefix) → OIDC Bearer token
-func Middleware(sessions SessionStoreInterface, users UserStoreInterface, authProvider Provider, patStore PATStoreInterface, gatewayKeyStore ...*GatewayKeyStore) func(http.Handler) http.Handler {
+func Middleware(sessions SessionStoreInterface, users UserStoreInterface, authProvider Provider, patStore PATStoreInterface, saStore ServiceAccountUpserter, gatewayKeyStore ...*GatewayKeyStore) func(http.Handler) http.Handler {
 	var gkStore *GatewayKeyStore
 	if len(gatewayKeyStore) > 0 {
 		gkStore = gatewayKeyStore[0]
@@ -159,6 +159,20 @@ func Middleware(sessions SessionStoreInterface, users UserStoreInterface, authPr
 								AuthMethod:       AuthMethodClientCredential,
 								KeycloakSubject:  identity.Subject,
 								KeycloakClientID: &identity.ClientID,
+							}
+
+							// Record the service account in the registry (best-effort,
+							// async — mirrors user upsert-on-login; never blocks auth).
+							if saStore != nil {
+								display := identity.DisplayName
+								if display == "" {
+									display = identity.ClientID
+								}
+								go func() {
+									if err := saStore.Upsert(context.Background(), subjectUUID, identity.ClientID, display); err != nil {
+										slog.Warn("service account upsert failed", "client_id", identity.ClientID, "error", err)
+									}
+								}()
 							}
 
 							ctx := WithPrincipal(r.Context(), principal)

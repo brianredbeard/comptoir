@@ -118,7 +118,7 @@ func setupIntegrationRouter(h *Handler, sessions auth.SessionStoreInterface, use
 	mux := http.NewServeMux()
 
 	// Apply real auth middleware
-	authMw := auth.Middleware(sessions, users, authProvider, pats)
+	authMw := auth.Middleware(sessions, users, authProvider, pats, nil)
 
 	// Chat completions endpoint — requires chat:write scope
 	chatHandler := auth.RequireScope("chat:write")(http.HandlerFunc(h.HandleChatCompletions))
