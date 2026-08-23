@@ -3,12 +3,36 @@ package aigateway
 import (
 	"context"
 	"errors"
+	"regexp"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/pashagolub/pgxmock/v4"
 	"github.com/redhat/chatplatform/internal/rebac"
 )
+
+// spiceDBObjectIDRegex mirrors the ObjectId validation SpiceDB enforces on
+// relationship writes. encodeSpiceDBID output must always satisfy it, otherwise
+// tuple writes fail with InvalidArgument and the whole gateway bootstrap aborts.
+var spiceDBObjectIDRegex = regexp.MustCompile(`^(([a-zA-Z0-9/_|\-=+]{1,})|\*)$`)
+
+func TestEncodeSpiceDBID_MatchesSpiceDBObjectIDRegex(t *testing.T) {
+	inputs := []string{
+		"openai/gpt-4o",
+		"ollama-berstuk/llama3.1:latest", // dot + colon (real ollama model ID)
+		"gemini/models/gemini-2.5-flash", // dot
+		"ramalama/tinyllama:latest",      // colon
+		"Local ramalama/tinyllama",       // space
+		"a.b:c d_e",                      // mixed disallowed chars
+		"aZ09/_|-=+",                     // includes the escape char literal
+	}
+	for _, in := range inputs {
+		enc := encodeSpiceDBID(in)
+		if !spiceDBObjectIDRegex.MatchString(enc) {
+			t.Errorf("encoded %q = %q does not match SpiceDB ObjectId regex %s", in, enc, spiceDBObjectIDRegex)
+		}
+	}
+}
 
 func TestEncodeSpiceDBID_Reversible(t *testing.T) {
 	tests := []struct {
@@ -158,7 +182,7 @@ func TestEnsureGatewayTuples_BootstrapsAllResources(t *testing.T) {
 	if len(modelIDs) != 2 {
 		t.Fatalf("expected 2 model IDs, got %d", len(modelIDs))
 	}
-	expected := map[string]bool{"openai/gpt-4o": true, "gemini/models/gemini-2~2e5-flash": true}
+	expected := map[string]bool{"openai/gpt-4o": true, "gemini/models/gemini-2=2e5-flash": true}
 	for _, id := range modelIDs {
 		if !expected[id] {
 			t.Errorf("unexpected model resource ID: %q", id)

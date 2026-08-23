@@ -249,7 +249,7 @@ func TestModelUseStage_Allowed(t *testing.T) {
 	if checker.lastCheck.ResourceType != "model" {
 		t.Errorf("expected model resource type, got %q", checker.lastCheck.ResourceType)
 	}
-	if checker.lastCheck.ResourceID != "gemini/models/gemini-2~2e5-flash" {
+	if checker.lastCheck.ResourceID != "gemini/models/gemini-2=2e5-flash" {
 		t.Errorf("expected encoded model ID, got %q", checker.lastCheck.ResourceID)
 	}
 	if checker.lastCheck.Permission != "use" {

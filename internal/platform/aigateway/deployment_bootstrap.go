@@ -10,18 +10,25 @@ import (
 	"github.com/redhat/chatplatform/pkg/aigateway/core"
 )
 
+// spiceDBEscape is the escape prefix used by encodeSpiceDBID. It MUST itself be a
+// character SpiceDB accepts in an ObjectId (see spiceDBObjectIDRegex in tests),
+// otherwise every encoded ID containing a disallowed byte would be rejected on
+// write. '=' is within SpiceDB's allowed set (a-zA-Z0-9/_|\-=+).
+const spiceDBEscape = '='
+
 // encodeSpiceDBID reversibly encodes a string for use as a SpiceDB ObjectId.
 // SpiceDB allows: a-zA-Z0-9/_|\-=+ and *
-// Uses ~ as escape prefix: disallowed chars become ~XX (lowercase hex).
-// Literal ~ becomes ~7e. This is reversible and alias-free.
+// Uses '=' as escape prefix: disallowed chars become =XX (lowercase hex).
+// The literal escape char is itself escaped (= becomes =3d) so the mapping stays
+// reversible and alias-free, and every output byte is within the allowed set.
 func encodeSpiceDBID(id string) string {
 	var b strings.Builder
 	for i := 0; i < len(id); i++ {
 		c := id[i]
-		if isSpiceDBSafe(c) {
+		if isSpiceDBSafe(c) && c != spiceDBEscape {
 			b.WriteByte(c)
 		} else {
-			fmt.Fprintf(&b, "~%02x", c)
+			fmt.Fprintf(&b, "%c%02x", spiceDBEscape, c)
 		}
 	}
 	return b.String()
@@ -31,7 +38,7 @@ func encodeSpiceDBID(id string) string {
 func decodeSpiceDBID(encoded string) string {
 	var b strings.Builder
 	for i := 0; i < len(encoded); i++ {
-		if encoded[i] == '~' && i+2 < len(encoded) {
+		if encoded[i] == spiceDBEscape && i+2 < len(encoded) {
 			hi := unhex(encoded[i+1])
 			lo := unhex(encoded[i+2])
 			if hi >= 0 && lo >= 0 {
