@@ -36,6 +36,7 @@ Type: Security / Bugfix
 ### Completed follow-ups (2026-08-23, cont.)
 
 - **`guardrail#apply` schema cleanup** — DONE. Removed the vestigial `permission apply = manage` from the `guardrail` definition in `deploy/dev/spicedb/schema.zed` (nothing reads it after the per-principal gate was removed; `manage` still gates CRUD). The running SpiceDB is unaffected until the schema is re-applied (`dev-up`); no re-apply is required for correctness.
+- **Gateway-key fine-grained scopes** — DONE. Migration `000052` adds `scopes TEXT[]` to `gateway_keys` (existing rows backfilled to `{chat:read,chat:write}`). `RequireScope` now gates gateway keys in addition to PATs; the middleware populates `principal.Scopes` from the key; the create API accepts/validates scopes against `{chat:read, chat:write}`. A `gk_` key is now limited to its granted scopes rather than the owner's full access. Verified end-to-end: a `chat:read`-only key gets 403 on `/openai/v1/chat/completions` and 200 on `/openai/v1/models`. Unit tests + an integration round-trip (`TestGatewayKeyScopes_RoundTrip`) cover the pgx `text[]` path.
 
 ## Requirements Touched
 
@@ -69,5 +70,7 @@ Run on the integrated `main` (all five commits present):
 
 ## Follow-up Ideas
 
-- Complete Phase 9 gateway-key features now that the auth path is wired: SA-owned keys (clientID → UUID resolution), rotation, and fine-grained scopes.
+- Remaining Phase 9 gateway-key features: SA-owned keys (clientID → UUID resolution) and rotation (fine-grained scopes done — see below).
+- Confine `gk_` keys to the `/openai/v1` surface entirely (today a `gk_` token can also reach the owner's regular app routes that lack `RequireScope`). Scopes limit the scope-guarded routes; a surface/audience restriction would fully contain integration keys.
 - Consider guardrail coverage for non-workspace (personal / service-account) requests if that threat model matters.
+- **Discovered (pre-existing) bug:** the guardrail tuple bootstrap and `seedGuardrailTuples` write `guardrail#admin@workspace:<ws>`, but the `guardrail#admin` relation only permits `user | service_account | team#member` — SpiceDB rejects the write (`subjects of type workspace are not allowed on relation guardrail#admin`). `guardrail#manage` still resolves via the `workspace->manage` arrow, so enforcement is unaffected, but the admin-tuple write always fails (log noise + a wasted write). Fix: drop the `admin@workspace` tuple (redundant with the workspace arrow) or change the `admin` relation to accept a workspace subject.

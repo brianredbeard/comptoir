@@ -110,6 +110,7 @@ func Middleware(sessions SessionStoreInterface, users UserStoreInterface, authPr
 						PrincipalID:           user.Subject,
 						AuthMethod:            AuthMethodGatewayKey,
 						KeycloakSubject:       user.Subject,
+						Scopes:                gk.Scopes,
 						GatewayKeyID:          &gk.ID,
 						GatewayKeyWorkspaceID: &gk.WorkspaceID,
 					}

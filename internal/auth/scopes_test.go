@@ -113,4 +113,33 @@ func TestRequireScope(t *testing.T) {
 		assert.False(t, called, "a scopeless PAT must have no access, not full access")
 		assert.Equal(t, http.StatusForbidden, w.Code)
 	})
+
+	// Gateway keys are scope-limited too (least privilege): a gk_ key only reaches
+	// routes whose required scope it was granted.
+	gkReq := func(scopes []string) *http.Request {
+		req := httptest.NewRequest("GET", "/test", nil)
+		return req.WithContext(WithPrincipal(req.Context(), &PrincipalContext{
+			PrincipalType: PrincipalUser,
+			AuthMethod:    AuthMethodGatewayKey,
+			Scopes:        scopes,
+		}))
+	}
+
+	t.Run("allows request when gateway key has required scope", func(t *testing.T) {
+		called := false
+		wrapped := RequireScope("chat:write")(okHandler(&called))
+		w := httptest.NewRecorder()
+		wrapped.ServeHTTP(w, gkReq([]string{"chat:read", "chat:write"}))
+		assert.True(t, called)
+		assert.Equal(t, http.StatusOK, w.Code)
+	})
+
+	t.Run("blocks request when gateway key lacks required scope", func(t *testing.T) {
+		called := false
+		wrapped := RequireScope("chat:write")(okHandler(&called))
+		w := httptest.NewRecorder()
+		wrapped.ServeHTTP(w, gkReq([]string{"chat:read"}))
+		assert.False(t, called, "a chat:read-only gateway key must not reach a chat:write route")
+		assert.Equal(t, http.StatusForbidden, w.Code)
+	})
 }

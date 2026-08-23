@@ -30,8 +30,8 @@ func TestMiddlewareChain_GatewayKeyPath(t *testing.T) {
 		WithArgs(pgxmock.AnyArg()). // HMAC hash of the presented token
 		WillReturnRows(pgxmock.NewRows([]string{
 			"id", "workspace_id", "name", "description", "owner_user_id",
-			"enabled", "created_at", "last_used_at", "expires_at",
-		}).AddRow(keyID, wsID, "ci-key", "", ownerID, true, time.Now(), nil, nil))
+			"enabled", "created_at", "last_used_at", "expires_at", "scopes",
+		}).AddRow(keyID, wsID, "ci-key", "", ownerID, true, time.Now(), nil, nil, []string{"chat:write"}))
 
 	gkStore := NewGatewayKeyStore(mock, nil, []byte("test-secret"))
 
@@ -60,6 +60,7 @@ func TestMiddlewareChain_GatewayKeyPath(t *testing.T) {
 	assert.Equal(t, keyID, *captured.GatewayKeyID)
 	require.NotNil(t, captured.GatewayKeyWorkspaceID)
 	assert.Equal(t, wsID, *captured.GatewayKeyWorkspaceID)
+	assert.Equal(t, []string{"chat:write"}, captured.Scopes, "key scopes must flow into the principal")
 	require.NotNil(t, captured.UserID)
 	assert.Equal(t, ownerID, *captured.UserID)
 }

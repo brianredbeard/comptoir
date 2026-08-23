@@ -64,10 +64,10 @@ func TestGatewayKeyStore_Create(t *testing.T) {
 	ownerID := uuid.New()
 
 	mock.ExpectQuery("INSERT INTO gateway_keys").
-		WithArgs(pgxmock.AnyArg(), wsID, "Test Key", "A test key", pgxmock.AnyArg(), pgxmock.AnyArg(), ownerID, pgxmock.AnyArg()).
+		WithArgs(pgxmock.AnyArg(), wsID, "Test Key", "A test key", pgxmock.AnyArg(), pgxmock.AnyArg(), ownerID, pgxmock.AnyArg(), pgxmock.AnyArg()).
 		WillReturnRows(pgxmock.NewRows([]string{"created_at"}).AddRow(time.Now()))
 
-	result, err := store.Create(context.Background(), wsID, "Test Key", "A test key", ownerID, nil)
+	result, err := store.Create(context.Background(), wsID, "Test Key", "A test key", ownerID, nil, []string{"chat:read", "chat:write"})
 	if err != nil {
 		t.Fatalf("Create failed: %v", err)
 	}
@@ -80,6 +80,9 @@ func TestGatewayKeyStore_Create(t *testing.T) {
 	}
 	if result.OwnerUserID != ownerID {
 		t.Errorf("owner_user_id = %s, want %s", result.OwnerUserID, ownerID)
+	}
+	if len(result.Scopes) != 2 || result.Scopes[0] != "chat:read" || result.Scopes[1] != "chat:write" {
+		t.Errorf("scopes = %v, want [chat:read chat:write]", result.Scopes)
 	}
 
 	// Vault should have one secret stored
@@ -101,7 +104,7 @@ func TestGatewayKeyStore_Create_NoVault(t *testing.T) {
 
 	store := NewGatewayKeyStore(mock, nil, []byte("test-hmac-secret"))
 
-	_, err = store.Create(context.Background(), uuid.New(), "Test", "", uuid.New(), nil)
+	_, err = store.Create(context.Background(), uuid.New(), "Test", "", uuid.New(), nil, nil)
 	if err == nil {
 		t.Fatal("expected error when Vault is nil")
 	}
@@ -123,10 +126,10 @@ func TestGatewayKeyStore_ValidateKey(t *testing.T) {
 	keyID := uuid.New()
 
 	mock.ExpectQuery("INSERT INTO gateway_keys").
-		WithArgs(pgxmock.AnyArg(), wsID, "Test Key", "", pgxmock.AnyArg(), pgxmock.AnyArg(), ownerID, pgxmock.AnyArg()).
+		WithArgs(pgxmock.AnyArg(), wsID, "Test Key", "", pgxmock.AnyArg(), pgxmock.AnyArg(), ownerID, pgxmock.AnyArg(), pgxmock.AnyArg()).
 		WillReturnRows(pgxmock.NewRows([]string{"created_at"}).AddRow(time.Now()))
 
-	result, err := store.Create(context.Background(), wsID, "Test Key", "", ownerID, nil)
+	result, err := store.Create(context.Background(), wsID, "Test Key", "", ownerID, nil, []string{"chat:read"})
 	if err != nil {
 		t.Fatalf("Create failed: %v", err)
 	}
@@ -136,8 +139,8 @@ func TestGatewayKeyStore_ValidateKey(t *testing.T) {
 		WithArgs(pgxmock.AnyArg()). // HMAC hash
 		WillReturnRows(pgxmock.NewRows([]string{
 			"id", "workspace_id", "name", "description", "owner_user_id",
-			"enabled", "created_at", "last_used_at", "expires_at",
-		}).AddRow(keyID, wsID, "Test Key", "", ownerID, true, time.Now(), nil, nil))
+			"enabled", "created_at", "last_used_at", "expires_at", "scopes",
+		}).AddRow(keyID, wsID, "Test Key", "", ownerID, true, time.Now(), nil, nil, []string{"chat:read"}))
 
 	gk, err := store.ValidateKey(context.Background(), result.Token)
 	if err != nil {
@@ -148,6 +151,9 @@ func TestGatewayKeyStore_ValidateKey(t *testing.T) {
 	}
 	if gk.WorkspaceID != wsID {
 		t.Errorf("workspace_id = %s, want %s", gk.WorkspaceID, wsID)
+	}
+	if len(gk.Scopes) != 1 || gk.Scopes[0] != "chat:read" {
+		t.Errorf("scopes = %v, want [chat:read]", gk.Scopes)
 	}
 
 	if err := mock.ExpectationsWereMet(); err != nil {
@@ -168,8 +174,8 @@ func TestGatewayKeyStore_ValidateKey_Disabled(t *testing.T) {
 		WithArgs(pgxmock.AnyArg()).
 		WillReturnRows(pgxmock.NewRows([]string{
 			"id", "workspace_id", "name", "description", "owner_user_id",
-			"enabled", "created_at", "last_used_at", "expires_at",
-		}).AddRow(uuid.New(), uuid.New(), "Test", "", uuid.New(), false, time.Now(), nil, nil))
+			"enabled", "created_at", "last_used_at", "expires_at", "scopes",
+		}).AddRow(uuid.New(), uuid.New(), "Test", "", uuid.New(), false, time.Now(), nil, nil, []string{"chat:read"}))
 
 	_, err = store.ValidateKey(context.Background(), "gk_test-token-value")
 	if err == nil {
@@ -191,8 +197,8 @@ func TestGatewayKeyStore_ValidateKey_Expired(t *testing.T) {
 		WithArgs(pgxmock.AnyArg()).
 		WillReturnRows(pgxmock.NewRows([]string{
 			"id", "workspace_id", "name", "description", "owner_user_id",
-			"enabled", "created_at", "last_used_at", "expires_at",
-		}).AddRow(uuid.New(), uuid.New(), "Test", "", uuid.New(), true, time.Now(), nil, &pastTime))
+			"enabled", "created_at", "last_used_at", "expires_at", "scopes",
+		}).AddRow(uuid.New(), uuid.New(), "Test", "", uuid.New(), true, time.Now(), nil, &pastTime, []string{"chat:read"}))
 
 	_, err = store.ValidateKey(context.Background(), "gk_test-token-value")
 	if err == nil {
@@ -220,8 +226,8 @@ func TestGatewayKeyStore_ValidateKey_CacheHit(t *testing.T) {
 		WithArgs(pgxmock.AnyArg()).
 		WillReturnRows(pgxmock.NewRows([]string{
 			"id", "workspace_id", "name", "description", "owner_user_id",
-			"enabled", "created_at", "last_used_at", "expires_at",
-		}).AddRow(keyID, wsID, "Test", "", ownerID, true, time.Now(), nil, nil))
+			"enabled", "created_at", "last_used_at", "expires_at", "scopes",
+		}).AddRow(keyID, wsID, "Test", "", ownerID, true, time.Now(), nil, nil, []string{"chat:read"}))
 
 	gk1, err := store.ValidateKey(context.Background(), token)
 	if err != nil {

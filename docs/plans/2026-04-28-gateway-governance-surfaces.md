@@ -64,7 +64,7 @@ Type: Feature
 | Requirement | Status After This Plan | Remaining Work | Next Phase/Doc |
 |-------------|----------------------|----------------|----------------|
 | `AGW-R5` | Extended — ReBAC spine now covers agents, guardrails, gateway keys | None for this plan's surfaces | Maintained |
-| `AGW-R6` (gateway_key) | ~~Partial — user-owned management + enforcement~~ **Corrected 2026-08-23:** workspace-binding added (`4b9db19`); `gk_` auth path now wired (`8831115`, config-gated on `GATEWAY_KEY_HMAC_SECRET`) | SA-owned keys, rotation, fine-grained scopes | Phase 9 |
+| `AGW-R6` (gateway_key) | ~~Partial — user-owned management + enforcement~~ **Corrected 2026-08-23:** workspace-binding added (`4b9db19`); `gk_` auth path wired (`8831115`, config-gated); fine-grained scopes added (migration 000052) | SA-owned keys, rotation | Phase 9 |
 | `AGW-R6` (guardrail) | ~~Partial — pre-execution enforcement~~ **Corrected 2026-08-23:** enforcement was never wired; now live (`a7b0307`, `61e23a6`), per-principal `apply` gate removed, fail-closed | Post-execution response filtering, ML injection, drop vestigial `guardrail#apply` | Phase 9 |
 | `AGW-R6` (agent) | Done — per-operation ReBAC enforcement | None | N/A |
 | `AGW-R6` (integration_key budget) | Done — end-to-end wiring | None (requires `BUDGET_MULTI_SCOPE_ENABLED=true`) | N/A |

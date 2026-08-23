@@ -30,6 +30,7 @@ func (h *Handler) HandleCreateGatewayKey(w http.ResponseWriter, r *http.Request)
 		WorkspaceID string     `json:"workspace_id"`
 		Name        string     `json:"name"`
 		Description string     `json:"description"`
+		Scopes      []string   `json:"scopes,omitempty"`
 		ExpiresAt   *time.Time `json:"expires_at,omitempty"`
 	}
 
@@ -41,6 +42,19 @@ func (h *Handler) HandleCreateGatewayKey(w http.ResponseWriter, r *http.Request)
 	if req.Name == "" {
 		api.WriteError(w, http.StatusBadRequest, "INVALID_NAME", "name is required")
 		return
+	}
+
+	// Validate / normalize scopes. Omitted → full gateway access (callers narrow
+	// as needed); unknown scopes are rejected (least privilege by explicit grant).
+	if len(req.Scopes) == 0 {
+		req.Scopes = []string{"chat:read", "chat:write"}
+	} else {
+		for _, s := range req.Scopes {
+			if !auth.ValidGatewayKeyScopes[s] {
+				api.WriteError(w, http.StatusBadRequest, "INVALID_SCOPE", "unknown scope: "+s)
+				return
+			}
+		}
 	}
 
 	wsID, err := uuid.Parse(req.WorkspaceID)
@@ -58,7 +72,7 @@ func (h *Handler) HandleCreateGatewayKey(w http.ResponseWriter, r *http.Request)
 	}
 
 	// Create key (HMAC hash → Vault → DB)
-	result, err := h.gatewayKeyStore.Create(ctx, wsID, req.Name, req.Description, user.ID, req.ExpiresAt)
+	result, err := h.gatewayKeyStore.Create(ctx, wsID, req.Name, req.Description, user.ID, req.ExpiresAt, req.Scopes)
 	if err != nil {
 		slog.Error("create gateway key failed", "error", err)
 		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to create gateway key")
