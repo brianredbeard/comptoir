@@ -147,8 +147,8 @@ func Load() (*Config, error) {
 		},
 		ListenAddr:              getEnvOrDefault("CHATPLATFORM_LISTEN_ADDR", ":8080"),
 		MCPAllowedHosts:         parseCommaSeparated(os.Getenv("CHATPLATFORM_MCP_ALLOWED_HOSTS")),
-		WorkspaceEnforcementMode: getEnvOrDefault("CHATPLATFORM_WORKSPACE_ENFORCEMENT", "log"),
-		ToolEnforcementMode:      getEnvOrDefault("CHATPLATFORM_TOOL_ENFORCEMENT", "log"),
+		WorkspaceEnforcementMode: getEnvOrDefault("CHATPLATFORM_WORKSPACE_ENFORCEMENT", "enforce"),
+		ToolEnforcementMode:      getEnvOrDefault("CHATPLATFORM_TOOL_ENFORCEMENT", "enforce"),
 		KnownTools:               parseCommaSeparated(os.Getenv("CHATPLATFORM_KNOWN_TOOLS")),
 	}
 

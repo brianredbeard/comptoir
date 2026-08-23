@@ -154,12 +154,12 @@ func TestExternalURL(t *testing.T) {
 }
 
 func TestWorkspaceEnforcementMode(t *testing.T) {
-	t.Run("defaults to log", func(t *testing.T) {
+	t.Run("defaults to enforce", func(t *testing.T) {
 		os.Clearenv()
 
 		cfg, err := Load()
 		require.NoError(t, err)
-		assert.Equal(t, "log", cfg.WorkspaceEnforcementMode)
+		assert.Equal(t, "enforce", cfg.WorkspaceEnforcementMode)
 	})
 
 	t.Run("loads log from env", func(t *testing.T) {
@@ -201,12 +201,12 @@ func TestWorkspaceEnforcementMode(t *testing.T) {
 }
 
 func TestToolEnforcementMode(t *testing.T) {
-	t.Run("defaults to log", func(t *testing.T) {
+	t.Run("defaults to enforce", func(t *testing.T) {
 		os.Clearenv()
 
 		cfg, err := Load()
 		require.NoError(t, err)
-		assert.Equal(t, "log", cfg.ToolEnforcementMode)
+		assert.Equal(t, "enforce", cfg.ToolEnforcementMode)
 	})
 
 	t.Run("rejects invalid mode", func(t *testing.T) {

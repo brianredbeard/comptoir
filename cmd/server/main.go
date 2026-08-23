@@ -452,7 +452,7 @@ func run(logger *slog.Logger) error {
 					executorFactory := aigateway.NewRegistryExecutorFactory(providerRegistry)
 					var authFilter gwRouter.AuthorizationFilter
 					if rt.AuthzChecker != nil {
-						authFilter = aigateway.NewReBACSAuthFilter(rt.AuthzChecker, false)
+						authFilter = aigateway.NewReBACSAuthFilter(rt.AuthzChecker, true) // strict: fail-closed on authz errors
 					}
 					// Create health tracker for operational routing
 					healthTracker = gwRouter.NewHealthTracker(gwRouter.HealthConfig{
