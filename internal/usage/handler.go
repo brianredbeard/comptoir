@@ -329,7 +329,7 @@ func (h *Handler) HandleQueryByTime(w http.ResponseWriter, r *http.Request) {
 	providerID := r.URL.Query().Get("provider_id")
 
 	baseQuery := fmt.Sprintf(`
-		SELECT DATE_TRUNC('%s', tu.created_at)::date as label,
+		SELECT DATE_TRUNC('%s', tu.created_at)::date::text as label,
 		       SUM(tu.input_tokens)::int as input_tokens,
 		       SUM(tu.output_tokens)::int as output_tokens,
 		       COALESCE(SUM(tu.cost_usd), 0) as total_cost_usd,

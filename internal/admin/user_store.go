@@ -22,7 +22,7 @@ func NewUserStore(pool *pgxpool.Pool) *UserStore {
 // ListUsers returns all users
 func (s *UserStore) ListUsers(ctx context.Context) ([]*models.User, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, keycloak_sub, email, display_name, avatar_url, status, created_at, last_login_at
+		SELECT id, keycloak_sub, email, COALESCE(display_name, '') AS display_name, avatar_url, status, created_at, last_login_at
 		FROM users ORDER BY created_at DESC
 	`)
 	if err != nil {
@@ -62,7 +62,7 @@ func (s *UserStore) GetByIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUI
 	}
 
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, email, display_name FROM users WHERE id = ANY($1)
+		SELECT id, email, COALESCE(display_name, '') AS display_name FROM users WHERE id = ANY($1)
 	`, ids)
 	if err != nil {
 		return nil, fmt.Errorf("get users by IDs: %w", err)
@@ -99,7 +99,7 @@ func (s *UserStore) SearchByEmail(ctx context.Context, query string, limit int) 
 	}
 
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, keycloak_sub, email, display_name, avatar_url, status, created_at, last_login_at
+		SELECT id, keycloak_sub, email, COALESCE(display_name, '') AS display_name, avatar_url, status, created_at, last_login_at
 		FROM users
 		WHERE email ILIKE $1 AND status = 'active'
 		ORDER BY email

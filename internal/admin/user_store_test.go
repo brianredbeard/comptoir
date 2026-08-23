@@ -24,7 +24,7 @@ func TestUserStore_ListUsers(t *testing.T) {
 		avatar := "https://example.com/a.png"
 		now := time.Now()
 
-		mock.ExpectQuery("SELECT id, keycloak_sub, email, display_name, avatar_url, status, created_at, last_login_at\\s+FROM users ORDER BY created_at DESC").
+		mock.ExpectQuery("SELECT id, keycloak_sub, email").
 			WillReturnRows(pgxmock.NewRows(cols).
 				AddRow(id, "kc-sub", "a@example.com", "Alice", &avatar, "active", now, &now))
 
@@ -142,7 +142,7 @@ func TestUserStore_GetByIDs(t *testing.T) {
 		id2 := uuid.New()
 		ids := []uuid.UUID{id1, id2}
 
-		mock.ExpectQuery("SELECT id, email, display_name FROM users WHERE id = ANY\\(\\$1\\)").
+		mock.ExpectQuery("FROM users WHERE id = ANY\\(\\$1\\)").
 			WithArgs(ids).
 			WillReturnRows(pgxmock.NewRows(cols).
 				AddRow(id1, "a@example.com", "Alice").
@@ -164,7 +164,7 @@ func TestUserStore_GetByIDs(t *testing.T) {
 
 		store := &UserStore{pool: mock}
 		ids := []uuid.UUID{uuid.New()}
-		mock.ExpectQuery("SELECT id, email, display_name").WithArgs(ids).WillReturnError(assert.AnError)
+		mock.ExpectQuery("FROM users WHERE id = ANY").WithArgs(ids).WillReturnError(assert.AnError)
 
 		_, err = store.GetByIDs(context.Background(), ids)
 		require.Error(t, err)

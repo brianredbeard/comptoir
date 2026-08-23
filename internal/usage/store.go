@@ -316,7 +316,7 @@ func SplitModelID(fullModelID string) (providerName, modelID string, err error) 
 // ListAllUserBudgets returns all users with budget configuration and current spend
 func (s *Store) ListAllUserBudgets(ctx context.Context) ([]BudgetUserInfo, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT u.id, u.email, u.display_name, u.monthly_budget_usd, u.budget_reset_day,
+		SELECT u.id, u.email, COALESCE(u.display_name, '') AS display_name, u.monthly_budget_usd, u.budget_reset_day,
 		       u.default_cost_center, COALESCE(SUM(tu.cost_usd), 0) as current_spend
 		FROM users u
 		LEFT JOIN token_usage tu ON tu.user_id = u.id
