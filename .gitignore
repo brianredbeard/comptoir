@@ -21,6 +21,7 @@ Thumbs.db
 .env
 .env.local
 .env.production
+.env.dev
 
 # Build artifacts
 /client/build/
@@ -29,10 +30,10 @@ node_modules/
 
 # Superpowers
 .superpowers/
-# Build artifacts
-server
-chatui
-chatplatform-server
+# Build artifacts (anchored to repo root so cmd/server/ source is NOT ignored)
+/server
+/chatui
+/chatplatform-server
 
 # Embedded frontend dist (copied from web/dist during build)
 internal/assets/dist/
