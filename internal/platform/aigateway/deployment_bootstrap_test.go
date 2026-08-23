@@ -508,3 +508,37 @@ func TestEnsureToolTuples_ReadErrorSkips(t *testing.T) {
 		t.Errorf("expected 0 writes on read error (fail-closed), got %d", len(checker.writtenUpdates))
 	}
 }
+
+// TestEnsureGuardrailTuples_WritesOnlyWorkspaceRelation guards against the
+// regression where an invalid guardrail#admin@workspace tuple was written
+// (SpiceDB rejects it; guardrail#manage resolves via workspace->manage anyway).
+func TestEnsureGuardrailTuples_WritesOnlyWorkspaceRelation(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatalf("failed to create mock: %v", err)
+	}
+	defer mock.Close()
+
+	gID := uuid.New().String()
+	wsID := uuid.New().String()
+	mock.ExpectQuery("SELECT id, workspace_id FROM guardrails").
+		WillReturnRows(pgxmock.NewRows([]string{"id", "workspace_id"}).AddRow(gID, wsID))
+
+	checker := &mockCheckerForBootstrap{}
+	if err := ensureGuardrailTuples(context.Background(), checker, mock); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if len(checker.writtenUpdates) != 1 {
+		t.Fatalf("expected exactly 1 tuple (workspace only), got %d: %+v", len(checker.writtenUpdates), checker.writtenUpdates)
+	}
+	u := checker.writtenUpdates[0]
+	if u.ResourceType != "guardrail" || u.Relation != "workspace" || u.SubjectType != "workspace" || u.SubjectID != wsID {
+		t.Errorf("expected guardrail#workspace@workspace:%s, got %+v", wsID, u)
+	}
+	for _, w := range checker.writtenUpdates {
+		if w.Relation == "admin" && w.SubjectType == "workspace" {
+			t.Errorf("must not write invalid admin@workspace tuple: %+v", w)
+		}
+	}
+}

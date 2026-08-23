@@ -230,20 +230,16 @@ func ensureGuardrailTuples(ctx context.Context, checker rebac.Checker, pool DBQu
 			continue
 		}
 
+		// Only the workspace relation is written. guardrail#manage resolves via
+		// `workspace->manage` on this tuple, so no admin tuple is needed — and an
+		// admin@workspace tuple is invalid anyway (the admin relation only permits
+		// user | service_account | team#member, not workspace subjects).
 		updates = append(updates,
 			rebac.RelationshipUpdate{
 				Operation:    rebac.RelationshipCreate,
 				ResourceType: "guardrail",
 				ResourceID:   guardrailID,
 				Relation:     "workspace",
-				SubjectType:  "workspace",
-				SubjectID:    wsID,
-			},
-			rebac.RelationshipUpdate{
-				Operation:    rebac.RelationshipCreate,
-				ResourceType: "guardrail",
-				ResourceID:   guardrailID,
-				Relation:     "admin",
 				SubjectType:  "workspace",
 				SubjectID:    wsID,
 			},

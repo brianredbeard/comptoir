@@ -273,20 +273,16 @@ func (h *Handler) HandleDeleteGuardrail(w http.ResponseWriter, r *http.Request) 
 
 // seedGuardrailTuples writes SpiceDB tuples for a guardrail resource.
 func (h *Handler) seedGuardrailTuples(ctx context.Context, guardrailID, workspaceID uuid.UUID) error {
+	// Only the workspace relation is written. guardrail#manage resolves via
+	// `workspace->manage` on this tuple, so no admin tuple is needed — and an
+	// admin@workspace tuple is invalid anyway (the admin relation only permits
+	// user | service_account | team#member, not workspace subjects).
 	updates := []rebac.RelationshipUpdate{
 		{
 			Operation:    rebac.RelationshipCreate,
 			ResourceType: "guardrail",
 			ResourceID:   guardrailID.String(),
 			Relation:     "workspace",
-			SubjectType:  "workspace",
-			SubjectID:    workspaceID.String(),
-		},
-		{
-			Operation:    rebac.RelationshipCreate,
-			ResourceType: "guardrail",
-			ResourceID:   guardrailID.String(),
-			Relation:     "admin",
 			SubjectType:  "workspace",
 			SubjectID:    workspaceID.String(),
 		},
