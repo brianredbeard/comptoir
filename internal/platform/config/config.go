@@ -20,6 +20,8 @@ type Config struct {
 	RAG         RAGConfig
 	Upload          UploadConfig
 	ListenAddr              string
+	RateLimitRPS             int      // per-IP requests/sec (<=0 disables). Default 20.
+	RateLimitBurst           int      // per-IP burst. Default 40.
 	MCPAllowedHosts          []string // hostnames allowed to bypass SSRF check for MCP proxying
 	WorkspaceEnforcementMode string   // log, warn, or enforce (default: log)
 	ToolEnforcementMode      string   // log, warn, or enforce (default: log)
@@ -160,6 +162,8 @@ func Load() (*Config, error) {
 			Dir: getEnvOrDefault("CHATPLATFORM_UPLOAD_DIR", "data/uploads/"),
 		},
 		ListenAddr:              getEnvOrDefault("CHATPLATFORM_LISTEN_ADDR", ":8080"),
+		RateLimitRPS:             getEnvIntOrDefault("CHATPLATFORM_RATE_LIMIT_RPS", 20),
+		RateLimitBurst:           getEnvIntOrDefault("CHATPLATFORM_RATE_LIMIT_BURST", 40),
 		MCPAllowedHosts:         parseCommaSeparated(os.Getenv("CHATPLATFORM_MCP_ALLOWED_HOSTS")),
 		WorkspaceEnforcementMode: getEnvOrDefault("CHATPLATFORM_WORKSPACE_ENFORCEMENT", "enforce"),
 		ToolEnforcementMode:      getEnvOrDefault("CHATPLATFORM_TOOL_ENFORCEMENT", "enforce"),
@@ -220,6 +224,16 @@ func splitAndTrim(s string) []string {
 		}
 	}
 	return out
+}
+
+// getEnvIntOrDefault parses an int env var, returning defaultValue if unset or invalid.
+func getEnvIntOrDefault(key string, defaultValue int) int {
+	if v := os.Getenv(key); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			return n
+		}
+	}
+	return defaultValue
 }
 
 func getEnvOrDefault(key, defaultValue string) string {

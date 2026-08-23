@@ -176,6 +176,10 @@ func run(logger *slog.Logger) error {
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
 	r.Use(securityHeaders)
+	// Per-IP rate limiting (after RealIP so the client IP is accurate).
+	if cfg.RateLimitRPS > 0 {
+		r.Use(newIPRateLimiter(cfg.RateLimitRPS, cfg.RateLimitBurst).middleware)
+	}
 	r.Use(appOtel.HTTPMiddleware)
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   []string{"http://localhost:3000", "http://127.0.0.1:3000"},
