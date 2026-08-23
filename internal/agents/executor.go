@@ -75,6 +75,20 @@ type gatewayProvider struct {
 	gatewayCtx  core.GatewayContext
 }
 
+// agentRunPrincipalID returns the identity that governs a run: the initiating
+// user if present, otherwise the install's creator (so scheduled/headless runs
+// are still authorized/budgeted through the gateway). Returns nil when neither
+// is known, in which case the caller uses the direct provider path.
+func agentRunPrincipalID(run *models.AgentRun, execCtx *ExecutionContext) *uuid.UUID {
+	if run != nil && run.InitiatedBy != nil {
+		return run.InitiatedBy
+	}
+	if execCtx != nil && execCtx.Install != nil && execCtx.Install.CreatedBy != nil {
+		return execCtx.Install.CreatedBy
+	}
+	return nil
+}
+
 func (g *gatewayProvider) Name() string { return "aigateway" }
 
 func (g *gatewayProvider) Completion(ctx context.Context, params providers.CompletionParams) (*providers.ChatCompletion, error) {
@@ -108,17 +122,21 @@ func (e *LLMExecutor) Execute(ctx context.Context, run *models.AgentRun, execCtx
 		return fmt.Errorf("resolve model: %w", err)
 	}
 
-	// Select the completion path. User-initiated runs route through the governed
-	// gateway (authz/budget/guardrails/usage). Headless/scheduled runs (no
-	// initiating user, hence no principal for budget/authz attribution) and
-	// deployments without a gateway fall back to the direct provider path.
+	// Select the completion path. Runs route through the governed gateway
+	// (authz/budget/guardrails/usage) whenever a principal is available:
+	// user-initiated runs use the initiator; scheduled/headless runs fall back
+	// to the install's creator (a workspace member with authorization), so they
+	// are governed too. Budget is workspace-scoped regardless of which member is
+	// the principal. Runs with no resolvable principal, or deployments without a
+	// gateway, use the direct provider path.
+	principalID := agentRunPrincipalID(run, execCtx)
 	var provider providers.Provider
 	var resolvedModel string
-	if e.gatewayRuntime != nil && run.InitiatedBy != nil {
+	if e.gatewayRuntime != nil && principalID != nil {
 		provider = &gatewayProvider{
 			rt: e.gatewayRuntime,
 			principal: core.Principal{
-				ID:          *run.InitiatedBy,
+				ID:          *principalID,
 				SubjectType: core.SubjectTypeUser,
 				AuthMethod:  core.AuthMethodSession,
 			},

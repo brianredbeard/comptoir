@@ -8,6 +8,7 @@ import (
 	"github.com/mozilla-ai/any-llm-go/providers"
 	"github.com/redhat/chatplatform/pkg/aigateway/core"
 	gwruntime "github.com/redhat/chatplatform/pkg/aigateway/runtime"
+	"github.com/redhat/chatplatform/pkg/models"
 )
 
 // The gateway adapter must delegate to the runtime and surface errors safely:
@@ -35,4 +36,33 @@ func TestGatewayProvider_ErrorPathContract(t *testing.T) {
 	if err := <-errs; err == nil {
 		t.Error("expected error on the error channel")
 	}
+}
+
+func TestAgentRunPrincipalID(t *testing.T) {
+	initiator := uuid.New()
+	installer := uuid.New()
+
+	t.Run("prefers initiating user", func(t *testing.T) {
+		run := &models.AgentRun{InitiatedBy: &initiator}
+		ec := &ExecutionContext{Install: &models.AgentInstall{CreatedBy: &installer}}
+		if got := agentRunPrincipalID(run, ec); got == nil || *got != initiator {
+			t.Errorf("got %v, want initiator", got)
+		}
+	})
+
+	t.Run("falls back to install creator for headless runs", func(t *testing.T) {
+		run := &models.AgentRun{} // no initiator (scheduled)
+		ec := &ExecutionContext{Install: &models.AgentInstall{CreatedBy: &installer}}
+		if got := agentRunPrincipalID(run, ec); got == nil || *got != installer {
+			t.Errorf("got %v, want installer", got)
+		}
+	})
+
+	t.Run("nil when no identity is known", func(t *testing.T) {
+		run := &models.AgentRun{}
+		ec := &ExecutionContext{Install: &models.AgentInstall{}}
+		if got := agentRunPrincipalID(run, ec); got != nil {
+			t.Errorf("got %v, want nil (direct path)", got)
+		}
+	})
 }
