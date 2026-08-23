@@ -264,8 +264,6 @@ func run(logger *slog.Logger) error {
 		patHandler = auth.NewPATHandler(patStore)
 	}
 
-	authMiddleware := auth.Middleware(sessions, userStore, rt.AuthProvider, patStore)
-
 	// STANDARD/SCALED-only services (require Postgres)
 	var vaultClient *vault.Client
 	var auditStoreGlobal *audit.Store
@@ -294,6 +292,22 @@ func run(logger *slog.Logger) error {
 	if providerRegistry == nil {
 		providerRegistry = llm.NewRegistry(nil, nil)
 	}
+
+	// Gateway key (gk_) auth — enabled only when an HMAC secret is configured and
+	// a Postgres pool exists. Validation is HMAC-only (no Vault); key creation
+	// additionally needs Vault. Without the secret, gk_ auth stays disabled and
+	// gk_ bearer tokens fall through to the OIDC path (401).
+	var gatewayKeyStore *auth.GatewayKeyStore
+	if rt.DB.Pool != nil {
+		if secret := os.Getenv("GATEWAY_KEY_HMAC_SECRET"); secret != "" {
+			gatewayKeyStore = auth.NewGatewayKeyStore(rt.DB.Pool.Pool, vaultClient, []byte(secret))
+			slog.Info("gateway key (gk_) auth enabled")
+		} else {
+			slog.Warn("GATEWAY_KEY_HMAC_SECRET not set — gateway key (gk_) auth disabled")
+		}
+	}
+
+	authMiddleware := auth.Middleware(sessions, userStore, rt.AuthProvider, patStore, gatewayKeyStore)
 
 	// Set up upload directory
 	if err := uploads.EnsureDir(cfg.Upload.Dir); err != nil {
@@ -724,6 +738,10 @@ func run(logger *slog.Logger) error {
 					// Enable guardrail CRUD (routes are unmounted while the store is nil).
 					if guardrailStore != nil {
 						usageHandler = usageHandler.WithGuardrailStore(guardrailStore)
+					}
+					// Enable gateway-key CRUD (routes are unmounted while the store is nil).
+					if gatewayKeyStore != nil {
+						usageHandler = usageHandler.WithGatewayKeyStore(gatewayKeyStore)
 					}
 
 					adminHandler.RegisterRoutes(r)

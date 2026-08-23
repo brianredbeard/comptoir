@@ -50,6 +50,14 @@ func (h *Handler) WithGuardrailStore(store *GuardrailStore) *Handler {
 	return h
 }
 
+// WithGatewayKeyStore wires the gateway-key store, enabling the gateway-key CRUD
+// endpoints (they are unmounted while it is nil). Must be called before
+// RegisterRoutes.
+func (h *Handler) WithGatewayKeyStore(store *auth.GatewayKeyStore) *Handler {
+	h.gatewayKeyStore = store
+	return h
+}
+
 // UsageData represents aggregated usage data
 type UsageData struct {
 	Label         string  `json:"label"`
