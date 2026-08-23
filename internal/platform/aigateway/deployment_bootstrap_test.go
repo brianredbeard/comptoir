@@ -25,6 +25,7 @@ func TestEncodeSpiceDBID_MatchesSpiceDBObjectIDRegex(t *testing.T) {
 		"Local ramalama/tinyllama",       // space
 		"a.b:c d_e",                      // mixed disallowed chars
 		"aZ09/_|-=+",                     // includes the escape char literal
+		"weird\\id",                      // backslash: NOT in SpiceDB's charset, must be escaped
 	}
 	for _, in := range inputs {
 		enc := encodeSpiceDBID(in)
@@ -47,6 +48,7 @@ func TestEncodeSpiceDBID_Reversible(t *testing.T) {
 		{"mixed", "a.b:c d_e"},
 		{"empty", ""},
 		{"all allowed", "aZ09/_|-=+"},
+		{"backslash", "weird\\id"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

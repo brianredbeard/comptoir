@@ -56,7 +56,10 @@ func isSpiceDBSafe(c byte) bool {
 	switch {
 	case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
 		return true
-	case c == '/' || c == '_' || c == '-' || c == '|' || c == '\\' || c == '=' || c == '+':
+	// SpiceDB's ObjectId charset is a-zA-Z0-9/_|-=+ and * (the `\-` in the regex
+	// is an escaped hyphen, NOT a backslash — backslash is NOT allowed and must
+	// be escaped like any other disallowed byte).
+	case c == '/' || c == '_' || c == '-' || c == '|' || c == '=' || c == '+':
 		return true
 	default:
 		return false
