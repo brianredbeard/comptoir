@@ -48,5 +48,8 @@ chatplatform.log
 data/uploads/
 data/responses.jsonl
 web/coverage/
+coverage.out
+coverage.html
+coverage-data/
 .worktrees/
 .provider_key

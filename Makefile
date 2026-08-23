@@ -5,7 +5,9 @@ include .env.dev
 export
 
 .PHONY: help dev-up dev-down dev-reset dev-wait dev-status dev-logs \
-        test test-integration test-execution test-e2e proto-gen web-build build docker-build
+        test test-integration test-execution test-e2e \
+        test-coverage test-coverage-all test-coverage-check \
+        proto-gen web-build build docker-build
 
 help: ## Show available commands
 	@grep -hE '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
@@ -72,6 +74,36 @@ test-e2e: ## Run E2E tests against running stack
 
 test: ## Run all unit tests
 	go test ./...
+
+# --- Coverage ---
+#
+# Packages measured for coverage exclude generated protobuf, vendored code, and
+# test-only helper packages so the percentage reflects real, hand-written code.
+# Lazy (=) so `go list` only runs for the coverage targets, not every `make`.
+COVER_PKGS = $(shell go list ./... | grep -vE '/(gen|proto|node_modules|mockprovider)(/|$$)')
+COVER_PKG_CSV = $(shell echo "$(COVER_PKGS)" | tr ' ' ',')
+COVERAGE_MIN ?= 45
+
+test-coverage: ## Unit coverage per package (excl. generated code) → coverage.out + coverage.html
+	go test -covermode=atomic -coverprofile=coverage.out $(COVER_PKGS)
+	@go tool cover -func=coverage.out | tail -1
+	@go tool cover -html=coverage.out -o coverage.html
+	@echo "HTML report: coverage.html"
+
+test-coverage-all: ## Merged unit + integration coverage (requires dev stack) → coverage.out
+	rm -rf coverage-data && mkdir -p coverage-data
+	go test -covermode=atomic -coverpkg=$(COVER_PKG_CSV) $(COVER_PKGS) -args -test.gocoverdir=$(CURDIR)/coverage-data
+	go test -tags integration -covermode=atomic -coverpkg=$(COVER_PKG_CSV) ./test/integration/... -args -test.gocoverdir=$(CURDIR)/coverage-data
+	go tool covdata textfmt -i=coverage-data -o=coverage.out
+	@go tool cover -func=coverage.out | tail -1
+	@go tool cover -html=coverage.out -o coverage.html
+	@echo "HTML report: coverage.html"
+
+test-coverage-check: test-coverage ## Fail if total coverage < COVERAGE_MIN (default 45%)
+	@total=$$(go tool cover -func=coverage.out | awk '/^total:/ {gsub("%","",$$3); print $$3}'); \
+	echo "total coverage: $$total% (minimum $(COVERAGE_MIN)%)"; \
+	awk -v t="$$total" -v m="$(COVERAGE_MIN)" 'BEGIN { exit (t+0 < m+0) }' || \
+	  { echo "FAIL: coverage $$total% is below minimum $(COVERAGE_MIN)%"; exit 1; }
 
 # Defaults
 TIMEOUT ?= 60

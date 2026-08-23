@@ -32,8 +32,29 @@ The exception is execution-provider-dependent coverage:
 - Expectation: run against a fully running stack
 - Failure meaning: stack health issue, broken cross-service contract, or product regression
 
+## Coverage
+
+Go coverage is wired through `go test -cover`. Generated protobuf, vendored, and
+test-only helper packages are excluded so the percentage reflects hand-written code.
+
+- `make test-coverage` — per-package unit coverage. Writes `coverage.out` and an
+  HTML report (`coverage.html`) and prints the total. Fast; no dev stack needed.
+- `make test-coverage-all` — merged **unit + integration** coverage via
+  `-test.gocoverdir` + `go tool covdata`. Requires the dev stack (same env as
+  `make test-integration`). This is the accurate picture: much of the server code
+  (e.g. `cmd/server`, `internal/chat`) is exercised by integration tests, so the
+  unit-only number understates real coverage.
+- `make test-coverage-check` — fails if the total is below `COVERAGE_MIN`
+  (default 45%). Override with `make test-coverage-check COVERAGE_MIN=50`. Intended
+  as a regression floor to ratchet upward over time.
+
+Inspect gaps with `go tool cover -func=coverage.out` (per-function) or open
+`coverage.html` (per-line, in-browser). Coverage artifacts are git-ignored.
+
 ## Recommended Workflow
 
 1. Run unit tests during normal development.
 2. Run `make test-integration` only when the dev stack is expected to be up and reachable.
 3. Treat integration preflight failures as setup problems first, not skipped coverage.
+4. Check coverage with `make test-coverage` (fast) or `make test-coverage-all`
+   (accurate, needs the stack) before merging changes to critical packages.
