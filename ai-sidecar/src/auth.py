@@ -29,7 +29,7 @@ class TokenAuthInterceptor(grpc.aio.ServerInterceptor):
                 grpc.StatusCode.UNAUTHENTICATED, "missing or invalid sidecar token"
             )
 
-        self._deny = grpc.aio.unary_unary_rpc_method_handler(_deny)
+        self._deny = grpc.unary_unary_rpc_method_handler(_deny)
 
     async def intercept_service(self, continuation, handler_call_details):
         method = handler_call_details.method or ""

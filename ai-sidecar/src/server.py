@@ -26,6 +26,16 @@ async def serve():
     config = load_config()
     db_pool = None
 
+    # Fail fast on missing service-to-service auth (N1) — before loading the DB
+    # pool or the embedding model, so misconfiguration is caught immediately.
+    tls_enabled = bool(config.sidecar_tls_cert_file and config.sidecar_tls_key_file)
+    if not config.sidecar_auth_token and not tls_enabled:
+        raise RuntimeError(
+            "sidecar refuses to start without authentication: set "
+            "CHATPLATFORM_SIDECAR_AUTH_TOKEN and/or mTLS "
+            "(CHATPLATFORM_SIDECAR_TLS_CERT_FILE/KEY_FILE)."
+        )
+
     try:
         # Validate required config
         if not config.database_url:
@@ -56,16 +66,8 @@ async def serve():
         pipeline = RAGPipeline(embedding_provider, db_pool, config)
         retriever = Retriever(embedding_provider, db_pool)
 
-        # Service-to-service security (N1): require a shared-secret token and/or
-        # mTLS. Refuse to start fully unauthenticated.
-        tls_enabled = bool(config.sidecar_tls_cert_file and config.sidecar_tls_key_file)
-        if not config.sidecar_auth_token and not tls_enabled:
-            raise RuntimeError(
-                "sidecar refuses to start without authentication: set "
-                "CHATPLATFORM_SIDECAR_AUTH_TOKEN and/or mTLS "
-                "(CHATPLATFORM_SIDECAR_TLS_CERT_FILE/KEY_FILE)."
-            )
-
+        # Service-to-service security (N1): shared-secret token interceptor
+        # (validated at startup above) and/or mTLS (configured on the port below).
         interceptors = []
         if config.sidecar_auth_token:
             interceptors.append(TokenAuthInterceptor(config.sidecar_auth_token))
