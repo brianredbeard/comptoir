@@ -49,6 +49,9 @@ type KeycloakConfig struct {
 	Realm        string
 	ClientID     string
 	ClientSecret string
+	// AcceptedAudiences are additional aud/azp values accepted on bearer access
+	// tokens (beyond ClientID). Comma-separated in CHATPLATFORM_ACCEPTED_AUDIENCES.
+	AcceptedAudiences []string
 }
 
 type SpiceDBConfig struct {
@@ -124,8 +127,9 @@ func Load() (*Config, error) {
 		Keycloak: KeycloakConfig{
 			URL:          getEnvOrDefault("CHATPLATFORM_KEYCLOAK_URL", "http://localhost:8180"),
 			Realm:        getEnvOrDefault("CHATPLATFORM_KEYCLOAK_REALM", "chatplatform"),
-			ClientID:     getEnvOrDefault("CHATPLATFORM_KEYCLOAK_CLIENT_ID", "chatplatform-app"),
-			ClientSecret: getEnvOrDefault("CHATPLATFORM_KEYCLOAK_CLIENT_SECRET", "dev-client-secret"),
+			ClientID:          getEnvOrDefault("CHATPLATFORM_KEYCLOAK_CLIENT_ID", "chatplatform-app"),
+			ClientSecret:      getEnvOrDefault("CHATPLATFORM_KEYCLOAK_CLIENT_SECRET", "dev-client-secret"),
+			AcceptedAudiences: splitAndTrim(os.Getenv("CHATPLATFORM_ACCEPTED_AUDIENCES")),
 		},
 		SpiceDB: SpiceDBConfig{
 			Endpoint: getEnvOrDefault("CHATPLATFORM_SPICEDB_ENDPOINT", "localhost:50051"),
@@ -192,6 +196,20 @@ func defaultProviders(mode string) ProvidersConfig {
 			RAG:     "sidecar",
 		}
 	}
+}
+
+// splitAndTrim splits a comma-separated env value into trimmed, non-empty items.
+func splitAndTrim(s string) []string {
+	if s == "" {
+		return nil
+	}
+	var out []string
+	for _, part := range strings.Split(s, ",") {
+		if p := strings.TrimSpace(part); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func getEnvOrDefault(key, defaultValue string) string {

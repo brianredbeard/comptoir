@@ -20,7 +20,7 @@ func TestOIDCAuthProvider_GetLoginURL(t *testing.T) {
 	ctx := context.Background()
 
 	// Skip if OIDC provider can't be initialized in test
-	provider, err := NewOIDCProvider(ctx, "http://localhost:8180/realms/test", "test-client", "secret", "http://localhost:8080/callback")
+	provider, err := NewOIDCProvider(ctx, "http://localhost:8180/realms/test", "test-client", "secret", "http://localhost:8080/callback", nil)
 	if err != nil {
 		t.Skip("OIDC provider not available in test")
 	}
@@ -49,7 +49,7 @@ func TestOIDCAuthProvider_HandleCallback(t *testing.T) {
 func TestOIDCAuthProvider_GetLogoutURL(t *testing.T) {
 	ctx := context.Background()
 
-	provider, err := NewOIDCProvider(ctx, "http://localhost:8180/realms/test", "test-client", "secret", "http://localhost:8080/callback")
+	provider, err := NewOIDCProvider(ctx, "http://localhost:8180/realms/test", "test-client", "secret", "http://localhost:8080/callback", nil)
 	if err != nil {
 		t.Skip("OIDC provider not available in test")
 	}

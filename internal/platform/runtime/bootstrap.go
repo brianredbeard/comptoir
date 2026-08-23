@@ -109,7 +109,7 @@ func initAuthProvider(ctx context.Context, cfg *config.Config, rt *Runtime) erro
 		redirectURL := baseURL + "/api/v1/auth/callback"
 
 		issuerURL := fmt.Sprintf("%s/realms/%s", cfg.Keycloak.URL, cfg.Keycloak.Realm)
-		oidc, err := auth.NewOIDCProvider(ctx, issuerURL, cfg.Keycloak.ClientID, cfg.Keycloak.ClientSecret, redirectURL)
+		oidc, err := auth.NewOIDCProvider(ctx, issuerURL, cfg.Keycloak.ClientID, cfg.Keycloak.ClientSecret, redirectURL, cfg.Keycloak.AcceptedAudiences)
 		if err != nil {
 			return fmt.Errorf("OIDC provider setup failed: %w", err)
 		}

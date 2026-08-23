@@ -15,10 +15,15 @@ type OIDCProvider struct {
 	Verifier            *oidc.IDTokenVerifier
 	AccessTokenVerifier *oidc.IDTokenVerifier // for Bearer token auth (skips aud check)
 	OAuth2Config        oauth2.Config
+	// AcceptedAudiences is the set of aud/azp values a bearer access token may
+	// carry to authenticate to THIS application. Prevents tokens minted for a
+	// different client in the same realm from being accepted.
+	AcceptedAudiences map[string]bool
 }
 
-// NewOIDCProvider creates an OIDC provider from Keycloak configuration
-func NewOIDCProvider(ctx context.Context, issuerURL, clientID, clientSecret, redirectURL string) (*OIDCProvider, error) {
+// NewOIDCProvider creates an OIDC provider from Keycloak configuration. When
+// acceptedAudiences is empty it defaults to the app's own clientID.
+func NewOIDCProvider(ctx context.Context, issuerURL, clientID, clientSecret, redirectURL string, acceptedAudiences []string) (*OIDCProvider, error) {
 	provider, err := oidc.NewProvider(ctx, issuerURL)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create OIDC provider: %w", err)
@@ -29,10 +34,19 @@ func NewOIDCProvider(ctx context.Context, issuerURL, clientID, clientSecret, red
 		ClientID: clientID,
 	})
 
-	// Access token verifier (skip audience — Keycloak access tokens have aud: "account")
+	// Access token verifier: verifies signature/issuer/expiry. Audience is
+	// checked explicitly against AcceptedAudiences (Keycloak access tokens often
+	// carry aud:"account" with the real client in azp), so SkipClientIDCheck.
 	accessVerifier := provider.Verifier(&oidc.Config{
 		SkipClientIDCheck: true,
 	})
+
+	accepted := map[string]bool{clientID: true}
+	for _, a := range acceptedAudiences {
+		if a != "" {
+			accepted[a] = true
+		}
+	}
 
 	oauth2Config := oauth2.Config{
 		ClientID:     clientID,
@@ -47,7 +61,45 @@ func NewOIDCProvider(ctx context.Context, issuerURL, clientID, clientSecret, red
 		Verifier:            verifier,
 		AccessTokenVerifier: accessVerifier,
 		OAuth2Config:        oauth2Config,
+		AcceptedAudiences:   accepted,
 	}, nil
+}
+
+// audienceAllowed reports whether a bearer access token, carrying the given aud
+// claim and azp (authorized party), was issued for this application.
+func audienceAllowed(aud []string, azp string, accepted map[string]bool) bool {
+	if len(accepted) == 0 {
+		return false // fail closed if no audience configured
+	}
+	if azp != "" && accepted[azp] {
+		return true
+	}
+	for _, a := range aud {
+		if accepted[a] {
+			return true
+		}
+	}
+	return false
+}
+
+// verifyBearerAudience verifies the access token's signature/issuer/expiry and
+// that it was issued for this application (aud or azp in AcceptedAudiences).
+func (p *OIDCAuthProvider) verifyBearerAudience(ctx context.Context, token string) error {
+	if p.oidc == nil || p.oidc.AccessTokenVerifier == nil {
+		return fmt.Errorf("OIDC provider not configured")
+	}
+	idt, err := p.oidc.AccessTokenVerifier.Verify(ctx, token)
+	if err != nil {
+		return fmt.Errorf("access token verification failed: %w", err)
+	}
+	var claims struct {
+		Azp string `json:"azp"`
+	}
+	_ = idt.Claims(&claims)
+	if !audienceAllowed(idt.Audience, claims.Azp, p.oidc.AcceptedAudiences) {
+		return fmt.Errorf("access token not issued for this application")
+	}
+	return nil
 }
 
 // OIDCClaims represents the claims we extract from the ID token
@@ -168,6 +220,11 @@ func (p *OIDCAuthProvider) ValidateBearerToken(ctx context.Context, token string
 		return nil, fmt.Errorf("OIDC provider not configured")
 	}
 
+	// Bind the token to this application before trusting it (N2).
+	if err := p.verifyBearerAudience(ctx, token); err != nil {
+		return nil, err
+	}
+
 	tokenSource := oauth2.StaticTokenSource(&oauth2.Token{AccessToken: token})
 	userInfo, err := p.oidc.Provider.UserInfo(ctx, tokenSource)
 	if err != nil {
@@ -199,6 +256,11 @@ func (p *OIDCAuthProvider) ValidateBearerToken(ctx context.Context, token string
 func (p *OIDCAuthProvider) ValidateBearerTokenExtended(ctx context.Context, token string) (*BearerIdentity, error) {
 	if p.oidc == nil {
 		return nil, fmt.Errorf("OIDC provider not configured")
+	}
+
+	// Bind the token to this application before trusting it (N2).
+	if err := p.verifyBearerAudience(ctx, token); err != nil {
+		return nil, err
 	}
 
 	tokenSource := oauth2.StaticTokenSource(&oauth2.Token{AccessToken: token})
