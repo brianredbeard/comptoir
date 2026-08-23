@@ -42,6 +42,16 @@ func TestE2E_Prompts_CRUD(t *testing.T) {
 	alice := newTestClient(apiURL)
 	require.NoError(t, alice.authenticate(keycloakURL, "alice", "alice"))
 
+	// Prompts require a workspace (migration 000045); create one for the test.
+	var ws struct {
+		ID string `json:"id"`
+	}
+	wsResp, err := alice.doJSON("POST", "/api/v1/workspaces",
+		map[string]string{"name": "Prompts E2E WS", "description": "for prompt CRUD"}, &ws)
+	require.NoError(t, err)
+	require.Equal(t, 201, wsResp.StatusCode)
+	defer alice.doJSON("DELETE", "/api/v1/workspaces/"+ws.ID, nil, nil)
+
 	// Use unique command name to avoid collision with prior test runs
 	uniqueCmd := fmt.Sprintf("e2e-test-%d", time.Now().UnixMilli())
 
@@ -55,12 +65,13 @@ func TestE2E_Prompts_CRUD(t *testing.T) {
 	}
 	resp, err := alice.doJSON("POST", "/api/v1/prompts",
 		map[string]interface{}{
-			"name":       "E2E Test Prompt",
-			"command":    uniqueCmd,
-			"content":    "You are a helpful assistant.",
-			"tags":       []string{"test"},
-			"variables":  []map[string]interface{}{},
-			"is_enabled": true,
+			"workspace_id": ws.ID,
+			"name":         "E2E Test Prompt",
+			"command":      uniqueCmd,
+			"content":      "You are a helpful assistant.",
+			"tags":         []string{"test"},
+			"variables":    []map[string]interface{}{},
+			"is_enabled":   true,
 		}, &pt)
 	require.NoError(t, err)
 	assert.Equal(t, 201, resp.StatusCode)
@@ -89,7 +100,7 @@ func TestE2E_Prompts_CRUD(t *testing.T) {
 			Version int    `json:"version"`
 		} `json:"prompts"`
 	}
-	resp, err = alice.doJSON("GET", "/api/v1/prompts", nil, &list)
+	resp, err = alice.doJSON("GET", "/api/v1/prompts?workspace_id="+ws.ID, nil, &list)
 	require.NoError(t, err)
 	assert.Equal(t, 200, resp.StatusCode)
 	assert.GreaterOrEqual(t, len(list.Prompts), 2, "should have at least our 2 versions")
@@ -102,7 +113,7 @@ func TestE2E_Prompts_CRUD(t *testing.T) {
 			Version int    `json:"version"`
 		} `json:"prompts"`
 	}
-	resp, err = alice.doJSON("GET", "/api/v1/prompts/commands", nil, &commands)
+	resp, err = alice.doJSON("GET", "/api/v1/prompts/commands?workspace_id="+ws.ID, nil, &commands)
 	require.NoError(t, err)
 	assert.Equal(t, 200, resp.StatusCode)
 	// Find our unique command in the list (other commands may exist)

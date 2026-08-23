@@ -31,6 +31,8 @@ The exception is execution-provider-dependent coverage:
 - Command: `make test-e2e`
 - Expectation: run against a fully running stack
 - Failure meaning: stack health issue, broken cross-service contract, or product regression
+- **Start the server under test with rate limiting disabled** (`CHATPLATFORM_RATE_LIMIT_RPS=0`). The suite issues many requests in a few seconds from a single IP; the default per-IP limit (20 rps) otherwise trips and the tests see spurious `429`s.
+- The `TestE2E_CostTracking_*` tests require a configured, reachable LLM provider (and Vault for provider credentials). Without one they fail on `424 (no LLM provider)`; treat as environment-dependent, not a product regression.
 
 ## Coverage
 
