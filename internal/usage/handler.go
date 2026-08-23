@@ -18,12 +18,20 @@ import (
 	"github.com/redhat/chatplatform/pkg/api"
 )
 
+// ServiceAccountResolver resolves a service account by its Keycloak clientID.
+// Used when an admin mints a gateway key owned by a service account rather than
+// a user. *auth.ServiceAccountStore satisfies this.
+type ServiceAccountResolver interface {
+	GetByClientID(ctx context.Context, clientID string) (*auth.ServiceAccountRecord, error)
+}
+
 // Handler handles usage analytics API endpoints
 type Handler struct {
 	store           *Store
 	checker         rebac.Checker                  // Phase 8: for SpiceDB budget tuple seeding (nil OK for backward compat)
 	gatewayKeyStore *auth.GatewayKeyStore          // Phase 9: gateway key CRUD (nil = disabled)
 	guardrailStore  *GuardrailStore                 // Phase 9: guardrail CRUD (nil = disabled)
+	serviceAccounts ServiceAccountResolver          // resolve SA by clientID for SA-owned gateway keys (nil = disabled)
 }
 
 // NewHandler creates a new usage handler
@@ -55,6 +63,14 @@ func (h *Handler) WithGuardrailStore(store *GuardrailStore) *Handler {
 // RegisterRoutes.
 func (h *Handler) WithGatewayKeyStore(store *auth.GatewayKeyStore) *Handler {
 	h.gatewayKeyStore = store
+	return h
+}
+
+// WithServiceAccountStore wires the service-account registry resolver, enabling
+// admins to mint service-account-owned gateway keys by clientID. Must be called
+// before RegisterRoutes.
+func (h *Handler) WithServiceAccountStore(r ServiceAccountResolver) *Handler {
+	h.serviceAccounts = r
 	return h
 }
 

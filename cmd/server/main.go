@@ -760,6 +760,10 @@ func run(logger *slog.Logger) error {
 					if gatewayKeyStore != nil {
 						usageHandler = usageHandler.WithGatewayKeyStore(gatewayKeyStore)
 					}
+					// Enable service-account-owned gateway keys (mint by clientID via the registry).
+					if rt.DB.Pool != nil {
+						usageHandler = usageHandler.WithServiceAccountStore(auth.NewServiceAccountStore(rt.DB.Pool.Pool))
+					}
 
 					adminHandler.RegisterRoutes(r)
 

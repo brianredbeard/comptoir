@@ -32,6 +32,9 @@ func (h *Handler) HandleCreateGatewayKey(w http.ResponseWriter, r *http.Request)
 		Description string     `json:"description"`
 		Scopes      []string   `json:"scopes,omitempty"`
 		ExpiresAt   *time.Time `json:"expires_at,omitempty"`
+		// ServiceAccountClientID, when set, mints a key owned by that service
+		// account (resolved via the registry) instead of the calling user.
+		ServiceAccountClientID string `json:"service_account_client_id,omitempty"`
 	}
 
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -57,6 +60,12 @@ func (h *Handler) HandleCreateGatewayKey(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
+	// Service-account-owned keys require the registry resolver to be wired.
+	if req.ServiceAccountClientID != "" && h.serviceAccounts == nil {
+		api.WriteError(w, http.StatusBadRequest, "SERVICE_ACCOUNT_KEYS_DISABLED", "service-account-owned keys are not enabled")
+		return
+	}
+
 	wsID, err := uuid.Parse(req.WorkspaceID)
 	if err != nil {
 		api.WriteError(w, http.StatusBadRequest, "INVALID_WORKSPACE_ID", "workspace_id must be a valid UUID")
@@ -71,8 +80,26 @@ func (h *Handler) HandleCreateGatewayKey(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	// Create key (HMAC hash → Vault → DB)
-	result, err := h.gatewayKeyStore.Create(ctx, wsID, req.Name, req.Description, user.ID, req.ExpiresAt, req.Scopes)
+	// Resolve the owner: a service account (by clientID) or the calling user.
+	// ownerSubjectType/ID are the ReBAC owner subject for tuple seeding.
+	var (
+		result           *auth.GatewayKeyWithToken
+		ownerSubjectType = "user"
+		ownerSubjectID   = user.ID.String()
+	)
+	if req.ServiceAccountClientID != "" {
+		sa, saErr := h.serviceAccounts.GetByClientID(ctx, req.ServiceAccountClientID)
+		if saErr != nil {
+			api.WriteError(w, http.StatusNotFound, "SERVICE_ACCOUNT_NOT_FOUND", "service account not found: "+req.ServiceAccountClientID)
+			return
+		}
+		result, err = h.gatewayKeyStore.CreateForServiceAccount(ctx, wsID, req.Name, req.Description, sa.ID, req.ExpiresAt, req.Scopes)
+		ownerSubjectType = "service_account"
+		ownerSubjectID = sa.ID.String()
+	} else {
+		// Create key (HMAC hash → Vault → DB)
+		result, err = h.gatewayKeyStore.Create(ctx, wsID, req.Name, req.Description, user.ID, req.ExpiresAt, req.Scopes)
+	}
 	if err != nil {
 		slog.Error("create gateway key failed", "error", err)
 		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to create gateway key")
@@ -81,7 +108,7 @@ func (h *Handler) HandleCreateGatewayKey(w http.ResponseWriter, r *http.Request)
 
 	// Seed SpiceDB tuples for the gateway key
 	if h.checker != nil {
-		if err := h.seedGatewayKeyTuples(ctx, result.ID, wsID, user.ID); err != nil {
+		if err := h.seedGatewayKeyTuples(ctx, result.ID, wsID, ownerSubjectType, ownerSubjectID); err != nil {
 			slog.Error("failed to seed gateway key tuples", "error", err, "key_id", result.ID)
 			// Compensation: revoke the key (removes DB row + Vault secret)
 			if revokeErr := h.gatewayKeyStore.Revoke(ctx, result.ID); revokeErr != nil {
@@ -93,8 +120,10 @@ func (h *Handler) HandleCreateGatewayKey(w http.ResponseWriter, r *http.Request)
 	}
 
 	audit.LogEventWithDetail(ctx, user.ID.String(), "user", "admin.gateway_key.create", "gateway_key", result.ID.String(), map[string]any{
-		"workspace_id": wsID.String(),
-		"name":         req.Name,
+		"workspace_id":       wsID.String(),
+		"name":               req.Name,
+		"owner_subject_type": ownerSubjectType,
+		"owner_subject_id":   ownerSubjectID,
 	})
 
 	api.WriteJSON(w, http.StatusCreated, result)
@@ -176,7 +205,11 @@ func (h *Handler) HandleRevokeGatewayKey(w http.ResponseWriter, r *http.Request)
 }
 
 // seedGatewayKeyTuples writes SpiceDB tuples for a gateway key resource.
-func (h *Handler) seedGatewayKeyTuples(ctx context.Context, keyID, workspaceID, ownerUserID uuid.UUID) error {
+// seedGatewayKeyTuples writes the gateway_key ReBAC tuples: the workspace
+// relation (drives workspace->manage) and the owner relation. The owner subject
+// is either a user or a service_account, per the key's owner (the gateway_key
+// schema's owner relation accepts both subject types).
+func (h *Handler) seedGatewayKeyTuples(ctx context.Context, keyID, workspaceID uuid.UUID, ownerSubjectType, ownerSubjectID string) error {
 	updates := []rebac.RelationshipUpdate{
 		{
 			Operation:    rebac.RelationshipCreate,
@@ -191,8 +224,8 @@ func (h *Handler) seedGatewayKeyTuples(ctx context.Context, keyID, workspaceID, 
 			ResourceType: "gateway_key",
 			ResourceID:   keyID.String(),
 			Relation:     "owner",
-			SubjectType:  "user",
-			SubjectID:    ownerUserID.String(),
+			SubjectType:  ownerSubjectType,
+			SubjectID:    ownerSubjectID,
 		},
 	}
 	return h.checker.WriteRelationships(ctx, updates)
