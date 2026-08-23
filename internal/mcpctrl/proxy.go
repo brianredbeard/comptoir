@@ -104,6 +104,17 @@ func HostAllowed(host string, allowedHosts []string) bool {
 	return false
 }
 
+// ipResolver resolves a host to IPs. net.DefaultResolver satisfies it; tests
+// swap netResolver to simulate DNS behavior (e.g. rebinding).
+type ipResolver interface {
+	LookupIP(ctx context.Context, network, host string) ([]net.IP, error)
+}
+
+// netResolver is the resolver used by both the pre-flight check and the dialer.
+// Overridden in tests. Both call sites use the SAME resolver so a rebinding
+// test can return a public IP at validation and an internal IP at dial.
+var netResolver ipResolver = net.DefaultResolver
+
 // validateEndpoint checks for SSRF — blocks RFC1918, loopback, link-local
 func validateEndpoint(u *url.URL, allowedHosts []string) error {
 	host := u.Hostname()
@@ -116,7 +127,7 @@ func validateEndpoint(u *url.URL, allowedHosts []string) error {
 	}
 
 	// Resolve hostname to IP
-	ips, err := net.LookupIP(host)
+	ips, err := netResolver.LookupIP(context.Background(), "ip", host)
 	if err != nil {
 		return fmt.Errorf("cannot resolve host %s: %w", host, err)
 	}
@@ -163,7 +174,7 @@ func safeDialContext(allowedHosts []string) func(ctx context.Context, network, a
 			return dialer.DialContext(ctx, network, addr)
 		}
 
-		ips, err := net.DefaultResolver.LookupIP(ctx, "ip", host)
+		ips, err := netResolver.LookupIP(ctx, "ip", host)
 		if err != nil {
 			return nil, fmt.Errorf("cannot resolve host %s: %w", host, err)
 		}
