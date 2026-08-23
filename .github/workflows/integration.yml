@@ -1,0 +1,86 @@
+name: Integration
+
+# Runs the integration suite against a real Postgres + SpiceDB + Keycloak stack
+# and reports MERGED unit + integration coverage (the true number — much server
+# code, e.g. cmd/server, is only exercised by integration tests).
+#
+# Trigger is manual (workflow_dispatch) until validated on a runner: the service
+# orchestration below was authored to mirror deploy/dev/scripts/dev-up.sh but has
+# not yet been executed in CI. Likely tweak points on first run: Keycloak
+# readiness timing, and whether the runner exposes Docker/compose. Switch to
+# `push`/`pull_request` once it passes.
+on:
+  workflow_dispatch:
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    env:
+      CHATPLATFORM_DB_HOST: localhost
+      CHATPLATFORM_DB_PORT: "5432"
+      CHATPLATFORM_DB_NAME: chatplatform
+      CHATPLATFORM_DB_USER: chatplatform
+      CHATPLATFORM_DB_PASSWORD: devpassword
+      CHATPLATFORM_DB_SSLMODE: disable
+      CHATPLATFORM_SPICEDB_ENDPOINT: localhost:50051
+      CHATPLATFORM_SPICEDB_TOKEN: chatplatform-dev-token
+      CHATPLATFORM_SPICEDB_INSECURE: "true"
+      CHATPLATFORM_KEYCLOAK_URL: http://localhost:8180
+      CHATPLATFORM_KEYCLOAK_REALM: chatplatform
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Start services (Postgres, SpiceDB, Keycloak)
+        run: docker compose -f deploy/ci/docker-compose.yml up -d
+
+      - name: Wait for Postgres
+        run: |
+          for i in $(seq 1 30); do
+            docker compose -f deploy/ci/docker-compose.yml exec -T postgres pg_isready -U postgres && exit 0
+            sleep 2
+          done
+          echo "Postgres did not become ready" >&2; exit 1
+
+      - name: Apply app migrations
+        run: make migrate
+
+      - name: Load SpiceDB schema
+        run: |
+          for i in $(seq 1 30); do
+            docker run --rm --network host \
+              -v "$PWD/deploy/dev/spicedb/schema.zed:/schema.zed:ro" \
+              docker.io/authzed/zed:latest schema write /schema.zed \
+              --endpoint localhost:50051 --token chatplatform-dev-token --insecure && exit 0
+            sleep 2
+          done
+          echo "SpiceDB schema write failed" >&2; exit 1
+
+      - name: Wait for Keycloak realm
+        run: |
+          for i in $(seq 1 60); do
+            curl -sf "http://localhost:8180/realms/chatplatform/.well-known/openid-configuration" >/dev/null && exit 0
+            sleep 2
+          done
+          echo "Keycloak realm did not become ready" >&2; exit 1
+
+      - name: Merged unit + integration coverage
+        run: make test-coverage-all
+
+      - name: Upload merged coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: merged-coverage
+          path: |
+            coverage.out
+            coverage.html
+          if-no-files-found: ignore
+
+      - name: Dump service logs on failure
+        if: failure()
+        run: docker compose -f deploy/ci/docker-compose.yml logs --tail=100

@@ -1,0 +1,55 @@
+# Integration-test service stack for CI, mirroring deploy/dev/scripts/dev-up.sh.
+# Postgres hosts both the app DB and SpiceDB's datastore DB (created by init.sql).
+# Used by .github/workflows/integration.yml.
+services:
+  postgres:
+    image: docker.io/pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+    volumes:
+      - ../dev/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # One-shot: create SpiceDB's schema in its datastore DB, then exit.
+  spicedb-migrate:
+    image: docker.io/authzed/spicedb:latest
+    command: >
+      migrate head
+      --datastore-engine=postgres
+      --datastore-conn-uri=postgres://postgres:postgres@postgres:5432/chatplatform_spicedb?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  spicedb:
+    image: docker.io/authzed/spicedb:latest
+    command: >
+      serve
+      --grpc-preshared-key=chatplatform-dev-token
+      --datastore-engine=postgres
+      --datastore-conn-uri=postgres://postgres:postgres@postgres:5432/chatplatform_spicedb?sslmode=disable
+    depends_on:
+      spicedb-migrate:
+        condition: service_completed_successfully
+    ports:
+      - "50051:50051"
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:latest
+    command: start-dev --import-realm
+    environment:
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: admin
+    volumes:
+      - ../dev/keycloak/chatplatform-realm.json:/opt/keycloak/data/import/chatplatform-realm.json:ro
+    ports:
+      - "8180:8080"

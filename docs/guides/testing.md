@@ -51,6 +51,17 @@ test-only helper packages are excluded so the percentage reflects hand-written c
 Inspect gaps with `go tool cover -func=coverage.out` (per-function) or open
 `coverage.html` (per-line, in-browser). Coverage artifacts are git-ignored.
 
+## CI
+
+- `.github/workflows/ci.yml` (GitHub / Gitea Actions) runs build + vet + the unit
+  coverage gate (`make test-coverage-check`) on every push/PR — no services needed.
+- `.github/workflows/integration.yml` stands up Postgres + SpiceDB + Keycloak via
+  `deploy/ci/docker-compose.yml` (mirroring `dev-up.sh`) and reports **merged**
+  unit + integration coverage. It is **manual (`workflow_dispatch`) until validated
+  on a runner** — flip it to `push`/`pull_request` once it passes.
+- `make migrate` applies the Postgres schema standalone (idempotent) — CI uses it
+  because integration tests need a migrated DB without booting the server.
+
 ## Recommended Workflow
 
 1. Run unit tests during normal development.

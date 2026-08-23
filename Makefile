@@ -8,7 +8,7 @@ export
 
 .PHONY: help dev-up dev-down dev-reset dev-wait dev-status dev-logs \
         test test-integration test-execution test-e2e \
-        test-coverage test-coverage-all test-coverage-check \
+        test-coverage test-coverage-all test-coverage-check migrate \
         proto-gen web-build build docker-build
 
 help: ## Show available commands
@@ -106,6 +106,11 @@ test-coverage-check: test-coverage ## Fail if total coverage < COVERAGE_MIN (def
 	echo "total coverage: $$total% (minimum $(COVERAGE_MIN)%)"; \
 	awk -v t="$$total" -v m="$(COVERAGE_MIN)" 'BEGIN { exit (t+0 < m+0) }' || \
 	  { echo "FAIL: coverage $$total% is below minimum $(COVERAGE_MIN)%"; exit 1; }
+
+# --- Database ---
+
+migrate: ## Apply Postgres schema migrations (idempotent; uses CHATPLATFORM_DB_* env)
+	go run ./cmd/migrate
 
 # Defaults
 TIMEOUT ?= 60

@@ -34,6 +34,7 @@ node_modules/
 /server
 /chatui
 /chatplatform-server
+/migrate
 
 # Embedded frontend dist (copied from web/dist during build)
 internal/assets/dist/
