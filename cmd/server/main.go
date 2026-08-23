@@ -74,21 +74,25 @@ var gatewayExposedHeaders = []string{
 // wiring is verifiable in tests without booting the server.
 var gatewayMetricsRegisterer prometheus.Registerer = prometheus.DefaultRegisterer
 
-// securityHeaders adds baseline hardening headers to every response. A
-// restrictive script-src CSP is intentionally omitted here because it must be
-// validated against the built SPA; frame-ancestors 'none' still blocks framing.
-func securityHeaders(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h := w.Header()
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("X-Frame-Options", "DENY")
-		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("Content-Security-Policy", "frame-ancestors 'none'")
-		if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
-			h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
-		}
-		next.ServeHTTP(w, r)
-	})
+// securityHeaders adds baseline hardening headers to every response. The CSP is
+// configurable (config.DefaultCSP by default; empty disables it) since a
+// too-strict policy can break the SPA — validate changes in a browser.
+func securityHeaders(csp string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			h := w.Header()
+			h.Set("X-Content-Type-Options", "nosniff")
+			h.Set("X-Frame-Options", "DENY")
+			h.Set("Referrer-Policy", "no-referrer")
+			if csp != "" {
+				h.Set("Content-Security-Policy", csp)
+			}
+			if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+				h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 func main() {
@@ -175,7 +179,7 @@ func run(logger *slog.Logger) error {
 	r.Use(middleware.RealIP)
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
-	r.Use(securityHeaders)
+	r.Use(securityHeaders(cfg.CSP))
 	// Per-IP rate limiting (after RealIP so the client IP is accurate).
 	if cfg.RateLimitRPS > 0 {
 		r.Use(newIPRateLimiter(cfg.RateLimitRPS, cfg.RateLimitBurst).middleware)

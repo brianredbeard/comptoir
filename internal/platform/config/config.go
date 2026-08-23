@@ -8,6 +8,15 @@ import (
 )
 
 // Config holds all application configuration
+// DefaultCSP is a Content-Security-Policy suitable for the bundled Vite/React +
+// PatternFly SPA: scripts are external same-origin modules ('self'); inline
+// styles are required by the component libraries ('unsafe-inline'); the API is
+// same-origin (connect-src 'self'); framing and plugins are denied. Override
+// with CHATPLATFORM_CSP (empty string disables the header).
+const DefaultCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+	"img-src 'self' data:; font-src 'self' data:; connect-src 'self'; " +
+	"frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+
 type Config struct {
 	Mode        string
 	Providers   ProvidersConfig
@@ -20,6 +29,7 @@ type Config struct {
 	RAG         RAGConfig
 	Upload          UploadConfig
 	ListenAddr              string
+	CSP                      string   // Content-Security-Policy header value ("" disables). Override via CHATPLATFORM_CSP.
 	RateLimitRPS             int      // per-IP requests/sec (<=0 disables). Default 20.
 	RateLimitBurst           int      // per-IP burst. Default 40.
 	MCPAllowedHosts          []string // hostnames allowed to bypass SSRF check for MCP proxying
@@ -162,6 +172,7 @@ func Load() (*Config, error) {
 			Dir: getEnvOrDefault("CHATPLATFORM_UPLOAD_DIR", "data/uploads/"),
 		},
 		ListenAddr:              getEnvOrDefault("CHATPLATFORM_LISTEN_ADDR", ":8080"),
+		CSP:                      getEnvOrDefault("CHATPLATFORM_CSP", DefaultCSP),
 		RateLimitRPS:             getEnvIntOrDefault("CHATPLATFORM_RATE_LIMIT_RPS", 20),
 		RateLimitBurst:           getEnvIntOrDefault("CHATPLATFORM_RATE_LIMIT_BURST", 40),
 		MCPAllowedHosts:         parseCommaSeparated(os.Getenv("CHATPLATFORM_MCP_ALLOWED_HOSTS")),
