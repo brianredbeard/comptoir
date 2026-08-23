@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/redhat/chatplatform/pkg/models"
 	"github.com/stretchr/testify/assert"
 )
@@ -20,6 +22,7 @@ type mockPATStore struct {
 	createPAT *PATWithToken
 	createErr error
 	deleteErr error
+	listErr   error
 }
 
 func (m *mockPATStore) Create(ctx context.Context, userID uuid.UUID, name string, scopes []string, expiresAt *time.Time) (*PATWithToken, error) {
@@ -30,6 +33,9 @@ func (m *mockPATStore) Create(ctx context.Context, userID uuid.UUID, name string
 }
 
 func (m *mockPATStore) ListByUser(ctx context.Context, userID uuid.UUID) ([]*PAT, error) {
+	if m.listErr != nil {
+		return nil, m.listErr
+	}
 	return m.pats, nil
 }
 
@@ -101,6 +107,45 @@ func TestPATHandler_HandleCreate(t *testing.T) {
 
 		assert.Equal(t, http.StatusCreated, w.Code)
 	})
+
+	t.Run("missing name returns 400", func(t *testing.T) {
+		h := &PATHandler{store: &mockPATStore{}}
+		body, _ := json.Marshal(map[string]any{"scopes": []string{"read"}})
+		req := httptest.NewRequest("POST", "/auth/tokens", bytes.NewReader(body))
+		req = req.WithContext(WithUser(context.Background(), &models.User{ID: uuid.New()}))
+		w := httptest.NewRecorder()
+
+		h.HandleCreate(w, req)
+
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+	})
+
+	t.Run("honors expires_in_days", func(t *testing.T) {
+		days := 30
+		store := &mockPATStore{createPAT: &PATWithToken{PAT: PAT{Name: "Exp"}, Token: "cpat_x"}}
+		h := &PATHandler{store: store}
+		body, _ := json.Marshal(map[string]any{"name": "Exp", "scopes": []string{"read"}, "expires_in_days": days})
+		req := httptest.NewRequest("POST", "/auth/tokens", bytes.NewReader(body))
+		req = req.WithContext(WithUser(context.Background(), &models.User{ID: uuid.New()}))
+		w := httptest.NewRecorder()
+
+		h.HandleCreate(w, req)
+
+		assert.Equal(t, http.StatusCreated, w.Code)
+	})
+
+	t.Run("store error returns 500", func(t *testing.T) {
+		store := &mockPATStore{createErr: errors.New("db down")}
+		h := &PATHandler{store: store}
+		body, _ := json.Marshal(map[string]any{"name": "Test", "scopes": []string{"read"}})
+		req := httptest.NewRequest("POST", "/auth/tokens", bytes.NewReader(body))
+		req = req.WithContext(WithUser(context.Background(), &models.User{ID: uuid.New()}))
+		w := httptest.NewRecorder()
+
+		h.HandleCreate(w, req)
+
+		assert.Equal(t, http.StatusInternalServerError, w.Code)
+	})
 }
 
 func TestPATHandler_HandleList(t *testing.T) {
@@ -126,6 +171,18 @@ func TestPATHandler_HandleList(t *testing.T) {
 		h.HandleList(w, req)
 
 		assert.Equal(t, http.StatusOK, w.Code)
+	})
+
+	t.Run("store error returns 500", func(t *testing.T) {
+		store := &mockPATStore{listErr: errors.New("db down")}
+		h := &PATHandler{store: store}
+		req := httptest.NewRequest("GET", "/auth/tokens", nil)
+		req = req.WithContext(WithUser(context.Background(), &models.User{ID: uuid.New()}))
+		w := httptest.NewRecorder()
+
+		h.HandleList(w, req)
+
+		assert.Equal(t, http.StatusInternalServerError, w.Code)
 	})
 }
 
@@ -170,4 +227,47 @@ func TestPATHandler_HandleDelete(t *testing.T) {
 
 		assert.Equal(t, http.StatusNoContent, w.Code)
 	})
+
+	deleteWithErr := func(t *testing.T, err error) int {
+		store := &mockPATStore{deleteErr: err}
+		h := &PATHandler{store: store}
+		id := uuid.New()
+		req := httptest.NewRequest("DELETE", "/auth/tokens/"+id.String(), nil)
+		req = req.WithContext(WithUser(context.Background(), &models.User{ID: uuid.New()}))
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", id.String())
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+		h.HandleDelete(w, req)
+		return w.Code
+	}
+
+	t.Run("not found returns 404", func(t *testing.T) {
+		assert.Equal(t, http.StatusNotFound, deleteWithErr(t, pgx.ErrNoRows))
+	})
+
+	t.Run("generic store error returns 500", func(t *testing.T) {
+		assert.Equal(t, http.StatusInternalServerError, deleteWithErr(t, errors.New("db down")))
+	})
+}
+
+func TestNewPATHandler(t *testing.T) {
+	assert.NotNil(t, NewPATHandler(&mockPATStore{}))
+}
+
+func TestPATHandler_RegisterPATRoutes(t *testing.T) {
+	h := NewPATHandler(&mockPATStore{})
+	r := chi.NewRouter()
+	// Should mount without panicking.
+	h.RegisterPATRoutes(r)
+
+	// Verify the routes are registered by walking them.
+	var paths []string
+	_ = chi.Walk(r, func(method, route string, handler http.Handler, middlewares ...func(http.Handler) http.Handler) error {
+		paths = append(paths, method+" "+route)
+		return nil
+	})
+	assert.Contains(t, paths, "POST /auth/tokens")
+	assert.Contains(t, paths, "GET /auth/tokens")
+	assert.Contains(t, paths, "DELETE /auth/tokens/{id}")
 }

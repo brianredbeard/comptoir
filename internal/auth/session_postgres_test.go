@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -9,6 +10,81 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestNewPostgresSessionStore(t *testing.T) {
+	// Constructor wires the concrete pool; nil is acceptable for construction.
+	store := NewPostgresSessionStore(nil)
+	assert.NotNil(t, store)
+}
+
+func TestPostgresSessionStore_Create_InsertError(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	require.NoError(t, err)
+	defer mock.Close()
+
+	store := NewPostgresSessionStoreWithPool(mock)
+
+	mock.ExpectExec("INSERT INTO sessions").
+		WithArgs(pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
+		WillReturnError(errors.New("db down"))
+
+	id, err := store.Create(context.Background(), &SessionData{UserSub: "u"})
+	assert.Error(t, err)
+	assert.Empty(t, id)
+	assert.Contains(t, err.Error(), "insert session")
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestPostgresSessionStore_Get_QueryError(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	require.NoError(t, err)
+	defer mock.Close()
+
+	store := NewPostgresSessionStoreWithPool(mock)
+
+	mock.ExpectQuery("SELECT data, expires_at FROM sessions").
+		WithArgs("missing").
+		WillReturnError(errors.New("no rows"))
+
+	data, ok := store.Get(context.Background(), "missing")
+	assert.False(t, ok)
+	assert.Nil(t, data)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestPostgresSessionStore_Get_InvalidJSON(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	require.NoError(t, err)
+	defer mock.Close()
+
+	store := NewPostgresSessionStoreWithPool(mock)
+
+	mock.ExpectQuery("SELECT data, expires_at FROM sessions").
+		WithArgs("corrupt").
+		WillReturnRows(pgxmock.NewRows([]string{"data", "expires_at"}).
+			AddRow([]byte("{not-json"), time.Now().Add(10*time.Minute)))
+
+	data, ok := store.Get(context.Background(), "corrupt")
+	assert.False(t, ok, "unmarshalable session data must not be treated as valid")
+	assert.Nil(t, data)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestPostgresSessionStore_Delete_Error(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	require.NoError(t, err)
+	defer mock.Close()
+
+	store := NewPostgresSessionStoreWithPool(mock)
+
+	// Delete swallows the error (logs it); it must still issue the Exec.
+	mock.ExpectExec("DELETE FROM sessions").
+		WithArgs("session-id").
+		WillReturnError(errors.New("db down"))
+
+	store.Delete(context.Background(), "session-id")
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
 
 func TestPostgresSessionStore_Create(t *testing.T) {
 	mock, err := pgxmock.NewPool()

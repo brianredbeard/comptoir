@@ -2,6 +2,8 @@ package auth
 
 import (
 	"context"
+	"crypto/rand"
+	"errors"
 	"regexp"
 	"strings"
 	"testing"
@@ -12,7 +14,95 @@ import (
 	"github.com/pashagolub/pgxmock/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/argon2"
 )
+
+// makeStoredHash builds a salt||argon2 hash blob for a plaintext using the same
+// parameters as PATStore.Create, so ValidateToken's crypto path can be exercised.
+func makeStoredHash(t *testing.T, plaintext string) []byte {
+	t.Helper()
+	salt := make([]byte, 16)
+	_, err := rand.Read(salt)
+	require.NoError(t, err)
+	hash := argon2.IDKey([]byte(plaintext), salt, argon2Time, argon2Memory, argon2Threads, argon2KeyLen)
+	return append(salt, hash...)
+}
+
+func TestPATStore_ValidateToken_Success(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	require.NoError(t, err)
+	defer mock.Close()
+
+	store := &PATStore{pool: mock}
+	ctx := context.Background()
+
+	plaintext := "cpat_realvalidtoken"
+	userID := uuid.New()
+	patID := uuid.New()
+	storedHash := makeStoredHash(t, plaintext)
+
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT id, user_id, token_hash, scopes, expires_at`)).
+		WillReturnRows(pgxmock.NewRows([]string{"id", "user_id", "token_hash", "scopes", "expires_at"}).
+			AddRow(patID, userID, storedHash, []string{"read", "write"}, nil))
+
+	mock.ExpectExec(regexp.QuoteMeta(`UPDATE personal_access_tokens SET last_used_at = NOW()`)).
+		WithArgs(patID).
+		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+
+	gotUser, gotScopes, err := store.ValidateToken(ctx, plaintext)
+	require.NoError(t, err)
+	assert.Equal(t, userID, gotUser)
+	assert.Equal(t, []string{"read", "write"}, gotScopes)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestPATStore_ValidateToken_SkipsExpiredAndShortAndMismatch(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	require.NoError(t, err)
+	defer mock.Close()
+
+	store := &PATStore{pool: mock}
+	ctx := context.Background()
+
+	plaintext := "cpat_realvalidtoken"
+	past := time.Now().Add(-time.Hour)
+
+	// Row 1: expired (skipped). Row 2: too-short hash (skipped). Row 3: wrong hash.
+	validButExpiredHash := makeStoredHash(t, plaintext)
+	wrongHash := makeStoredHash(t, "cpat_someotherplaintext")
+
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT id, user_id, token_hash, scopes, expires_at`)).
+		WillReturnRows(pgxmock.NewRows([]string{"id", "user_id", "token_hash", "scopes", "expires_at"}).
+			AddRow(uuid.New(), uuid.New(), validButExpiredHash, []string{"read"}, &past).
+			AddRow(uuid.New(), uuid.New(), []byte("short"), []string{"read"}, nil).
+			AddRow(uuid.New(), uuid.New(), wrongHash, []string{"read"}, nil))
+
+	gotUser, gotScopes, err := store.ValidateToken(ctx, plaintext)
+	assert.Error(t, err)
+	assert.Equal(t, uuid.Nil, gotUser)
+	assert.Nil(t, gotScopes)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestPATStore_ValidateToken_QueryError(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	require.NoError(t, err)
+	defer mock.Close()
+
+	store := &PATStore{pool: mock}
+
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT id, user_id, token_hash, scopes, expires_at`)).
+		WillReturnError(errors.New("db down"))
+
+	_, _, err = store.ValidateToken(context.Background(), "cpat_anything")
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "query PATs")
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestNewPATStore(t *testing.T) {
+	assert.NotNil(t, NewPATStore(nil))
+}
 
 func TestPATStore_Create(t *testing.T) {
 	mock, err := pgxmock.NewPool()

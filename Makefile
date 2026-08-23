@@ -84,7 +84,7 @@ test: ## Run all unit tests
 # Lazy (=) so `go list` only runs for the coverage targets, not every `make`.
 COVER_PKGS = $(shell go list ./... | grep -vE '/(gen|proto|node_modules|mockprovider)(/|$$)')
 COVER_PKG_CSV = $(shell echo "$(COVER_PKGS)" | tr ' ' ',')
-COVERAGE_MIN ?= 58
+COVERAGE_MIN ?= 60
 
 test-coverage: ## Unit coverage per package (excl. generated code) → coverage.out + coverage.html
 	go test -covermode=atomic -coverprofile=coverage.out $(COVER_PKGS)

@@ -12,6 +12,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestNewUserStore(t *testing.T) {
+	assert.NotNil(t, NewUserStore(nil))
+}
+
 func TestUserStore_UpsertFromOIDC(t *testing.T) {
 	mock, err := pgxmock.NewPool()
 	require.NoError(t, err)

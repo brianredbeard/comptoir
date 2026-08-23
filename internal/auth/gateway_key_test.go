@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -244,6 +245,65 @@ func TestGatewayKeyStore_ValidateKey_CacheHit(t *testing.T) {
 		t.Errorf("cache returned different key: %s vs %s", gk1.ID, gk2.ID)
 	}
 
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("unfulfilled expectations: %s", err)
+	}
+}
+
+func TestGatewayKeyStore_List(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mock.Close()
+
+	store := NewGatewayKeyStore(mock, nil, []byte("test-hmac-secret"))
+	wsID := uuid.New()
+	k1, k2 := uuid.New(), uuid.New()
+	owner := uuid.New()
+
+	mock.ExpectQuery("SELECT id, workspace_id, name, description").
+		WithArgs(wsID).
+		WillReturnRows(pgxmock.NewRows([]string{
+			"id", "workspace_id", "name", "description", "owner_user_id",
+			"enabled", "created_at", "last_used_at", "expires_at", "scopes",
+		}).
+			AddRow(k1, wsID, "Key 1", "first", owner, true, time.Now(), nil, nil, []string{"chat:read"}).
+			AddRow(k2, wsID, "Key 2", "second", owner, false, time.Now(), nil, nil, []string{"chat:write"}))
+
+	keys, err := store.List(context.Background(), wsID)
+	if err != nil {
+		t.Fatalf("List failed: %v", err)
+	}
+	if len(keys) != 2 {
+		t.Fatalf("expected 2 keys, got %d", len(keys))
+	}
+	if keys[0].Name != "Key 1" || keys[1].Name != "Key 2" {
+		t.Errorf("unexpected key names: %q, %q", keys[0].Name, keys[1].Name)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("unfulfilled expectations: %s", err)
+	}
+}
+
+func TestGatewayKeyStore_List_QueryError(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mock.Close()
+
+	store := NewGatewayKeyStore(mock, nil, []byte("test-hmac-secret"))
+	wsID := uuid.New()
+
+	mock.ExpectQuery("SELECT id, workspace_id, name, description").
+		WithArgs(wsID).
+		WillReturnError(errors.New("db down"))
+
+	_, err = store.List(context.Background(), wsID)
+	if err == nil {
+		t.Fatal("expected error when query fails")
+	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Errorf("unfulfilled expectations: %s", err)
 	}

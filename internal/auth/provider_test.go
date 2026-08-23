@@ -9,6 +9,31 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestUserInfo_ToUser(t *testing.T) {
+	t.Run("maps all fields to models.User", func(t *testing.T) {
+		info := &UserInfo{
+			Subject:     "auth0|xyz",
+			Email:       "carol@example.com",
+			DisplayName: "Carol",
+			Groups:      []string{"eng", "admins"},
+		}
+		u := info.ToUser()
+		require.NotNil(t, u)
+		assert.Equal(t, "auth0|xyz", u.Subject)
+		assert.Equal(t, "carol@example.com", u.Email)
+		assert.Equal(t, "Carol", u.DisplayName)
+		assert.Equal(t, []string{"eng", "admins"}, u.Groups)
+	})
+
+	t.Run("handles empty fields", func(t *testing.T) {
+		u := (&UserInfo{}).ToUser()
+		require.NotNil(t, u)
+		assert.Empty(t, u.Subject)
+		assert.Empty(t, u.Email)
+		assert.Nil(t, u.Groups)
+	})
+}
+
 func TestAuthProvider_Interface(t *testing.T) {
 	t.Run("OIDC provider implements Provider interface", func(t *testing.T) {
 		// This test verifies OIDCProvider satisfies the Provider interface
