@@ -234,11 +234,17 @@ func (h *Handler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	api.WriteJSON(w, http.StatusCreated, def)
+	api.WriteJSON(w, http.StatusCreated, def.View())
 }
 
-// HandleList lists all MCP server definitions
+// HandleList lists MCP server definitions the caller is authorized to view.
 func (h *Handler) HandleList(w http.ResponseWriter, r *http.Request) {
+	user := auth.UserFromContext(r.Context())
+	if user == nil {
+		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
+		return
+	}
+
 	defs, err := h.store.List(r.Context())
 	if err != nil {
 		slog.Error("list mcp definitions failed", "error", err)
@@ -246,15 +252,62 @@ func (h *Handler) HandleList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	api.WriteJSON(w, http.StatusOK, map[string]interface{}{"servers": defs})
+	// Filter to servers the caller can view (avoids cross-workspace disclosure).
+	if h.checker != nil {
+		res, lookupErr := h.checker.LookupResources(r.Context(), rebac.LookupRequest{
+			ResourceType: "mcp_server",
+			Permission:   "view",
+			SubjectType:  "user",
+			SubjectID:    user.ID.String(),
+		})
+		if lookupErr != nil {
+			slog.Error("mcp lookup authorized servers failed", "error", lookupErr)
+			api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to list MCP servers")
+			return
+		}
+		allowed := make(map[string]bool, len(res.ResourceIDs))
+		for _, id := range res.ResourceIDs {
+			allowed[id] = true
+		}
+		filtered := defs[:0]
+		for _, d := range defs {
+			if allowed[d.ID.String()] {
+				filtered = append(filtered, d)
+			}
+		}
+		defs = filtered
+	}
+
+	views := make([]models.MCPServerView, 0, len(defs))
+	for _, d := range defs {
+		views = append(views, d.View())
+	}
+	api.WriteJSON(w, http.StatusOK, map[string]interface{}{"servers": views})
 }
 
-// HandleGet retrieves an MCP server definition
+// HandleGet retrieves an MCP server definition the caller is authorized to view.
 func (h *Handler) HandleGet(w http.ResponseWriter, r *http.Request) {
+	if auth.PrincipalFromContext(r.Context()) == nil {
+		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
+		return
+	}
+
 	id, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		api.WriteError(w, http.StatusBadRequest, "INVALID_ID", "invalid server ID")
 		return
+	}
+
+	// ReBAC check — view permission (prevents cross-workspace read by UUID).
+	if h.checker != nil {
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType: "mcp_server",
+			ResourceID:   id.String(),
+			Permission:   "view",
+		}); err != nil {
+			api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "MCP server not found")
+			return
+		}
 	}
 
 	def, err := h.store.GetByID(r.Context(), id)
@@ -263,7 +316,7 @@ func (h *Handler) HandleGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	api.WriteJSON(w, http.StatusOK, def)
+	api.WriteJSON(w, http.StatusOK, def.View())
 }
 
 // HandleDelete removes an MCP server definition
@@ -564,6 +617,18 @@ func (h *Handler) HandleListServerTools(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		api.WriteError(w, http.StatusBadRequest, "INVALID_ID", "invalid server ID")
 		return
+	}
+
+	// ReBAC check — view permission (do not expose another workspace's tools).
+	if h.checker != nil {
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType: "mcp_server",
+			ResourceID:   id.String(),
+			Permission:   "view",
+		}); err != nil {
+			api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "MCP server not found")
+			return
+		}
 	}
 
 	// Verify server exists

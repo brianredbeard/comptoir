@@ -33,3 +33,42 @@ type MCPServerDefinition struct {
 	LastTestError         *string    `json:"last_test_error,omitempty" db:"last_test_error"`
 	LastDiscoveredToolCount *int     `json:"last_discovered_tool_count,omitempty" db:"last_discovered_tool_count"`
 }
+
+// MCPServerView is the API-safe projection of an MCP server definition returned
+// on read endpoints. It omits secret/internal fields — VaultPath (secret store
+// location), the raw Config JSON, and detailed connection errors — which must
+// not be exposed to API callers.
+type MCPServerView struct {
+	ID                      uuid.UUID  `json:"id"`
+	Name                    string     `json:"name"`
+	Description             *string    `json:"description,omitempty"`
+	Image                   *string    `json:"image,omitempty"`
+	Transport               string     `json:"transport"`
+	EndpointURL             *string    `json:"endpoint_url,omitempty"`
+	Status                  string     `json:"status"`
+	Scope                   string     `json:"scope"`
+	CreatedBy               *uuid.UUID `json:"created_by,omitempty"`
+	CreatedAt               time.Time  `json:"created_at"`
+	LastTestedAt            *time.Time `json:"last_tested_at,omitempty"`
+	LastTestStatus          *string    `json:"last_test_status,omitempty"`
+	LastDiscoveredToolCount *int       `json:"last_discovered_tool_count,omitempty"`
+}
+
+// View returns the redacted, API-safe projection of the definition.
+func (d *MCPServerDefinition) View() MCPServerView {
+	return MCPServerView{
+		ID:                      d.ID,
+		Name:                    d.Name,
+		Description:             d.Description,
+		Image:                   d.Image,
+		Transport:               d.Transport,
+		EndpointURL:             d.EndpointURL,
+		Status:                  d.Status,
+		Scope:                   d.Scope,
+		CreatedBy:               d.CreatedBy,
+		CreatedAt:               d.CreatedAt,
+		LastTestedAt:            d.LastTestedAt,
+		LastTestStatus:          d.LastTestStatus,
+		LastDiscoveredToolCount: d.LastDiscoveredToolCount,
+	}
+}

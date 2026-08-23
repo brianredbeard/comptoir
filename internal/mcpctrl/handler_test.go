@@ -136,6 +136,8 @@ type mockChecker struct {
 	checkErr             error
 	writeRelationshipsErr error
 	writtenRelationships []rebac.RelationshipUpdate
+	lookupIDs            []string
+	lookupErr            error
 }
 
 func (m *mockChecker) Check(ctx context.Context, req rebac.CheckRequest) (bool, error) {
@@ -143,7 +145,10 @@ func (m *mockChecker) Check(ctx context.Context, req rebac.CheckRequest) (bool, 
 }
 
 func (m *mockChecker) LookupResources(ctx context.Context, req rebac.LookupRequest) (*rebac.LookupResult, error) {
-	return nil, nil
+	if m.lookupErr != nil {
+		return nil, m.lookupErr
+	}
+	return &rebac.LookupResult{ResourceIDs: m.lookupIDs}, nil
 }
 
 func (m *mockChecker) LookupSubjects(ctx context.Context, req rebac.LookupRequest) ([]string, error) {
@@ -237,6 +242,89 @@ func serviceAccountCtx() context.Context {
 		KeycloakClientID:  &clientID,
 	}
 	return auth.WithPrincipal(context.Background(), principal)
+}
+
+func mcpUserCtx(userID uuid.UUID) context.Context {
+	user := &models.User{ID: userID, Subject: "auth0|u", Email: "u@example.com"}
+	p := &auth.PrincipalContext{PrincipalType: auth.PrincipalUser, PrincipalID: user.Subject, AuthMethod: auth.AuthMethodSession, UserID: &userID}
+	return auth.WithUser(auth.WithPrincipal(context.Background(), p), user)
+}
+
+func secretDef(id uuid.UUID) *models.MCPServerDefinition {
+	vp := "secret/data/mcp/x"
+	lte := "dial tcp 10.0.0.5:8080: connection refused"
+	return &models.MCPServerDefinition{
+		ID:            id,
+		Name:          "victim-server",
+		Transport:     "streamable",
+		EndpointURL:   models.StringPtr("http://internal-service:8080"),
+		Config:        json.RawMessage(`{"apiKey":"sk-super-secret"}`),
+		VaultPath:     &vp,
+		Status:        "ready",
+		Scope:         "workspace_only",
+		LastTestError: &lte,
+	}
+}
+
+func TestHandleGet_DeniesUnauthorized(t *testing.T) {
+	id := uuid.New()
+	store := &mockMCPStore{defs: map[uuid.UUID]*models.MCPServerDefinition{id: secretDef(id)}}
+	h := NewHandler(store, &mockChecker{checkResult: false})
+
+	req := httptest.NewRequest(http.MethodGet, "/mcp/servers/"+id.String(), nil)
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", id.String())
+	req = req.WithContext(context.WithValue(mcpUserCtx(uuid.New()), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+
+	h.HandleGet(w, req)
+
+	assert.Equal(t, http.StatusNotFound, w.Code, "must not disclose a server the caller can't view")
+	assert.NotContains(t, w.Body.String(), "secret/data/mcp", "must not leak vault path on denial")
+}
+
+func TestHandleGet_RedactsSecrets(t *testing.T) {
+	id := uuid.New()
+	store := &mockMCPStore{defs: map[uuid.UUID]*models.MCPServerDefinition{id: secretDef(id)}}
+	h := NewHandler(store, &mockChecker{checkResult: true})
+
+	req := httptest.NewRequest(http.MethodGet, "/mcp/servers/"+id.String(), nil)
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", id.String())
+	req = req.WithContext(context.WithValue(mcpUserCtx(uuid.New()), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+
+	h.HandleGet(w, req)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	body := w.Body.String()
+	assert.Contains(t, body, "victim-server")
+	assert.NotContains(t, body, "vault_path")
+	assert.NotContains(t, body, "secret/data/mcp")
+	assert.NotContains(t, body, "sk-super-secret")
+	assert.NotContains(t, body, "last_test_error")
+	assert.NotContains(t, body, "connection refused")
+}
+
+func TestHandleList_FiltersByPermissionAndRedacts(t *testing.T) {
+	d1 := secretDef(uuid.New())
+	d2 := secretDef(uuid.New())
+	d2.Name = "other-workspace-server"
+	store := &mockMCPStore{listDefs: []*models.MCPServerDefinition{d1, d2}}
+	// Caller may view only d1.
+	h := NewHandler(store, &mockChecker{lookupIDs: []string{d1.ID.String()}})
+
+	req := httptest.NewRequest(http.MethodGet, "/mcp/servers", nil)
+	req = req.WithContext(mcpUserCtx(uuid.New()))
+	w := httptest.NewRecorder()
+
+	h.HandleList(w, req)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	body := w.Body.String()
+	assert.Contains(t, body, "victim-server")
+	assert.NotContains(t, body, "other-workspace-server", "must not list servers the caller can't view")
+	assert.NotContains(t, body, "vault_path")
 }
 
 func TestHandleCreate_GlobalScope(t *testing.T) {
@@ -527,6 +615,7 @@ func TestHandleList(t *testing.T) {
 		h := NewHandler(store, nil)
 
 		req := httptest.NewRequest("GET", "/mcp/servers", nil)
+		req = req.WithContext(userCtx())
 		w := httptest.NewRecorder()
 
 		h.HandleList(w, req)
@@ -539,6 +628,7 @@ func TestHandleList(t *testing.T) {
 		h := NewHandler(store, nil)
 
 		req := httptest.NewRequest("GET", "/mcp/servers", nil)
+		req = req.WithContext(userCtx())
 		w := httptest.NewRecorder()
 
 		h.HandleList(w, req)
@@ -553,7 +643,7 @@ func TestHandleGet(t *testing.T) {
 		req := httptest.NewRequest("GET", "/mcp/servers/bad-id", nil)
 		rctx := chi.NewRouteContext()
 		rctx.URLParams.Add("id", "bad-id")
-		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		req = req.WithContext(context.WithValue(userCtx(), chi.RouteCtxKey, rctx))
 		w := httptest.NewRecorder()
 
 		h.HandleGet(w, req)
@@ -569,7 +659,7 @@ func TestHandleGet(t *testing.T) {
 		req := httptest.NewRequest("GET", "/mcp/servers/"+id.String(), nil)
 		rctx := chi.NewRouteContext()
 		rctx.URLParams.Add("id", id.String())
-		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		req = req.WithContext(context.WithValue(userCtx(), chi.RouteCtxKey, rctx))
 		w := httptest.NewRecorder()
 
 		h.HandleGet(w, req)
@@ -586,7 +676,7 @@ func TestHandleGet(t *testing.T) {
 		req := httptest.NewRequest("GET", "/mcp/servers/"+id.String(), nil)
 		rctx := chi.NewRouteContext()
 		rctx.URLParams.Add("id", id.String())
-		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		req = req.WithContext(context.WithValue(userCtx(), chi.RouteCtxKey, rctx))
 		w := httptest.NewRecorder()
 
 		h.HandleGet(w, req)
