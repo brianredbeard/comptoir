@@ -40,12 +40,17 @@ func TestMigration044_NullableCreatorColumns(t *testing.T) {
 		require.NoError(t, err)
 		defer tx.Rollback(ctx)
 
+		var wsID string
+		err = tx.QueryRow(ctx, `INSERT INTO workspaces (name, owner_id) VALUES ($1, $2) RETURNING id`,
+			"WS for Blueprint", nil).Scan(&wsID)
+		require.NoError(t, err)
+
 		var bpID string
 		err = tx.QueryRow(ctx, `
-			INSERT INTO agent_blueprints (name, description, status, visibility, created_by)
-			VALUES ($1, $2, $3, $4, $5)
+			INSERT INTO agent_blueprints (workspace_id, slug, name, description, status, visibility, created_by)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)
 			RETURNING id
-		`, "Test Blueprint", "Description", "draft", "private", nil).Scan(&bpID)
+		`, wsID, "test-blueprint", "Test Blueprint", "Description", "draft", "private", nil).Scan(&bpID)
 		require.NoError(t, err, "INSERT with NULL created_by should succeed")
 	})
 
@@ -54,13 +59,18 @@ func TestMigration044_NullableCreatorColumns(t *testing.T) {
 		require.NoError(t, err)
 		defer tx.Rollback(ctx)
 
-		// Need a blueprint first
+		// Need a workspace + blueprint first
+		var wsID string
+		err = tx.QueryRow(ctx, `INSERT INTO workspaces (name, owner_id) VALUES ($1, $2) RETURNING id`,
+			"WS for Version", nil).Scan(&wsID)
+		require.NoError(t, err)
+
 		var bpID string
 		err = tx.QueryRow(ctx, `
-			INSERT INTO agent_blueprints (name, description, status, visibility, created_by)
-			VALUES ($1, $2, $3, $4, $5)
+			INSERT INTO agent_blueprints (workspace_id, slug, name, description, status, visibility, created_by)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)
 			RETURNING id
-		`, "Blueprint for Version", "", "draft", "private", nil).Scan(&bpID)
+		`, wsID, "blueprint-for-version", "Blueprint for Version", "", "draft", "private", nil).Scan(&bpID)
 		require.NoError(t, err)
 
 		var versionID string
@@ -85,8 +95,8 @@ func TestMigration044_NullableCreatorColumns(t *testing.T) {
 		require.NoError(t, err)
 
 		err = tx.QueryRow(ctx, `
-			INSERT INTO agent_blueprints (name, status, visibility, created_by) VALUES ($1, $2, $3, $4) RETURNING id
-		`, "BP", "published", "private", nil).Scan(&bpID)
+			INSERT INTO agent_blueprints (workspace_id, slug, name, status, visibility, created_by) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id
+		`, wsID, "bp", "BP", "published", "private", nil).Scan(&bpID)
 		require.NoError(t, err)
 
 		err = tx.QueryRow(ctx, `
@@ -116,8 +126,8 @@ func TestMigration044_NullableCreatorColumns(t *testing.T) {
 		require.NoError(t, err)
 
 		err = tx.QueryRow(ctx, `
-			INSERT INTO agent_blueprints (name, status, visibility, created_by) VALUES ($1, $2, $3, $4) RETURNING id
-		`, "BP", "published", "private", nil).Scan(&bpID)
+			INSERT INTO agent_blueprints (workspace_id, slug, name, status, visibility, created_by) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id
+		`, wsID, "bp", "BP", "published", "private", nil).Scan(&bpID)
 		require.NoError(t, err)
 
 		err = tx.QueryRow(ctx, `
@@ -133,10 +143,10 @@ func TestMigration044_NullableCreatorColumns(t *testing.T) {
 
 		var scheduleID string
 		err = tx.QueryRow(ctx, `
-			INSERT INTO agent_schedules (install_id, cron_expression, is_enabled, created_by)
-			VALUES ($1, $2, $3, $4)
+			INSERT INTO agent_schedules (workspace_id, install_id, name, cron_expr, enabled, created_by)
+			VALUES ($1, $2, $3, $4, $5, $6)
 			RETURNING id
-		`, installID, "0 0 * * *", true, nil).Scan(&scheduleID)
+		`, wsID, installID, "test-schedule", "0 0 * * *", true, nil).Scan(&scheduleID)
 		require.NoError(t, err, "INSERT with NULL created_by should succeed")
 	})
 }

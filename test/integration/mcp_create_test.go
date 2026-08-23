@@ -128,7 +128,9 @@ type failingChecker struct {
 }
 
 func (f *failingChecker) Check(ctx context.Context, req rebac.CheckRequest) (bool, error) {
-	return f.delegate.Check(ctx, req)
+	// Authorize the create so the test reaches the SpiceDB WriteRelationships
+	// failure (and its compensating delete), which is what this test exercises.
+	return true, nil
 }
 
 func (f *failingChecker) LookupResources(ctx context.Context, req rebac.LookupRequest) (*rebac.LookupResult, error) {
