@@ -1,7 +1,9 @@
 # Chat Platform — Development Commands
 # Requires: podman, make, go
 
-include .env.dev
+# Optional so targets that don't need the dev stack (build, vet, unit coverage)
+# work in CI where .env.dev is absent.
+-include .env.dev
 export
 
 .PHONY: help dev-up dev-down dev-reset dev-wait dev-status dev-logs \
@@ -82,7 +84,7 @@ test: ## Run all unit tests
 # Lazy (=) so `go list` only runs for the coverage targets, not every `make`.
 COVER_PKGS = $(shell go list ./... | grep -vE '/(gen|proto|node_modules|mockprovider)(/|$$)')
 COVER_PKG_CSV = $(shell echo "$(COVER_PKGS)" | tr ' ' ',')
-COVERAGE_MIN ?= 45
+COVERAGE_MIN ?= 55
 
 test-coverage: ## Unit coverage per package (excl. generated code) → coverage.out + coverage.html
 	go test -covermode=atomic -coverprofile=coverage.out $(COVER_PKGS)

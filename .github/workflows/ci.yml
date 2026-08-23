@@ -1,0 +1,40 @@
+name: CI
+
+# Runs on GitHub Actions and Gitea Actions (both read .github/workflows by
+# default). Covers the parts that need no external services: build, vet, and the
+# unit-test coverage gate. Integration/e2e (Postgres + SpiceDB + Keycloak) need
+# service containers and are intentionally left as a follow-up.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build
+        run: go build ./...
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Unit tests + coverage gate
+        run: make test-coverage-check
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: |
+            coverage.out
+            coverage.html
+          if-no-files-found: ignore
