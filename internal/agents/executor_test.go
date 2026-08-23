@@ -14,7 +14,7 @@ import (
 )
 
 func TestLLMExecutor_ResolveModel_NoModelSpecified(t *testing.T) {
-	executor := NewLLMExecutor(nil, nil, nil, nil, nil, nil, nil)
+	executor := NewLLMExecutor(nil, nil, nil, nil, nil, nil, nil, nil)
 
 	execCtx := &ExecutionContext{
 		Install: &models.AgentInstall{
@@ -37,7 +37,7 @@ func TestLLMExecutor_ResolveModel_FromOverrides(t *testing.T) {
 	defer mock.Close()
 
 	agentStore := &Store{pool: mock}
-	executor := NewLLMExecutor(nil, nil, nil, agentStore, nil, nil, nil)
+	executor := NewLLMExecutor(nil, nil, nil, agentStore, nil, nil, nil, nil)
 
 	overrides := models.InstallOverrides{
 		ModelFamily: "openai/gpt-4o",
@@ -62,7 +62,7 @@ func TestLLMExecutor_ResolveModel_FromManifest(t *testing.T) {
 	defer mock.Close()
 
 	agentStore := &Store{pool: mock}
-	executor := NewLLMExecutor(nil, nil, nil, agentStore, nil, nil, nil)
+	executor := NewLLMExecutor(nil, nil, nil, agentStore, nil, nil, nil, nil)
 
 	execCtx := &ExecutionContext{
 		Install: &models.AgentInstall{
@@ -86,7 +86,7 @@ func TestLLMExecutor_BuildPrompt_SystemMessage(t *testing.T) {
 	defer mock.Close()
 
 	agentStore := &Store{pool: mock}
-	executor := NewLLMExecutor(nil, nil, nil, agentStore, nil, nil, nil)
+	executor := NewLLMExecutor(nil, nil, nil, agentStore, nil, nil, nil, nil)
 
 	run := &models.AgentRun{
 		WorkspaceID: uuid.New(),

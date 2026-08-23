@@ -16,6 +16,9 @@ import (
 	"github.com/redhat/chatplatform/internal/mcpctrl"
 	"github.com/redhat/chatplatform/internal/platform/llm"
 	"github.com/redhat/chatplatform/internal/rebac"
+	"github.com/redhat/chatplatform/pkg/aigateway/core"
+	gwruntime "github.com/redhat/chatplatform/pkg/aigateway/runtime"
+	gwtools "github.com/redhat/chatplatform/pkg/aigateway/tools"
 	"github.com/redhat/chatplatform/pkg/models"
 )
 
@@ -33,6 +36,10 @@ type LLMExecutor struct {
 	modelStore       *admin.ModelStore
 	auditLogger      *audit.Logger
 	checker          rebac.Checker
+	// gatewayRuntime, when set, routes user-initiated agent completions through
+	// the governed AI gateway (model authz, budgets, guardrails, usage). Nil
+	// falls back to the direct provider path.
+	gatewayRuntime *gwruntime.Runtime
 }
 
 // NewLLMExecutor creates a new LLM executor
@@ -44,6 +51,7 @@ func NewLLMExecutor(
 	modelStore *admin.ModelStore,
 	checker rebac.Checker,
 	auditLogger *audit.Logger,
+	gatewayRuntime *gwruntime.Runtime,
 ) *LLMExecutor {
 	return &LLMExecutor{
 		mcpStore:         mcpStore,
@@ -53,7 +61,43 @@ func NewLLMExecutor(
 		modelStore:       modelStore,
 		checker:          checker,
 		auditLogger:      auditLogger,
+		gatewayRuntime:   gatewayRuntime,
 	}
+}
+
+// gatewayProvider adapts the governed aigateway runtime to providers.Provider so
+// each tool-loop turn passes through model authorization, budgets, guardrails,
+// and usage/telemetry accounting instead of calling a provider directly.
+type gatewayProvider struct {
+	rt          *gwruntime.Runtime
+	principal   core.Principal
+	workspaceID *uuid.UUID
+	gatewayCtx  core.GatewayContext
+}
+
+func (g *gatewayProvider) Name() string { return "aigateway" }
+
+func (g *gatewayProvider) Completion(ctx context.Context, params providers.CompletionParams) (*providers.ChatCompletion, error) {
+	toolIDs, _ := gwtools.ExtractToolIDsFromParams(params.Tools)
+	res, err := g.rt.Execute(ctx, g.principal, g.workspaceID, params, g.gatewayCtx, toolIDs)
+	if err != nil {
+		return nil, err
+	}
+	return res.Response, nil
+}
+
+func (g *gatewayProvider) CompletionStream(ctx context.Context, params providers.CompletionParams) (<-chan providers.ChatCompletionChunk, <-chan error) {
+	toolIDs, _ := gwtools.ExtractToolIDsFromParams(params.Tools)
+	res, err := g.rt.ExecuteStream(ctx, g.principal, g.workspaceID, params, g.gatewayCtx, toolIDs)
+	if err != nil {
+		chunks := make(chan providers.ChatCompletionChunk)
+		close(chunks)
+		errs := make(chan error, 1)
+		errs <- err
+		close(errs)
+		return chunks, errs
+	}
+	return res.Chunks, res.Errors
 }
 
 // Execute runs the LLM tool loop for the given run
@@ -64,10 +108,35 @@ func (e *LLMExecutor) Execute(ctx context.Context, run *models.AgentRun, execCtx
 		return fmt.Errorf("resolve model: %w", err)
 	}
 
-	// Get provider (registry returns the bare model name the provider expects)
-	provider, _, resolvedModel, err := e.providerRegistry.GetProviderForModel(ctx, modelID)
-	if err != nil {
-		return fmt.Errorf("get provider for model %s: %w", modelID, err)
+	// Select the completion path. User-initiated runs route through the governed
+	// gateway (authz/budget/guardrails/usage). Headless/scheduled runs (no
+	// initiating user, hence no principal for budget/authz attribution) and
+	// deployments without a gateway fall back to the direct provider path.
+	var provider providers.Provider
+	var resolvedModel string
+	if e.gatewayRuntime != nil && run.InitiatedBy != nil {
+		provider = &gatewayProvider{
+			rt: e.gatewayRuntime,
+			principal: core.Principal{
+				ID:          *run.InitiatedBy,
+				SubjectType: core.SubjectTypeUser,
+				AuthMethod:  core.AuthMethodSession,
+			},
+			workspaceID: &run.WorkspaceID,
+			gatewayCtx: core.GatewayContext{
+				RequestMode: core.ModeWorkspaceScoped,
+				WorkspaceID: &run.WorkspaceID,
+			},
+		}
+		resolvedModel = modelID // the gateway resolves/routes from the full model ID
+	} else {
+		// Direct provider (registry returns the bare model name the provider expects).
+		p, _, rm, perr := e.providerRegistry.GetProviderForModel(ctx, modelID)
+		if perr != nil {
+			return fmt.Errorf("get provider for model %s: %w", modelID, perr)
+		}
+		provider = p
+		resolvedModel = rm
 	}
 
 	// Build prompt

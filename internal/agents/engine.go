@@ -13,6 +13,7 @@ import (
 	"github.com/redhat/chatplatform/internal/mcpctrl"
 	"github.com/redhat/chatplatform/internal/platform/llm"
 	"github.com/redhat/chatplatform/internal/rebac"
+	gwruntime "github.com/redhat/chatplatform/pkg/aigateway/runtime"
 	"github.com/redhat/chatplatform/pkg/models"
 )
 
@@ -24,10 +25,11 @@ type EngineConfig struct {
 	SessionFactory   *mcpPkg.SessionFactory
 	ModelStore       *admin.ModelStore
 	Checker          rebac.Checker
-	AuditLogger      *audit.Logger // optional, nil = no audit trail
-	MaxWorkers       int           // default: 5
-	PollInterval     time.Duration // default: 10s
-	ClaimBatchSize   int           // default: 5
+	AuditLogger      *audit.Logger      // optional, nil = no audit trail
+	GatewayRuntime   *gwruntime.Runtime // optional; routes user-initiated runs through the governed gateway
+	MaxWorkers       int                // default: 5
+	PollInterval     time.Duration      // default: 10s
+	ClaimBatchSize   int                // default: 5
 }
 
 // CancelNotifier notifies the engine of run cancellations
@@ -76,6 +78,7 @@ func NewEngine(cfg EngineConfig) *Engine {
 		cfg.ModelStore,
 		cfg.Checker,
 		cfg.AuditLogger,
+		cfg.GatewayRuntime,
 	)
 
 	engine := &Engine{

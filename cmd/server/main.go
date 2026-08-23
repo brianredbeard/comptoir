@@ -432,6 +432,11 @@ func run(logger *slog.Logger) error {
 			}
 		}
 
+		// Shared with the agents engine group below so user-initiated agent runs
+		// route through the same governed gateway (N3). Assigned inside the
+		// OpenAI group, which chi executes synchronously before the agents group.
+		var sharedGatewayRuntime *gwRuntime.Runtime
+
 		// OpenAI-compatible routes with error rewriter BEFORE auth
 		// This ensures auth errors are rewritten to OpenAI format
 		r.Group(func(r chi.Router) {
@@ -572,6 +577,7 @@ func run(logger *slog.Logger) error {
 					runtimeOpts = append(runtimeOpts, gwRuntime.WithHealthReporter(healthTracker))
 				}
 				gatewayRuntime := gwRuntime.New(runtimeOpts...)
+				sharedGatewayRuntime = gatewayRuntime
 
 				// Create response store for conversation chaining
 				responseStore, err := oaiproto.NewJSONLResponseStore("data/responses.jsonl", 24*time.Hour)
@@ -648,6 +654,7 @@ func run(logger *slog.Logger) error {
 					ModelStore:       modelStore,
 					Checker:          rt.AuthzChecker,
 					AuditLogger:      auditLogger,
+					GatewayRuntime:   sharedGatewayRuntime, // route user-initiated agent runs through governance (N3)
 					MaxWorkers:       5,
 					PollInterval:     10 * time.Second,
 					ClaimBatchSize:   5,
