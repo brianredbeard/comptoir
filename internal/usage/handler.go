@@ -42,6 +42,14 @@ func NewHandlerWithChecker(store *Store, checker rebac.Checker) *Handler {
 	}
 }
 
+// WithGuardrailStore wires the guardrail store, enabling the guardrail CRUD
+// endpoints (they are unmounted while it is nil). Must be called before
+// RegisterRoutes.
+func (h *Handler) WithGuardrailStore(store *GuardrailStore) *Handler {
+	h.guardrailStore = store
+	return h
+}
+
 // UsageData represents aggregated usage data
 type UsageData struct {
 	Label         string  `json:"label"`

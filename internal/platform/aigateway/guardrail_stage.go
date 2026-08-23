@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/pkg/aigateway/core"
 	"github.com/redhat/chatplatform/pkg/aigateway/policy"
 )
@@ -31,11 +30,12 @@ type GuardrailRule struct {
 	Priority int
 }
 
-// GuardrailStage is a preflight policy stage that evaluates workspace guardrail rules.
-// Checks per-guardrail guardrail#apply permission and evaluates content against rules.
+// GuardrailStage is a preflight policy stage that evaluates workspace guardrail
+// rules against request content. A workspace's guardrails apply to every request
+// in that workspace regardless of the requesting principal — they are workspace
+// policy, not a per-principal permission.
 type GuardrailStage struct {
-	reader  GuardrailReader
-	checker rebac.Checker
+	reader GuardrailReader
 
 	// Cache: workspace_id → compiled rules, 30s TTL
 	mu    sync.RWMutex
@@ -53,11 +53,10 @@ type compiledRule struct {
 }
 
 // NewGuardrailStage creates a new guardrail policy stage.
-func NewGuardrailStage(reader GuardrailReader, checker rebac.Checker) *GuardrailStage {
+func NewGuardrailStage(reader GuardrailReader) *GuardrailStage {
 	return &GuardrailStage{
-		reader:  reader,
-		checker: checker,
-		cache:   make(map[uuid.UUID]*cachedGuardrails),
+		reader: reader,
+		cache:  make(map[uuid.UUID]*cachedGuardrails),
 	}
 }
 
@@ -71,8 +70,12 @@ func (s *GuardrailStage) Evaluate(ctx context.Context, req *policy.Request) erro
 
 	rules, err := s.getCachedRules(ctx, *req.WorkspaceID)
 	if err != nil {
-		slog.Warn("failed to load guardrails", "workspace_id", req.WorkspaceID, "error", err)
-		return nil // Fail-open on load errors (guardrails are advisory, not auth)
+		// Fail closed: a guardrail is a security control, so if we cannot
+		// determine the workspace's rules we must not silently let content
+		// through. This matches the budget stage, which also blocks on store
+		// errors. The 30s cache absorbs transient blips.
+		slog.Error("failed to load guardrails — blocking request", "workspace_id", req.WorkspaceID, "error", err)
+		return fmt.Errorf("guardrail evaluation unavailable: %w", err)
 	}
 
 	if len(rules) == 0 {
@@ -80,25 +83,8 @@ func (s *GuardrailStage) Evaluate(ctx context.Context, req *policy.Request) erro
 	}
 
 	for _, cr := range rules {
-		// Per-guardrail guardrail#apply check
-		if s.checker != nil {
-			allowed, checkErr := s.checker.Check(ctx, rebac.CheckRequest{
-				ResourceType: "guardrail",
-				ResourceID:   cr.rule.ID.String(),
-				Permission:   "apply",
-				SubjectType:  string(req.Principal.SubjectType),
-				SubjectID:    req.Principal.ID.String(),
-			})
-			if checkErr != nil {
-				slog.Warn("guardrail apply check failed", "guardrail_id", cr.rule.ID, "error", checkErr)
-				continue // Skip on check error
-			}
-			if !allowed {
-				continue // This guardrail doesn't apply to this principal
-			}
-		}
-
-		// Evaluate rule against content
+		// Evaluate rule against content. Guardrails are workspace-wide policy
+		// and apply to every request in the workspace regardless of principal.
 		matched, detail := s.evaluateRule(cr, req)
 		if !matched {
 			continue

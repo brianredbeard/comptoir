@@ -384,6 +384,7 @@ func run(logger *slog.Logger) error {
 	var modelLimitStore *admin.ModelStore
 	var attStore *chat.AttachmentStore
 	var usageStore *usage.Store
+	var guardrailStore *usage.GuardrailStore
 
 	if rt.DB.Pool != nil {
 		// STANDARD/SCALED mode - use Postgres stores
@@ -395,6 +396,7 @@ func run(logger *slog.Logger) error {
 		modelLimitStore = admin.NewModelStore(rt.DB.Pool.Pool)
 		attStore = chat.NewAttachmentStore(rt.DB.Pool.Pool)
 		usageStore = usage.NewStore(rt.DB.Pool.Pool)
+		guardrailStore = usage.NewGuardrailStore(rt.DB.Pool.Pool)
 	}
 
 	chatHandler := chat.NewHandler(chatStore, providerRegistry, rt.AuthzChecker, modelLister)
@@ -539,16 +541,21 @@ func run(logger *slog.Logger) error {
 					workspaceMode := aigateway.ParseEnforcementMode(cfg.WorkspaceEnforcementMode)
 					toolMode := aigateway.ParseEnforcementMode(cfg.ToolEnforcementMode)
 
-					// Full 7-stage pipeline — all stages always wired
-					// Stages with rollout modes (workspace, tool) default to log
+					// Full preflight pipeline. Authorization gates run first (cheap,
+					// and their denials should win); the guardrail content stage runs
+					// last so it only evaluates requests that are otherwise permitted.
+					preflight := []policy.Stage{
+						aigateway.NewGatewayEntryStage(rt.AuthzChecker),
+						aigateway.NewWorkspaceInvokeStageWithMode(rt.AuthzChecker, workspaceMode),
+						aigateway.NewBudgetAuthzStageWithMultiScope(rt.AuthzChecker, multiScopeBudgetEnabled),
+						aigateway.NewModelUseStage(rt.AuthzChecker),
+						aigateway.NewToolUseStageWithMode(rt.AuthzChecker, toolMode),
+					}
+					if guardrailStore != nil {
+						preflight = append(preflight, aigateway.NewGuardrailStage(aigateway.NewGuardrailStoreAdapter(guardrailStore)))
+					}
 					gwPolicy = policy.NewPipeline(
-						policy.WithPreflightStages(
-							aigateway.NewGatewayEntryStage(rt.AuthzChecker),
-							aigateway.NewWorkspaceInvokeStageWithMode(rt.AuthzChecker, workspaceMode),
-							aigateway.NewBudgetAuthzStageWithMultiScope(rt.AuthzChecker, multiScopeBudgetEnabled),
-							aigateway.NewModelUseStage(rt.AuthzChecker),
-							aigateway.NewToolUseStageWithMode(rt.AuthzChecker, toolMode),
-						),
+						policy.WithPreflightStages(preflight...),
 						policy.WithPostRouteStages(
 							aigateway.NewProviderUseStage(rt.AuthzChecker),
 							aigateway.NewDeploymentUseStage(rt.AuthzChecker), // Post-route audit/deny. Coexists with ReBACSAuthFilter (routing-time candidate pruning).
@@ -713,6 +720,10 @@ func run(logger *slog.Logger) error {
 						usageHandler = usage.NewHandlerWithChecker(usageStore, rt.AuthzChecker)
 					} else {
 						usageHandler = usage.NewHandler(usageStore)
+					}
+					// Enable guardrail CRUD (routes are unmounted while the store is nil).
+					if guardrailStore != nil {
+						usageHandler = usageHandler.WithGuardrailStore(guardrailStore)
 					}
 
 					adminHandler.RegisterRoutes(r)
