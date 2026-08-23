@@ -1,0 +1,106 @@
+# Gitea Actions runner (act_runner) for self-hosted CI on OpenShift/Kubernetes.
+# Runs the workflows in .github/workflows/ (Gitea Actions reads that path by
+# default). The integration workflow uses `docker compose`, so the runner needs a
+# container runtime — provided here by a Docker-in-Docker sidecar.
+#
+# BEFORE APPLYING — see README.md. You must:
+#   1. Put a runner registration token in the act-runner-token Secret.
+#   2. Allow the DinD sidecar to run privileged (OpenShift SCC — see README).
+#
+# Namespace assumed: chatplatform-ci (adjust as needed).
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: act-runner-token
+  namespace: chatplatform-ci
+type: Opaque
+stringData:
+  # Repo- or org-level registration token from Gitea:
+  #   Settings → Actions → Runners → Create new runner  (copy the token)
+  token: "REPLACE_WITH_GITEA_REGISTRATION_TOKEN"
+  # Base URL of your Gitea instance (the web URL, not the SSH one):
+  instance: "https://git.apps.kafka.tel"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: act-runner-config
+  namespace: chatplatform-ci
+data:
+  config.yaml: |
+    log:
+      level: info
+    runner:
+      capacity: 1
+      # Job images. `ubuntu-latest` is mapped to a real image because Gitea has
+      # no hosted runners of its own.
+      labels:
+        - "ubuntu-latest:docker://docker.io/catthehacker/ubuntu:act-22.04"
+      timeout: 30m
+    # Where actions/checkout, actions/setup-go, etc. are fetched from. Gitea
+    # proxies GitHub actions by default; override if you mirror them internally.
+    # (Set via GITHUB_SERVER_URL / DEFAULT_ACTIONS_URL env below.)
+    container:
+      # Talk to the DinD sidecar.
+      docker_host: "tcp://localhost:2375"
+      # Job containers join this network namespace; DinD is on localhost.
+      network: "host"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: act-runner
+  namespace: chatplatform-ci
+  labels: { app: act-runner }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: act-runner }
+  template:
+    metadata:
+      labels: { app: act-runner }
+    spec:
+      # DinD requires a privileged SCC on OpenShift — see README.
+      serviceAccountName: act-runner
+      containers:
+        - name: act-runner
+          image: docker.io/gitea/act_runner:latest
+          env:
+            - name: GITEA_INSTANCE_URL
+              valueFrom: { secretKeyRef: { name: act-runner-token, key: instance } }
+            - name: GITEA_RUNNER_REGISTRATION_TOKEN
+              valueFrom: { secretKeyRef: { name: act-runner-token, key: token } }
+            - name: GITEA_RUNNER_NAME
+              value: "openshift-act-runner"
+            - name: CONFIG_FILE
+              value: /config/config.yaml
+            - name: DOCKER_HOST
+              value: "tcp://localhost:2375"
+            # Fetch reusable actions (actions/checkout, setup-go) from GitHub.
+            # Point at an internal mirror if you don't allow egress to github.com.
+            - name: DEFAULT_ACTIONS_URL
+              value: "https://github.com"
+          volumeMounts:
+            - { name: config, mountPath: /config }
+            - { name: data, mountPath: /data }
+        - name: dind
+          image: docker.io/library/docker:dind
+          securityContext:
+            privileged: true # required for Docker-in-Docker
+          env:
+            - name: DOCKER_TLS_CERTDIR
+              value: "" # localhost-only insecure daemon (pod-internal), simpler than TLS
+          args: ["--host=tcp://0.0.0.0:2375"]
+          volumeMounts:
+            - { name: dind-storage, mountPath: /var/lib/docker }
+      volumes:
+        - { name: config, configMap: { name: act-runner-config } }
+        - { name: data, emptyDir: {} }
+        - { name: dind-storage, emptyDir: {} }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: act-runner
+  namespace: chatplatform-ci
