@@ -36,8 +36,10 @@ type GatewayKey struct {
 	WorkspaceID uuid.UUID  `json:"workspace_id"`
 	Name        string     `json:"name"`
 	Description string     `json:"description,omitempty"`
-	OwnerUserID uuid.UUID  `json:"owner_user_id"`
-	Scopes      []string   `json:"scopes"`
+	// Exactly one owner is set: a user or a service account.
+	OwnerUserID           *uuid.UUID `json:"owner_user_id,omitempty"`
+	OwnerServiceAccountID *uuid.UUID `json:"owner_service_account_id,omitempty"`
+	Scopes                []string   `json:"scopes"`
 	Enabled     bool       `json:"enabled"`
 	CreatedAt   time.Time  `json:"created_at"`
 	LastUsedAt  *time.Time `json:"last_used_at,omitempty"`
@@ -95,9 +97,21 @@ func IsGatewayKey(token string) bool {
 	return strings.HasPrefix(token, gatewayKeyPrefix)
 }
 
-// Create generates a new gateway key, stores the HMAC hash in DB and plaintext in Vault.
-// Returns the plaintext key once — it cannot be retrieved again.
+// Create generates a new user-owned gateway key.
 func (s *GatewayKeyStore) Create(ctx context.Context, workspaceID uuid.UUID, name, description string, ownerUserID uuid.UUID, expiresAt *time.Time, scopes []string) (*GatewayKeyWithToken, error) {
+	return s.create(ctx, workspaceID, name, description, &ownerUserID, nil, expiresAt, scopes)
+}
+
+// CreateForServiceAccount generates a new service-account-owned gateway key. When
+// presented, it authenticates as the service account (not a user).
+func (s *GatewayKeyStore) CreateForServiceAccount(ctx context.Context, workspaceID uuid.UUID, name, description string, ownerServiceAccountID uuid.UUID, expiresAt *time.Time, scopes []string) (*GatewayKeyWithToken, error) {
+	return s.create(ctx, workspaceID, name, description, nil, &ownerServiceAccountID, expiresAt, scopes)
+}
+
+// create generates a gateway key, stores the HMAC hash in DB and plaintext in
+// Vault, and returns the plaintext once. Exactly one of ownerUserID /
+// ownerServiceAccountID must be non-nil.
+func (s *GatewayKeyStore) create(ctx context.Context, workspaceID uuid.UUID, name, description string, ownerUserID, ownerServiceAccountID *uuid.UUID, expiresAt *time.Time, scopes []string) (*GatewayKeyWithToken, error) {
 	if s.vault == nil {
 		return nil, fmt.Errorf("gateway key creation requires Vault (VAULT_ADDR not configured)")
 	}
@@ -135,10 +149,10 @@ func (s *GatewayKeyStore) Create(ctx context.Context, workspaceID uuid.UUID, nam
 		scopes = []string{}
 	}
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO gateway_keys (id, workspace_id, name, description, hmac_hash, vault_path, owner_user_id, expires_at, scopes)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		INSERT INTO gateway_keys (id, workspace_id, name, description, hmac_hash, vault_path, owner_user_id, owner_service_account_id, expires_at, scopes)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 		RETURNING created_at
-	`, keyID, workspaceID, name, description, hmacHash, vaultPath, ownerUserID, expiresAt, scopes).Scan(&gk.CreatedAt)
+	`, keyID, workspaceID, name, description, hmacHash, vaultPath, ownerUserID, ownerServiceAccountID, expiresAt, scopes).Scan(&gk.CreatedAt)
 	if err != nil {
 		// Compensation: delete Vault secret on DB failure
 		slog.Warn("gateway key DB insert failed, cleaning up Vault secret", "error", err, "vault_path", vaultPath)
@@ -151,6 +165,7 @@ func (s *GatewayKeyStore) Create(ctx context.Context, workspaceID uuid.UUID, nam
 	gk.Name = name
 	gk.Description = description
 	gk.OwnerUserID = ownerUserID
+	gk.OwnerServiceAccountID = ownerServiceAccountID
 	gk.Scopes = scopes
 	gk.Enabled = true
 	gk.ExpiresAt = expiresAt
@@ -183,12 +198,12 @@ func (s *GatewayKeyStore) ValidateKey(ctx context.Context, plaintext string) (*G
 	// Cache miss — query DB by HMAC hash (unique index, O(1))
 	gk := &GatewayKey{}
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, workspace_id, name, description, owner_user_id, enabled, created_at, last_used_at, expires_at, scopes
+		SELECT id, workspace_id, name, description, owner_user_id, owner_service_account_id, enabled, created_at, last_used_at, expires_at, scopes
 		FROM gateway_keys
 		WHERE hmac_hash = $1
 	`, hmacHash).Scan(
 		&gk.ID, &gk.WorkspaceID, &gk.Name, &gk.Description,
-		&gk.OwnerUserID, &gk.Enabled, &gk.CreatedAt, &gk.LastUsedAt, &gk.ExpiresAt, &gk.Scopes,
+		&gk.OwnerUserID, &gk.OwnerServiceAccountID, &gk.Enabled, &gk.CreatedAt, &gk.LastUsedAt, &gk.ExpiresAt, &gk.Scopes,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("gateway key not found")
@@ -213,7 +228,7 @@ func (s *GatewayKeyStore) ValidateKey(ctx context.Context, plaintext string) (*G
 // List returns all gateway keys for a workspace (metadata only, no secrets).
 func (s *GatewayKeyStore) List(ctx context.Context, workspaceID uuid.UUID) ([]*GatewayKey, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, workspace_id, name, description, owner_user_id, enabled, created_at, last_used_at, expires_at, scopes
+		SELECT id, workspace_id, name, description, owner_user_id, owner_service_account_id, enabled, created_at, last_used_at, expires_at, scopes
 		FROM gateway_keys
 		WHERE workspace_id = $1
 		ORDER BY created_at DESC
@@ -227,7 +242,7 @@ func (s *GatewayKeyStore) List(ctx context.Context, workspaceID uuid.UUID) ([]*G
 	for rows.Next() {
 		gk := &GatewayKey{}
 		if err := rows.Scan(&gk.ID, &gk.WorkspaceID, &gk.Name, &gk.Description,
-			&gk.OwnerUserID, &gk.Enabled, &gk.CreatedAt, &gk.LastUsedAt, &gk.ExpiresAt, &gk.Scopes); err != nil {
+			&gk.OwnerUserID, &gk.OwnerServiceAccountID, &gk.Enabled, &gk.CreatedAt, &gk.LastUsedAt, &gk.ExpiresAt, &gk.Scopes); err != nil {
 			return nil, fmt.Errorf("scan gateway key: %w", err)
 		}
 		keys = append(keys, gk)

@@ -98,8 +98,31 @@ func Middleware(sessions SessionStoreInterface, users UserStoreInterface, authPr
 						return
 					}
 
-					// Resolve owner user
-					user, err := users.GetByID(r.Context(), gk.OwnerUserID)
+					// Service-account-owned key: authenticate as the service account
+					// (no user row). ReBAC/budget key on ServiceAccountID.
+					if gk.OwnerServiceAccountID != nil {
+						principal := &PrincipalContext{
+							PrincipalType:         PrincipalServiceAccount,
+							PrincipalID:           gk.OwnerServiceAccountID.String(),
+							AuthMethod:            AuthMethodGatewayKey,
+							Scopes:                gk.Scopes,
+							ServiceAccountID:      gk.OwnerServiceAccountID,
+							GatewayKeyID:          &gk.ID,
+							GatewayKeyWorkspaceID: &gk.WorkspaceID,
+						}
+						ctx := WithPrincipal(r.Context(), principal)
+						ctx = WithAccessToken(ctx, tokenStr)
+						next.ServeHTTP(w, r.WithContext(ctx))
+						go gkStore.UpdateLastUsed(context.Background(), gk.ID)
+						return
+					}
+
+					// User-owned key: resolve the owner user.
+					if gk.OwnerUserID == nil {
+						api.WriteError(w, http.StatusUnauthorized, "INVALID_KEY", "gateway key has no owner")
+						return
+					}
+					user, err := users.GetByID(r.Context(), *gk.OwnerUserID)
 					if err != nil {
 						api.WriteError(w, http.StatusUnauthorized, "USER_NOT_FOUND", "gateway key owner not found")
 						return

@@ -29,9 +29,9 @@ func TestMiddlewareChain_GatewayKeyPath(t *testing.T) {
 	mock.ExpectQuery("SELECT id, workspace_id").
 		WithArgs(pgxmock.AnyArg()). // HMAC hash of the presented token
 		WillReturnRows(pgxmock.NewRows([]string{
-			"id", "workspace_id", "name", "description", "owner_user_id",
+			"id", "workspace_id", "name", "description", "owner_user_id", "owner_service_account_id",
 			"enabled", "created_at", "last_used_at", "expires_at", "scopes",
-		}).AddRow(keyID, wsID, "ci-key", "", ownerID, true, time.Now(), nil, nil, []string{"chat:write"}))
+		}).AddRow(keyID, wsID, "ci-key", "", uptr(ownerID), nil, true, time.Now(), nil, nil, []string{"chat:write"}))
 
 	gkStore := NewGatewayKeyStore(mock, nil, []byte("test-secret"))
 
@@ -85,4 +85,49 @@ func TestMiddlewareChain_GatewayKeyDisabledWithoutStore(t *testing.T) {
 
 	assert.False(t, reached, "gk_ token must not authenticate when no store is wired")
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
+// TestMiddlewareChain_GatewayKeyServiceAccountOwned verifies a service-account-
+// owned gateway key authenticates AS the service account (no user lookup).
+func TestMiddlewareChain_GatewayKeyServiceAccountOwned(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	require.NoError(t, err)
+	defer mock.Close()
+
+	wsID := uuid.New()
+	saID := uuid.New()
+	keyID := uuid.New()
+	mock.ExpectQuery("SELECT id, workspace_id").
+		WithArgs(pgxmock.AnyArg()).
+		WillReturnRows(pgxmock.NewRows([]string{
+			"id", "workspace_id", "name", "description", "owner_user_id", "owner_service_account_id",
+			"enabled", "created_at", "last_used_at", "expires_at", "scopes",
+		}).AddRow(keyID, wsID, "sa-key", "", nil, uptr(saID), true, time.Now(), nil, nil, []string{"chat:write"}))
+
+	gkStore := NewGatewayKeyStore(mock, nil, []byte("test-secret"))
+	// A user store that would fail if consulted — an SA key must NOT look up a user.
+	users := &mockUserStore{}
+	mw := Middleware(NewSessionStore(), users, nil, nil, nil, gkStore)
+
+	var captured *PrincipalContext
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		captured = PrincipalFromContext(r.Context())
+		w.WriteHeader(http.StatusOK)
+	})
+	req := httptest.NewRequest("GET", "/test", nil)
+	req.Header.Set("Authorization", "Bearer gk_sa_token")
+	w := httptest.NewRecorder()
+
+	mw(handler).ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	require.NotNil(t, captured)
+	assert.Equal(t, PrincipalServiceAccount, captured.PrincipalType)
+	assert.Equal(t, AuthMethodGatewayKey, captured.AuthMethod)
+	require.NotNil(t, captured.ServiceAccountID)
+	assert.Equal(t, saID, *captured.ServiceAccountID)
+	assert.Nil(t, captured.UserID, "SA-owned key must not resolve a user")
+	require.NotNil(t, captured.GatewayKeyWorkspaceID)
+	assert.Equal(t, wsID, *captured.GatewayKeyWorkspaceID)
+	assert.Equal(t, []string{"chat:write"}, captured.Scopes)
 }

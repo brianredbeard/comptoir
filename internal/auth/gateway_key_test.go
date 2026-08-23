@@ -65,7 +65,7 @@ func TestGatewayKeyStore_Create(t *testing.T) {
 	ownerID := uuid.New()
 
 	mock.ExpectQuery("INSERT INTO gateway_keys").
-		WithArgs(pgxmock.AnyArg(), wsID, "Test Key", "A test key", pgxmock.AnyArg(), pgxmock.AnyArg(), ownerID, pgxmock.AnyArg(), pgxmock.AnyArg()).
+		WithArgs(pgxmock.AnyArg(), wsID, "Test Key", "A test key", pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
 		WillReturnRows(pgxmock.NewRows([]string{"created_at"}).AddRow(time.Now()))
 
 	result, err := store.Create(context.Background(), wsID, "Test Key", "A test key", ownerID, nil, []string{"chat:read", "chat:write"})
@@ -79,8 +79,11 @@ func TestGatewayKeyStore_Create(t *testing.T) {
 	if result.WorkspaceID != wsID {
 		t.Errorf("workspace_id = %s, want %s", result.WorkspaceID, wsID)
 	}
-	if result.OwnerUserID != ownerID {
-		t.Errorf("owner_user_id = %s, want %s", result.OwnerUserID, ownerID)
+	if result.OwnerUserID == nil || *result.OwnerUserID != ownerID {
+		t.Errorf("owner_user_id = %v, want %s", result.OwnerUserID, ownerID)
+	}
+	if result.OwnerServiceAccountID != nil {
+		t.Errorf("owner_service_account_id should be nil for a user-owned key, got %v", result.OwnerServiceAccountID)
 	}
 	if len(result.Scopes) != 2 || result.Scopes[0] != "chat:read" || result.Scopes[1] != "chat:write" {
 		t.Errorf("scopes = %v, want [chat:read chat:write]", result.Scopes)
@@ -127,7 +130,7 @@ func TestGatewayKeyStore_ValidateKey(t *testing.T) {
 	keyID := uuid.New()
 
 	mock.ExpectQuery("INSERT INTO gateway_keys").
-		WithArgs(pgxmock.AnyArg(), wsID, "Test Key", "", pgxmock.AnyArg(), pgxmock.AnyArg(), ownerID, pgxmock.AnyArg(), pgxmock.AnyArg()).
+		WithArgs(pgxmock.AnyArg(), wsID, "Test Key", "", pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
 		WillReturnRows(pgxmock.NewRows([]string{"created_at"}).AddRow(time.Now()))
 
 	result, err := store.Create(context.Background(), wsID, "Test Key", "", ownerID, nil, []string{"chat:read"})
@@ -139,9 +142,9 @@ func TestGatewayKeyStore_ValidateKey(t *testing.T) {
 	mock.ExpectQuery("SELECT id, workspace_id").
 		WithArgs(pgxmock.AnyArg()). // HMAC hash
 		WillReturnRows(pgxmock.NewRows([]string{
-			"id", "workspace_id", "name", "description", "owner_user_id",
+			"id", "workspace_id", "name", "description", "owner_user_id", "owner_service_account_id",
 			"enabled", "created_at", "last_used_at", "expires_at", "scopes",
-		}).AddRow(keyID, wsID, "Test Key", "", ownerID, true, time.Now(), nil, nil, []string{"chat:read"}))
+		}).AddRow(keyID, wsID, "Test Key", "", uptr(ownerID), nil, true, time.Now(), nil, nil, []string{"chat:read"}))
 
 	gk, err := store.ValidateKey(context.Background(), result.Token)
 	if err != nil {
@@ -174,9 +177,9 @@ func TestGatewayKeyStore_ValidateKey_Disabled(t *testing.T) {
 	mock.ExpectQuery("SELECT id, workspace_id").
 		WithArgs(pgxmock.AnyArg()).
 		WillReturnRows(pgxmock.NewRows([]string{
-			"id", "workspace_id", "name", "description", "owner_user_id",
+			"id", "workspace_id", "name", "description", "owner_user_id", "owner_service_account_id",
 			"enabled", "created_at", "last_used_at", "expires_at", "scopes",
-		}).AddRow(uuid.New(), uuid.New(), "Test", "", uuid.New(), false, time.Now(), nil, nil, []string{"chat:read"}))
+		}).AddRow(uuid.New(), uuid.New(), "Test", "", uptr(uuid.New()), nil, false, time.Now(), nil, nil, []string{"chat:read"}))
 
 	_, err = store.ValidateKey(context.Background(), "gk_test-token-value")
 	if err == nil {
@@ -197,9 +200,9 @@ func TestGatewayKeyStore_ValidateKey_Expired(t *testing.T) {
 	mock.ExpectQuery("SELECT id, workspace_id").
 		WithArgs(pgxmock.AnyArg()).
 		WillReturnRows(pgxmock.NewRows([]string{
-			"id", "workspace_id", "name", "description", "owner_user_id",
+			"id", "workspace_id", "name", "description", "owner_user_id", "owner_service_account_id",
 			"enabled", "created_at", "last_used_at", "expires_at", "scopes",
-		}).AddRow(uuid.New(), uuid.New(), "Test", "", uuid.New(), true, time.Now(), nil, &pastTime, []string{"chat:read"}))
+		}).AddRow(uuid.New(), uuid.New(), "Test", "", uptr(uuid.New()), nil, true, time.Now(), nil, &pastTime, []string{"chat:read"}))
 
 	_, err = store.ValidateKey(context.Background(), "gk_test-token-value")
 	if err == nil {
@@ -226,9 +229,9 @@ func TestGatewayKeyStore_ValidateKey_CacheHit(t *testing.T) {
 	mock.ExpectQuery("SELECT id, workspace_id").
 		WithArgs(pgxmock.AnyArg()).
 		WillReturnRows(pgxmock.NewRows([]string{
-			"id", "workspace_id", "name", "description", "owner_user_id",
+			"id", "workspace_id", "name", "description", "owner_user_id", "owner_service_account_id",
 			"enabled", "created_at", "last_used_at", "expires_at", "scopes",
-		}).AddRow(keyID, wsID, "Test", "", ownerID, true, time.Now(), nil, nil, []string{"chat:read"}))
+		}).AddRow(keyID, wsID, "Test", "", uptr(ownerID), nil, true, time.Now(), nil, nil, []string{"chat:read"}))
 
 	gk1, err := store.ValidateKey(context.Background(), token)
 	if err != nil {
@@ -265,11 +268,11 @@ func TestGatewayKeyStore_List(t *testing.T) {
 	mock.ExpectQuery("SELECT id, workspace_id, name, description").
 		WithArgs(wsID).
 		WillReturnRows(pgxmock.NewRows([]string{
-			"id", "workspace_id", "name", "description", "owner_user_id",
+			"id", "workspace_id", "name", "description", "owner_user_id", "owner_service_account_id",
 			"enabled", "created_at", "last_used_at", "expires_at", "scopes",
 		}).
-			AddRow(k1, wsID, "Key 1", "first", owner, true, time.Now(), nil, nil, []string{"chat:read"}).
-			AddRow(k2, wsID, "Key 2", "second", owner, false, time.Now(), nil, nil, []string{"chat:write"}))
+			AddRow(k1, wsID, "Key 1", "first", uptr(owner), nil, true, time.Now(), nil, nil, []string{"chat:read"}).
+			AddRow(k2, wsID, "Key 2", "second", uptr(owner), nil, false, time.Now(), nil, nil, []string{"chat:write"}))
 
 	keys, err := store.List(context.Background(), wsID)
 	if err != nil {
@@ -337,3 +340,5 @@ func TestGatewayKeyStore_Revoke(t *testing.T) {
 		t.Errorf("unfulfilled expectations: %s", err)
 	}
 }
+
+func uptr(u uuid.UUID) *uuid.UUID { return &u }
