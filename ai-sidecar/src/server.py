@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "proto"))
 
 from chatplatform.rag.v1 import rag_pb2_grpc  # noqa: E402
 
+from .auth import TokenAuthInterceptor  # noqa: E402
 from .config import load_config  # noqa: E402
 from .rag.service import RAGServicer  # noqa: E402
 from .rag.pipeline import RAGPipeline  # noqa: E402
@@ -55,7 +56,21 @@ async def serve():
         pipeline = RAGPipeline(embedding_provider, db_pool, config)
         retriever = Retriever(embedding_provider, db_pool)
 
-        server = grpc.aio.server()
+        # Service-to-service security (N1): require a shared-secret token and/or
+        # mTLS. Refuse to start fully unauthenticated.
+        tls_enabled = bool(config.sidecar_tls_cert_file and config.sidecar_tls_key_file)
+        if not config.sidecar_auth_token and not tls_enabled:
+            raise RuntimeError(
+                "sidecar refuses to start without authentication: set "
+                "CHATPLATFORM_SIDECAR_AUTH_TOKEN and/or mTLS "
+                "(CHATPLATFORM_SIDECAR_TLS_CERT_FILE/KEY_FILE)."
+            )
+
+        interceptors = []
+        if config.sidecar_auth_token:
+            interceptors.append(TokenAuthInterceptor(config.sidecar_auth_token))
+
+        server = grpc.aio.server(interceptors=interceptors)
 
         # Register RAG service only (chat providers moved to Go)
         rag_pb2_grpc.add_RAGServiceServicer_to_server(
@@ -73,11 +88,35 @@ async def serve():
             health_pb2.HealthCheckResponse.ServingStatus.Value("SERVING"),
         )
 
-        addr = f"[::]:{config.sidecar_port}"
-        server.add_insecure_port(addr)
+        # Bind to the configured (default loopback) interface, not all interfaces.
+        addr = f"{config.sidecar_bind_addr}:{config.sidecar_port}"
+        if tls_enabled:
+            with open(config.sidecar_tls_cert_file, "rb") as f:
+                cert_chain = f.read()
+            with open(config.sidecar_tls_key_file, "rb") as f:
+                private_key = f.read()
+            root_ca = None
+            require_client_auth = False
+            if config.sidecar_tls_client_ca_file:
+                with open(config.sidecar_tls_client_ca_file, "rb") as f:
+                    root_ca = f.read()
+                require_client_auth = True  # mutual TLS
+            creds = grpc.ssl_server_credentials(
+                [(private_key, cert_chain)],
+                root_certificates=root_ca,
+                require_client_auth=require_client_auth,
+            )
+            server.add_secure_port(addr, creds)
+        else:
+            server.add_insecure_port(addr)
 
         logger.info(
-            "rag_sidecar_starting", addr=addr, provider=config.rag_embedding_provider
+            "rag_sidecar_starting",
+            addr=addr,
+            provider=config.rag_embedding_provider,
+            tls=tls_enabled,
+            mtls=bool(config.sidecar_tls_client_ca_file),
+            token_auth=bool(config.sidecar_auth_token),
         )
         await server.start()
         logger.info("rag_sidecar_started", addr=addr, services=["RAGService"])

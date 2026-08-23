@@ -295,7 +295,12 @@ func run(logger *slog.Logger) error {
 	// Set up RAG client (separate gRPC connection to Python sidecar)
 	var ragClient *provider.RAGClient
 	if cfg.RAG.Addr != "" {
-		ragClient, err = provider.NewRAGClient(cfg.RAG.Addr)
+		ragClient, err = provider.NewRAGClient(cfg.RAG.Addr, provider.RAGClientOptions{
+			AuthToken:   cfg.RAG.AuthToken,
+			TLSCAFile:   cfg.RAG.TLSCAFile,
+			TLSCertFile: cfg.RAG.TLSCertFile,
+			TLSKeyFile:  cfg.RAG.TLSKeyFile,
+		})
 		if err != nil {
 			slog.Warn("RAG sidecar connection failed (RAG features disabled)", "error", err)
 		}

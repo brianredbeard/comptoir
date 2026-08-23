@@ -116,7 +116,8 @@ async def test_service_retrieve():
     request = MagicMock()
     request.query = "test query"
     request.limit = 5
-    request.HasField = MagicMock(return_value=False)
+    request.HasField = MagicMock(return_value=True)
+    request.workspace_id = "ws-1"
     request.metadata_filter = {}  # Empty = no filter
     request.document_ids = []
 
@@ -125,6 +126,30 @@ async def test_service_retrieve():
     assert len(response.chunks) == 1
     assert response.chunks[0].document_id == "doc-123"
     assert response.chunks[0].content == "test chunk"
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_service_retrieve_requires_workspace():
+    """Retrieve must reject requests without a workspace_id (N1 tenant scoping)."""
+    mock_embedding = AsyncMock()
+    retriever = Retriever(embedding_provider=mock_embedding, db_pool=None)
+    servicer = RAGServicer(None, retriever, mock_embedding)
+
+    request = MagicMock()
+    request.HasField = MagicMock(return_value=False)
+
+    aborted = {}
+
+    class FakeContext:
+        async def abort(self, code, details):
+            aborted["code"] = code
+            aborted["details"] = details
+            raise RuntimeError("aborted")
+
+    with pytest.raises(RuntimeError):
+        await servicer.Retrieve(request, context=FakeContext())
+    assert "workspace_id" in aborted.get("details", "")
 
 
 @pytest.mark.unit

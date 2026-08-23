@@ -61,6 +61,19 @@ class RAGServicer(rag_pb2_grpc.RAGServiceServicer):
             raise
 
     async def Retrieve(self, request, context):
+        # N1: workspace scoping is mandatory — a caller must not search across all
+        # tenants' chunks.
+        if not request.HasField("workspace_id") or not request.workspace_id:
+            await context.abort(
+                grpc.StatusCode.INVALID_ARGUMENT, "workspace_id is required"
+            )
+
+        # Cap the retrieval limit to bound work per request.
+        max_limit = self.config.rag_max_retrieve_limit if self.config else 50
+        limit = request.limit if request.limit > 0 else 5
+        if limit > max_limit:
+            limit = max_limit
+
         # Extract metadata_filter if provided
         metadata_filter = (
             dict(request.metadata_filter) if request.metadata_filter else None
@@ -68,10 +81,8 @@ class RAGServicer(rag_pb2_grpc.RAGServiceServicer):
 
         chunks = await self.retriever.retrieve(
             query=request.query,
-            limit=request.limit if request.limit > 0 else 5,
-            workspace_id=request.workspace_id
-            if request.HasField("workspace_id")
-            else None,
+            limit=limit,
+            workspace_id=request.workspace_id,
             document_ids=list(request.document_ids) if request.document_ids else None,
             metadata_filter=metadata_filter,
         )
@@ -91,6 +102,13 @@ class RAGServicer(rag_pb2_grpc.RAGServiceServicer):
         )
 
     async def Embed(self, request, context):
+        # Cap batch size to bound compute / remote-embedding quota use.
+        max_batch = self.config.rag_max_embed_batch if self.config else 128
+        if len(request.texts) > max_batch:
+            await context.abort(
+                grpc.StatusCode.INVALID_ARGUMENT,
+                f"embed batch exceeds maximum of {max_batch}",
+            )
         embeddings = await self.embedding.embed(list(request.texts))
 
         return rag_pb2.EmbedResponse(

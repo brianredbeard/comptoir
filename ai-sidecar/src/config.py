@@ -8,6 +8,25 @@ class SidecarConfig(BaseSettings):
     sidecar_port: int = 50052
     sidecar_log_level: str = "info"
 
+    # Service-to-service security (N1). In multi-pod/container deployments the
+    # API reaches the sidecar over the pod network, so it must listen on a
+    # routable interface; isolation is enforced by NetworkPolicy + not
+    # host-publishing the port + mandatory auth (token/mTLS below). Set to
+    # 127.0.0.1 only for same-host/same-pod deployments.
+    sidecar_bind_addr: str = "0.0.0.0"
+    # Shared-secret token required in gRPC metadata ("x-sidecar-token"). Empty
+    # only permitted alongside mTLS; otherwise the server refuses to start.
+    sidecar_auth_token: str = ""
+    # mTLS: when cert+key are set the server serves TLS; when client CA is also
+    # set it requires and verifies a client certificate (mutual TLS).
+    sidecar_tls_cert_file: str = ""
+    sidecar_tls_key_file: str = ""
+    sidecar_tls_client_ca_file: str = ""
+
+    # Request caps (defense against resource exhaustion / quota abuse)
+    rag_max_retrieve_limit: int = 50
+    rag_max_embed_batch: int = 128
+
     # Provider config is loaded dynamically from model_providers table or env
     # Individual provider API keys
     openai_api_key: str = ""

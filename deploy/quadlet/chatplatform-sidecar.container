@@ -8,7 +8,11 @@ After=chatplatform-postgres.service
 Image=quay.io/redhat/chatplatform-ai-sidecar:latest
 ContainerName=chatplatform-sidecar
 Network=chatplatform.network
-PublishPort=50052:50052
+# NOTE: the sidecar port is intentionally NOT published to the host — it is
+# reachable only over the internal chatplatform.network by the API container.
+# The sidecar requires authentication: set CHATPLATFORM_SIDECAR_AUTH_TOKEN
+# (and, ideally, mTLS via CHATPLATFORM_SIDECAR_TLS_* ) on both this unit and the
+# API container. Without a token or mTLS the sidecar refuses to start.
 Environment=CHATPLATFORM_SIDECAR_PORT=50052
 
 [Service]

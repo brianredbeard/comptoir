@@ -71,6 +71,12 @@ type OTLPConfig struct {
 
 type RAGConfig struct {
 	Addr string
+	// AuthToken is the shared-secret sent to the sidecar (x-sidecar-token). N1.
+	AuthToken string
+	// mTLS material for the sidecar connection (optional).
+	TLSCAFile   string
+	TLSCertFile string
+	TLSKeyFile  string
 }
 
 type UploadConfig struct {
@@ -144,7 +150,11 @@ func Load() (*Config, error) {
 			Endpoint: os.Getenv("CHATPLATFORM_OTLP_ENDPOINT"),
 		},
 		RAG: RAGConfig{
-			Addr: os.Getenv("CHATPLATFORM_RAG_ADDR"),
+			Addr:        os.Getenv("CHATPLATFORM_RAG_ADDR"),
+			AuthToken:   os.Getenv("CHATPLATFORM_SIDECAR_AUTH_TOKEN"),
+			TLSCAFile:   os.Getenv("CHATPLATFORM_SIDECAR_TLS_CA_FILE"),
+			TLSCertFile: os.Getenv("CHATPLATFORM_SIDECAR_TLS_CLIENT_CERT_FILE"),
+			TLSKeyFile:  os.Getenv("CHATPLATFORM_SIDECAR_TLS_CLIENT_KEY_FILE"),
 		},
 		Upload: UploadConfig{
 			Dir: getEnvOrDefault("CHATPLATFORM_UPLOAD_DIR", "data/uploads/"),
