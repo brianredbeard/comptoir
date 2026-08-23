@@ -30,8 +30,12 @@ Type: Security / Bugfix
 
 ### Still out of scope / follow-ups
 
-- **`guardrail#apply` schema cleanup** — with the per-principal gate removed, `permission apply = manage` on the `guardrail` definition in `deploy/dev/spicedb/schema.zed` is now vestigial. Left in place (harmless; `manage` still gates CRUD) pending a schema pass; no live-SpiceDB re-apply was required by this remediation.
 - **Guardrail nil-workspace coverage** — user-personal / service-account requests (no workspace) bypass guardrails, since guardrails are workspace-scoped by schema. Documented limitation, not addressed here.
+- **Phase 9 gateway-key features** — SA-owned keys, rotation, fine-grained scopes (see docs/plans/2026-04-28-gateway-governance-surfaces.md). SA-owned keys are blocked on a clientID → UUID resolution mechanism that does not yet exist (no `service_accounts` table).
+
+### Completed follow-ups (2026-08-23, cont.)
+
+- **`guardrail#apply` schema cleanup** — DONE. Removed the vestigial `permission apply = manage` from the `guardrail` definition in `deploy/dev/spicedb/schema.zed` (nothing reads it after the per-principal gate was removed; `manage` still gates CRUD). The running SpiceDB is unaffected until the schema is re-applied (`dev-up`); no re-apply is required for correctness.
 
 ## Requirements Touched
 
@@ -66,5 +70,4 @@ Run on the integrated `main` (all five commits present):
 ## Follow-up Ideas
 
 - Complete Phase 9 gateway-key features now that the auth path is wired: SA-owned keys (clientID → UUID resolution), rotation, and fine-grained scopes.
-- Schema pass to drop the now-unused `guardrail#apply` permission.
 - Consider guardrail coverage for non-workspace (personal / service-account) requests if that threat model matters.

@@ -122,7 +122,9 @@ definition guardrail {
     relation workspace: workspace
     relation admin: user | service_account | team#member
     permission manage = workspace->manage + admin
-    permission apply = manage
+    // Note: guardrails apply to every request in their workspace and are no
+    // longer gated per-principal, so no `apply` permission is needed. `manage`
+    // still gates the guardrail CRUD API.
 }
 
 definition agent {
