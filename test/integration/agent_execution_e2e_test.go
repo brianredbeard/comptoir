@@ -39,7 +39,7 @@ func startTestEngine(t *testing.T, ctx context.Context, pool *pgxpool.Pool) (*ag
 	mcpStore := mcpctrl.NewStore(pool)
 	modelStore := admin.NewModelStore(pool)
 	providerRegistry := llm.NewRegistry(pool, nil) // nil vault — falls back to encrypted DB creds
-	sessionFactory := mcp.NewSessionFactory(nil)    // nil vault — MCP tools not needed for basic execution
+	sessionFactory := mcp.NewSessionFactory(nil, nil) // nil vault, no allowed hosts — MCP tools not needed for basic execution
 
 	checker, err := rebac.NewClient(cfg.SpiceDBEndpoint, cfg.SpiceDBToken, cfg.SpiceDBInsecure)
 	require.NoError(t, err, "failed to create SpiceDB client for engine")
