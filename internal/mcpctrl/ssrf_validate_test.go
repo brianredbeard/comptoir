@@ -15,6 +15,10 @@ func TestValidateEndpointURL(t *testing.T) {
 		{"link-local metadata blocked", "http://169.254.169.254/latest/meta-data/", nil, true},
 		{"bad scheme blocked", "file:///etc/passwd", nil, true},
 		{"unparseable blocked", "http://[::1", nil, true},
+		// Unspecified addresses route to loopback on Linux (connect(0.0.0.0) -> 127.0.0.1),
+		// so they must be blocked just like loopback.
+		{"unspecified v4 blocked", "http://0.0.0.0:8080/", nil, true},
+		{"unspecified v6 blocked", "http://[::]:8080/", nil, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -99,10 +99,12 @@ func (sf *SessionFactory) CreateSession(ctx context.Context, serverDef *models.M
 		}
 	}
 
-	// Create HTTP client with custom headers
+	// Create HTTP client with custom headers. The base transport re-validates
+	// and pins the resolved IP at dial time, so a rebinding endpoint host cannot
+	// flip to an internal address after the ValidateEndpointURL check above.
 	httpClient := &http.Client{
 		Transport: &headerInjectingTransport{
-			base:    http.DefaultTransport,
+			base:    mcpctrl.NewSafeTransport(sf.allowedHosts),
 			headers: headers,
 		},
 		Timeout: 40 * time.Second, // Overall request timeout (10s connect + 30s tool call)

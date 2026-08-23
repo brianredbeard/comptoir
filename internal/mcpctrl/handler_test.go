@@ -862,6 +862,54 @@ func TestHandleInvoke(t *testing.T) {
 	})
 }
 
+func TestHandleTestConnection(t *testing.T) {
+	t.Run("unauthorized", func(t *testing.T) {
+		h := NewHandler(&mockMCPStore{}, nil)
+		req := httptest.NewRequest("POST", "/mcp/servers/"+uuid.New().String()+"/test", nil)
+		w := httptest.NewRecorder()
+
+		h.HandleTestConnection(w, req)
+
+		assert.Equal(t, http.StatusUnauthorized, w.Code)
+	})
+
+	t.Run("invalid ID", func(t *testing.T) {
+		h := NewHandler(&mockMCPStore{}, nil)
+		req := httptest.NewRequest("POST", "/mcp/servers/bad/test", nil)
+		req = req.WithContext(userCtx())
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", "bad")
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+
+		h.HandleTestConnection(w, req)
+
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+	})
+
+	t.Run("denied caller cannot test another workspace's server", func(t *testing.T) {
+		id := uuid.New()
+		// A server the caller is NOT authorized to manage.
+		store := &mockMCPStore{defs: map[uuid.UUID]*models.MCPServerDefinition{id: secretDef(id)}}
+		checker := &mockChecker{checkResult: false}
+		h := NewHandler(store, checker)
+
+		req := httptest.NewRequest("POST", "/mcp/servers/"+id.String()+"/test", nil)
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", id.String())
+		req = req.WithContext(context.WithValue(mcpUserCtx(uuid.New()), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+
+		h.HandleTestConnection(w, req)
+
+		// Must not disclose the server (name/tools) nor mutate its health, and
+		// must not confirm the server's existence to an unauthorized caller.
+		assert.Equal(t, http.StatusNotFound, w.Code)
+		assert.NotContains(t, w.Body.String(), "victim-server", "must not leak server name on denial")
+		assert.Empty(t, store.healthUpdates, "must not persist health for an unauthorized caller")
+	})
+}
+
 func TestRegisterRoutes(t *testing.T) {
 	h := NewHandler(&mockMCPStore{}, nil)
 	r := chi.NewRouter()

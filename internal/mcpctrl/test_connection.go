@@ -62,20 +62,25 @@ func TestMCPConnection(ctx context.Context, endpointURL, transport string, allow
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
+	// All outbound calls use a client whose dialer re-validates and pins the
+	// resolved IP, so a rebinding host cannot flip to an internal address after
+	// the pre-flight check above.
+	client := NewSafeHTTPClient(15*time.Second, allowedHosts)
+
 	switch transport {
 	case "sse":
-		return testSSEConnection(ctx, endpointURL)
+		return testSSEConnection(ctx, endpointURL, client)
 	case "streamable_http":
-		return testStreamableHTTPConnection(ctx, endpointURL)
+		return testStreamableHTTPConnection(ctx, endpointURL, client)
 	default:
-		return testStreamableHTTPConnection(ctx, endpointURL)
+		return testStreamableHTTPConnection(ctx, endpointURL, client)
 	}
 }
 
 // testSSEConnection tests an SSE-transport MCP server
 // SSE transport: responses come via the SSE stream, not in POST response bodies.
 // Flow: GET /sse → read endpoint event → POST JSON-RPC → read response from SSE stream
-func testSSEConnection(ctx context.Context, endpointURL string) (*TestConnectionResult, error) {
+func testSSEConnection(ctx context.Context, endpointURL string, client *http.Client) (*TestConnectionResult, error) {
 	// Step 1: Connect to SSE endpoint
 	sseURL := endpointURL
 	if !strings.HasSuffix(sseURL, "/sse") {
@@ -88,7 +93,6 @@ func testSSEConnection(ctx context.Context, endpointURL string) (*TestConnection
 	}
 	req.Header.Set("Accept", "text/event-stream")
 
-	client := &http.Client{Timeout: 15 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("SSE connect failed: %w", err)
@@ -120,7 +124,7 @@ func testSSEConnection(ctx context.Context, endpointURL string) (*TestConnection
 				"version": "1.0.0",
 			},
 		},
-	})
+	}, client)
 
 	// Read initialize response from SSE stream
 	initResp, err := readSSEMessage(scanner)
@@ -134,14 +138,14 @@ func testSSEConnection(ctx context.Context, endpointURL string) (*TestConnection
 	fireJSONRPC(ctx, sessionURL, jsonRPCRequest{
 		JSONRPC: "2.0",
 		Method:  "notifications/initialized",
-	})
+	}, client)
 
 	// Step 4: POST tools/list
 	fireJSONRPC(ctx, sessionURL, jsonRPCRequest{
 		JSONRPC: "2.0",
 		ID:      intPtr(2),
 		Method:  "tools/list",
-	})
+	}, client)
 
 	// Read tools/list response from SSE stream
 	toolsResp, err := readSSEMessage(scanner)
@@ -164,7 +168,7 @@ func testSSEConnection(ctx context.Context, endpointURL string) (*TestConnection
 }
 
 // testStreamableHTTPConnection tests a Streamable HTTP transport MCP server
-func testStreamableHTTPConnection(ctx context.Context, endpointURL string) (*TestConnectionResult, error) {
+func testStreamableHTTPConnection(ctx context.Context, endpointURL string, client *http.Client) (*TestConnectionResult, error) {
 	// Streamable HTTP uses POST directly to the endpoint URL
 	initResp, err := sendJSONRPC(ctx, endpointURL, jsonRPCRequest{
 		JSONRPC: "2.0",
@@ -178,7 +182,7 @@ func testStreamableHTTPConnection(ctx context.Context, endpointURL string) (*Tes
 				"version": "1.0.0",
 			},
 		},
-	})
+	}, client)
 	if err != nil {
 		return nil, fmt.Errorf("initialize failed: %w", err)
 	}
@@ -186,14 +190,14 @@ func testStreamableHTTPConnection(ctx context.Context, endpointURL string) (*Tes
 	serverName := extractServerName(initResp)
 
 	// Send initialized notification
-	sendJSONRPCNotification(ctx, endpointURL, "notifications/initialized")
+	sendJSONRPCNotification(ctx, endpointURL, "notifications/initialized", client)
 
 	// List tools
 	toolsResp, err := sendJSONRPC(ctx, endpointURL, jsonRPCRequest{
 		JSONRPC: "2.0",
 		ID:      intPtr(2),
 		Method:  "tools/list",
-	})
+	}, client)
 	if err != nil {
 		return &TestConnectionResult{
 			Connected:  true,
@@ -261,7 +265,7 @@ func readSSEMessage(scanner *bufio.Scanner) (*jsonRPCResponse, error) {
 }
 
 // fireJSONRPC sends a JSON-RPC request without reading the response (for SSE transport)
-func fireJSONRPC(ctx context.Context, targetURL string, rpcReq jsonRPCRequest) {
+func fireJSONRPC(ctx context.Context, targetURL string, rpcReq jsonRPCRequest, client *http.Client) {
 	body, err := json.Marshal(rpcReq)
 	if err != nil {
 		return
@@ -273,7 +277,6 @@ func fireJSONRPC(ctx context.Context, targetURL string, rpcReq jsonRPCRequest) {
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		return
@@ -283,7 +286,7 @@ func fireJSONRPC(ctx context.Context, targetURL string, rpcReq jsonRPCRequest) {
 }
 
 // sendJSONRPC sends a JSON-RPC request and returns the response
-func sendJSONRPC(ctx context.Context, url string, rpcReq jsonRPCRequest) (*jsonRPCResponse, error) {
+func sendJSONRPC(ctx context.Context, url string, rpcReq jsonRPCRequest, client *http.Client) (*jsonRPCResponse, error) {
 	body, err := json.Marshal(rpcReq)
 	if err != nil {
 		return nil, err
@@ -296,7 +299,6 @@ func sendJSONRPC(ctx context.Context, url string, rpcReq jsonRPCRequest) (*jsonR
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 
-	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
@@ -321,7 +323,7 @@ func sendJSONRPC(ctx context.Context, url string, rpcReq jsonRPCRequest) (*jsonR
 }
 
 // sendJSONRPCNotification sends a JSON-RPC notification (no response expected)
-func sendJSONRPCNotification(ctx context.Context, targetURL, method string) {
+func sendJSONRPCNotification(ctx context.Context, targetURL, method string, client *http.Client) {
 	body, _ := json.Marshal(map[string]interface{}{
 		"jsonrpc": "2.0",
 		"method":  method,
@@ -333,7 +335,6 @@ func sendJSONRPCNotification(ctx context.Context, targetURL, method string) {
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	client := &http.Client{Timeout: 5 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		return

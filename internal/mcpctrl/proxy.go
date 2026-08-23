@@ -1,6 +1,7 @@
 package mcpctrl
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net"
@@ -53,8 +54,10 @@ func ProxyRequest(w http.ResponseWriter, r *http.Request, targetURL string, user
 	proxyReq.Header.Set("Accept", r.Header.Get("Accept"))
 	proxyReq.Header.Set("X-User-ID", userID)
 
-	// Execute with timeout
-	client := &http.Client{Timeout: cfg.RequestTimeout}
+	// Execute with timeout. The dial-time SSRF guard re-validates the resolved
+	// IP and pins the connection, defending against DNS rebinding in addition to
+	// the pre-flight validateEndpoint check above.
+	client := NewSafeHTTPClient(cfg.RequestTimeout, cfg.AllowedHosts)
 	resp, err := client.Do(proxyReq)
 	if err != nil {
 		return fmt.Errorf("proxy request failed: %w", err)
@@ -119,16 +122,93 @@ func validateEndpoint(u *url.URL, allowedHosts []string) error {
 	}
 
 	for _, ip := range ips {
-		if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
-			return fmt.Errorf("blocked: %s resolves to %s (loopback/link-local)", host, ip)
-		}
-		// RFC 1918 private ranges
-		if isPrivateIP(ip) {
-			return fmt.Errorf("blocked: %s resolves to %s (private range)", host, ip)
+		if err := checkIP(ip); err != nil {
+			return fmt.Errorf("blocked: %s resolves to %v", host, err)
 		}
 	}
 
 	return nil
+}
+
+// checkIP reports an error if ip falls in an SSRF-blocked range: loopback,
+// link-local, the unspecified address (0.0.0.0 / ::, which the kernel routes to
+// loopback on connect), or an RFC1918/ULA private range.
+func checkIP(ip net.IP) error {
+	if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
+		return fmt.Errorf("%s (loopback/link-local/unspecified)", ip)
+	}
+	if isPrivateIP(ip) {
+		return fmt.Errorf("%s (private range)", ip)
+	}
+	return nil
+}
+
+// safeDialContext returns a net.Dialer.DialContext wrapper that defends against
+// SSRF via DNS rebinding. The pre-flight validateEndpoint check resolves DNS
+// once, but the HTTP transport resolves again at connect time — a host under
+// attacker control can return a public IP during validation and a
+// loopback/internal address at connect. This dialer re-resolves the host,
+// rejects the connection if ANY resolved IP is blocked, and then dials a
+// validated IP directly so the connection is pinned to an address that passed
+// the check. Hosts in allowedHosts are trusted first-party endpoints and bypass
+// the private-range block (matching validateEndpoint semantics).
+func safeDialContext(allowedHosts []string) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		if HostAllowed(host, allowedHosts) {
+			return dialer.DialContext(ctx, network, addr)
+		}
+
+		ips, err := net.DefaultResolver.LookupIP(ctx, "ip", host)
+		if err != nil {
+			return nil, fmt.Errorf("cannot resolve host %s: %w", host, err)
+		}
+		for _, ip := range ips {
+			if err := checkIP(ip); err != nil {
+				return nil, fmt.Errorf("SSRF blocked: %s resolves to %v", host, err)
+			}
+		}
+
+		// Pin to a validated IP so the transport cannot re-resolve to a
+		// different (internal) address between validation and connect.
+		var lastErr error
+		for _, ip := range ips {
+			conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+			if err == nil {
+				return conn, nil
+			}
+			lastErr = err
+		}
+		return nil, lastErr
+	}
+}
+
+// NewSafeTransport returns an *http.Transport whose dialer enforces the SSRF
+// policy at connection time (see safeDialContext).
+func NewSafeTransport(allowedHosts []string) *http.Transport {
+	return &http.Transport{
+		DialContext:           safeDialContext(allowedHosts),
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          100,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+	}
+}
+
+// NewSafeHTTPClient returns an *http.Client that enforces the SSRF policy at
+// dial time, closing the DNS-rebinding gap a pre-flight-only check leaves open.
+// timeout bounds the whole request; allowedHosts are trusted first-party hosts
+// that bypass the private-range block.
+func NewSafeHTTPClient(timeout time.Duration, allowedHosts []string) *http.Client {
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: NewSafeTransport(allowedHosts),
+	}
 }
 
 func isPrivateIP(ip net.IP) bool {

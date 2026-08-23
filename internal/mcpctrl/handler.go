@@ -417,6 +417,21 @@ func (h *Handler) HandleTestConnection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// ReBAC check — manage permission. A test both discloses the server's
+	// name/tool inventory and persists its health status and forces an outbound
+	// connection, so it must be gated like the other server handlers. Return
+	// NOT_FOUND on denial to avoid confirming existence by UUID across workspaces.
+	if h.checker != nil {
+		if err := authz.RequirePermission(r.Context(), h.checker, authz.Target{
+			ResourceType: "mcp_server",
+			ResourceID:   id.String(),
+			Permission:   "manage",
+		}); err != nil {
+			api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "MCP server not found")
+			return
+		}
+	}
+
 	def, err := h.store.GetByID(r.Context(), id)
 	if err != nil || def == nil {
 		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "MCP server not found")
