@@ -36,6 +36,9 @@ func (c *testClient) authenticate(keycloakURL, username, password string) error 
 		"client_secret": {"dev-client-secret"},
 		"username":      {username},
 		"password":      {password},
+		// openid scope is required for the /userinfo endpoint the server calls
+		// during bearer validation.
+		"scope": {"openid"},
 	}
 
 	resp, err := c.httpClient.PostForm(tokenURL, params)
