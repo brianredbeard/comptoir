@@ -730,6 +730,13 @@ func run(logger *slog.Logger) error {
 					configStore := admin.NewConfigStore(rt.DB.Pool.Pool)
 					wizardHandler := admin.NewWizardHandler(providerRegistry)
 					adminHandler := admin.NewHandler(providerStore, modelStore, adminUserStore, auditStoreGlobal, configStore, wizardHandler, vaultClient)
+					// Seed gateway ReBAC tuples on provider/model create so a
+					// runtime-added provider is servable without a server restart.
+					if rt.AuthzChecker != nil && rt.DB.Pool != nil {
+						adminHandler = adminHandler.WithGatewaySeeder(admin.GatewaySeederFunc(func(ctx context.Context) error {
+							return aigateway.EnsureGatewayTuples(ctx, rt.AuthzChecker, rt.DB.Pool.Pool, cfg.KnownTools)
+						}))
+					}
 					// Phase 8: Wire usage handler with ReBAC checker for scoped budget tuple seeding
 					var usageHandler *usage.Handler
 					if rt.AuthzChecker != nil {

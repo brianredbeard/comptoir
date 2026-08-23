@@ -414,3 +414,27 @@ func requestWithID(method, target string, body *bytes.Reader, key, val string) *
 	rctx.URLParams.Add(key, val)
 	return req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
 }
+
+// TestHandleCreateProviderFull_SeedsGatewayTuples verifies a provider created at
+// runtime seeds gateway ReBAC tuples so it is servable without a server restart.
+func TestHandleCreateProviderFull_SeedsGatewayTuples(t *testing.T) {
+	encryptionKeyForTest(t)
+	seeded := false
+	h := NewHandler(&mockProviderStoreI{}, &mockModelStoreI{}, &mockUserStoreI{}, &mockAuditStoreI{}, &mockConfigStoreI{}, &WizardHandler{}, nil).
+		WithGatewaySeeder(GatewaySeederFunc(func(context.Context) error { seeded = true; return nil }))
+
+	cin := "0"
+	req := CreateProviderRequest{
+		Name: "ollama-local", Type: "openai",
+		Models: []ModelConfigWire{{ModelID: "llama3.1:latest", DisplayName: "Llama", IsEnabled: true, CostPerInputToken: &cin}},
+	}
+	body, _ := json.Marshal(req)
+	r := httptest.NewRequest("POST", "/admin/providers", bytes.NewReader(body))
+	r = r.WithContext(withAdmin(r.Context()))
+	w := httptest.NewRecorder()
+
+	h.HandleCreateProviderFull(w, r)
+
+	assert.Equal(t, http.StatusCreated, w.Code)
+	assert.True(t, seeded, "provider create must seed gateway tuples so it serves without a restart")
+}

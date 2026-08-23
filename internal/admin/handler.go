@@ -69,9 +69,23 @@ type Handler struct {
 	users       UserStoreInterface
 	auditStore  AuditStoreInterface
 	configStore ConfigStoreInterface
-	wizard      *WizardHandler
-	vaultClient VaultClient
+	wizard        *WizardHandler
+	vaultClient   VaultClient
+	gatewaySeeder GatewaySeeder // optional: re-seed gateway ReBAC tuples on provider/model create
 }
+
+// GatewaySeeder re-seeds the SpiceDB gateway authorization tuples so a provider
+// or model created at runtime is immediately servable by the fail-closed policy
+// stages — which otherwise only see resources seeded at server startup.
+type GatewaySeeder interface {
+	SeedGatewayTuples(ctx context.Context) error
+}
+
+// GatewaySeederFunc adapts a plain function to GatewaySeeder.
+type GatewaySeederFunc func(ctx context.Context) error
+
+// SeedGatewayTuples implements GatewaySeeder.
+func (f GatewaySeederFunc) SeedGatewayTuples(ctx context.Context) error { return f(ctx) }
 
 // VaultWriter is the interface for storing secrets in Vault
 type VaultWriter interface {
@@ -100,6 +114,13 @@ func NewHandler(providers ProviderStoreInterface, models ModelStoreInterface, us
 		wizard:      wizard,
 		vaultClient: vaultClient,
 	}
+}
+
+// WithGatewaySeeder wires a gateway tuple seeder so provider/model creates seed
+// SpiceDB authorization tuples immediately (no server restart needed).
+func (h *Handler) WithGatewaySeeder(s GatewaySeeder) *Handler {
+	h.gatewaySeeder = s
+	return h
 }
 
 // AdminOnly middleware checks if user is admin (platform-admins group)
@@ -154,6 +175,15 @@ func (h *Handler) HandleCreateProvider(w http.ResponseWriter, r *http.Request) {
 	if user != nil {
 		appAudit.LogEvent(r.Context(), user.ID.String(), "user", "admin.provider.create", "provider", p.ID.String())
 	}
+
+	// Seed gateway ReBAC tuples so the new provider/models are servable without a
+	// server restart (best-effort; the tuple bootstrap is idempotent).
+	if h.gatewaySeeder != nil {
+		if err := h.gatewaySeeder.SeedGatewayTuples(r.Context()); err != nil {
+			slog.Warn("seed gateway tuples after provider create failed", "error", err, "provider_id", p.ID)
+		}
+	}
+
 	api.WriteJSON(w, http.StatusCreated, p)
 }
 
@@ -392,6 +422,15 @@ func (h *Handler) HandleCreateProviderFull(w http.ResponseWriter, r *http.Reques
 	if user != nil {
 		appAudit.LogEvent(r.Context(), user.ID.String(), "user", "admin.provider.create", "provider", p.ID.String())
 	}
+
+	// Seed gateway ReBAC tuples so the new provider/models are servable without a
+	// server restart (best-effort; the tuple bootstrap is idempotent).
+	if h.gatewaySeeder != nil {
+		if err := h.gatewaySeeder.SeedGatewayTuples(r.Context()); err != nil {
+			slog.Warn("seed gateway tuples after provider create failed", "error", err, "provider_id", p.ID)
+		}
+	}
+
 	api.WriteJSON(w, http.StatusCreated, p)
 }
 
