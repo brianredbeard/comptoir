@@ -637,7 +637,7 @@ func run(logger *slog.Logger) error {
 
 				// Start execution engine (before handler so we can wire cancelNotifier)
 				mcpStoreForEngine := mcpctrl.NewStore(rt.DB.Pool.Pool)
-				mcpSessionFactory := mcp.NewSessionFactory(vaultClient)
+				mcpSessionFactory := mcp.NewSessionFactory(vaultClient, cfg.MCPAllowedHosts)
 				modelStore := admin.NewModelStore(rt.DB.Pool.Pool)
 
 				agentEngine := agents.NewEngine(agents.EngineConfig{

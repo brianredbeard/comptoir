@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/redhat/chatplatform/internal/mcpctrl"
 	"github.com/redhat/chatplatform/pkg/models"
 )
 
@@ -19,11 +21,25 @@ type VaultReader interface {
 // SessionFactory creates per-user MCP client sessions
 type SessionFactory struct {
 	vault VaultReader
+	// allowedHosts are trusted first-party MCP hosts. They bypass the SSRF
+	// private-range block AND are the only hosts permitted to receive a
+	// forwarded end-user OIDC token.
+	allowedHosts []string
 }
 
-// NewSessionFactory creates a new session factory
-func NewSessionFactory(vault VaultReader) *SessionFactory {
-	return &SessionFactory{vault: vault}
+// NewSessionFactory creates a new session factory. allowedHosts is the SSRF
+// allowlist / trusted-token-forwarding set (typically cfg.MCPAllowedHosts).
+func NewSessionFactory(vault VaultReader, allowedHosts []string) *SessionFactory {
+	return &SessionFactory{vault: vault, allowedHosts: allowedHosts}
+}
+
+// hostOf returns the hostname of a raw URL (empty string if unparseable).
+func hostOf(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
 }
 
 // headerInjectingTransport is an http.RoundTripper that adds custom headers
@@ -52,13 +68,28 @@ func (sf *SessionFactory) CreateSession(ctx context.Context, serverDef *models.M
 		return nil, fmt.Errorf("server has no endpoint URL")
 	}
 
-	// Build custom headers
+	endpointURL := *serverDef.EndpointURL
+
+	// SSRF guard: block requests to loopback/link-local/private ranges unless the
+	// host is explicitly allowlisted. This runs on the live tool path, not just
+	// the admin proxy.
+	if err := mcpctrl.ValidateEndpointURL(endpointURL, sf.allowedHosts); err != nil {
+		return nil, fmt.Errorf("mcp endpoint rejected: %w", err)
+	}
+
+	host := hostOf(endpointURL)
+
+	// Build custom headers.
 	headers := http.Header{}
-	if userAccessToken != "" {
+	// Only forward the end-user OIDC token to explicitly trusted first-party
+	// hosts. Forwarding it to arbitrary (workspace-admin-configured) endpoints
+	// would exfiltrate the user's Keycloak token to a third party.
+	if userAccessToken != "" && mcpctrl.HostAllowed(host, sf.allowedHosts) {
 		headers.Set("Authorization", "Bearer "+userAccessToken)
 	}
 
-	// Load server-level API key from Vault if configured
+	// Load server-level API key from Vault if configured (the intended auth for
+	// third-party MCP servers).
 	if serverDef.VaultPath != nil && *serverDef.VaultPath != "" && sf.vault != nil {
 		secrets, err := sf.vault.GetSecret(*serverDef.VaultPath)
 		if err == nil && secrets != nil {
@@ -76,9 +107,6 @@ func (sf *SessionFactory) CreateSession(ctx context.Context, serverDef *models.M
 		},
 		Timeout: 40 * time.Second, // Overall request timeout (10s connect + 30s tool call)
 	}
-
-	// Get endpoint URL
-	endpointURL := *serverDef.EndpointURL
 
 	// Select transport based on server definition
 	var transport sdkmcp.Transport

@@ -61,7 +61,7 @@ func TestSessionFactory_CreateSession(t *testing.T) {
 		},
 	}
 
-	factory := NewSessionFactory(vault)
+	factory := NewSessionFactory(vault, []string{"127.0.0.1"})
 
 	serverDef := &models.MCPServerDefinition{
 		ID:          uuid.New(),
@@ -109,7 +109,7 @@ func TestSessionFactory_CreateSession_NoVaultPath(t *testing.T) {
 	}))
 	defer mockServer.Close()
 
-	factory := NewSessionFactory(nil)
+	factory := NewSessionFactory(nil, []string{"127.0.0.1"})
 
 	serverDef := &models.MCPServerDefinition{
 		ID:          uuid.New(),
@@ -130,8 +130,25 @@ func TestSessionFactory_CreateSession_NoVaultPath(t *testing.T) {
 	session.Close()
 }
 
+func TestSessionFactory_BlocksNonAllowlistedLoopbackEndpoint(t *testing.T) {
+	// Loopback endpoint that is NOT in the allowlist must be rejected by the
+	// SSRF guard before any connection attempt (prevents tool-path SSRF).
+	factory := NewSessionFactory(nil, nil)
+	serverDef := &models.MCPServerDefinition{
+		ID:          uuid.New(),
+		Name:        "internal",
+		EndpointURL: models.StringPtr("http://127.0.0.1:9/"),
+		Transport:   "streamable_http",
+	}
+
+	session, err := factory.CreateSession(context.Background(), serverDef, "user-token")
+	require.Error(t, err)
+	require.Nil(t, session)
+	assert.Contains(t, err.Error(), "mcp endpoint rejected")
+}
+
 func TestSessionFactory_CreateSession_NoEndpoint(t *testing.T) {
-	factory := NewSessionFactory(nil)
+	factory := NewSessionFactory(nil, nil)
 
 	serverDef := &models.MCPServerDefinition{
 		ID:        uuid.New(),

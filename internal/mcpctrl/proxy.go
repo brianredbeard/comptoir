@@ -76,6 +76,31 @@ func ProxyRequest(w http.ResponseWriter, r *http.Request, targetURL string, user
 	return nil
 }
 
+// ValidateEndpointURL parses rawURL and checks it against the SSRF policy
+// (blocks RFC1918/loopback/link-local unless the host is explicitly allowed).
+// Exported for reuse by the MCP tool-execution path.
+func ValidateEndpointURL(rawURL string, allowedHosts []string) error {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return fmt.Errorf("invalid endpoint URL: %w", err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Errorf("unsupported endpoint scheme %q", u.Scheme)
+	}
+	return validateEndpoint(u, allowedHosts)
+}
+
+// HostAllowed reports whether host is in the explicit allowlist of trusted
+// first-party hosts (those permitted to receive a forwarded user token).
+func HostAllowed(host string, allowedHosts []string) bool {
+	for _, a := range allowedHosts {
+		if host == a {
+			return true
+		}
+	}
+	return false
+}
+
 // validateEndpoint checks for SSRF — blocks RFC1918, loopback, link-local
 func validateEndpoint(u *url.URL, allowedHosts []string) error {
 	host := u.Hostname()
