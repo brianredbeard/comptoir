@@ -20,7 +20,7 @@ type SystemConfig struct {
 
 // ConfigStore handles system_config persistence
 type ConfigStore struct {
-	pool *pgxpool.Pool
+	pool ModelPool // interface (not concrete pool) so tests can inject a mock
 }
 
 // NewConfigStore creates a new config store

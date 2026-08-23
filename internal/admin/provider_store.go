@@ -34,7 +34,7 @@ func (p *ModelProvider) GetEndpointURL() string { return p.EndpointURL }
 
 // ProviderStore handles model provider persistence
 type ProviderStore struct {
-	pool *pgxpool.Pool
+	pool ModelPool // interface (not concrete pool) so tests can inject a mock
 }
 
 // NewProviderStore creates a new provider store

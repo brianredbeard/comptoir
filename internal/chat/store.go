@@ -12,7 +12,7 @@ import (
 
 // Store handles conversation persistence
 type Store struct {
-	pool *pgxpool.Pool
+	pool AttachmentPoolInterface // interface (not concrete pool) so tests can inject a mock
 }
 
 // NewStore creates a new conversation store

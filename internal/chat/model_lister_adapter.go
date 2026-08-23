@@ -9,7 +9,7 @@ import (
 
 // DBModelLister queries enabled models directly from the database
 type DBModelLister struct {
-	pool *pgxpool.Pool
+	pool AttachmentPoolInterface // interface (not concrete pool) so tests can inject a mock
 }
 
 // NewDBModelLister creates a model lister backed by the database

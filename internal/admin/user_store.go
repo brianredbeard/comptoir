@@ -11,7 +11,7 @@ import (
 
 // UserStore handles user admin queries
 type UserStore struct {
-	pool *pgxpool.Pool
+	pool ModelPool // interface (not concrete pool) so tests can inject a mock
 }
 
 // NewUserStore creates a new user store for admin

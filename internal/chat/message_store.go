@@ -11,7 +11,7 @@ import (
 
 // MessageStore handles message persistence
 type MessageStore struct {
-	pool *pgxpool.Pool
+	pool AttachmentPoolInterface // interface (not concrete pool) so tests can inject a mock
 }
 
 // NewMessageStore creates a new message store
