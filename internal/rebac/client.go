@@ -41,9 +41,21 @@ type Checker interface {
 	ReadRelationships(ctx context.Context, req ReadRelationshipsRequest) ([]Relationship, error)
 }
 
+// permissionsClient is the subset of the SpiceDB permissions API used by Client.
+// *authzed.Client satisfies it via its embedded v1.PermissionsServiceClient, so
+// the field can be swapped for a fake in tests without a live SpiceDB.
+type permissionsClient interface {
+	CheckPermission(ctx context.Context, in *v1.CheckPermissionRequest, opts ...grpc.CallOption) (*v1.CheckPermissionResponse, error)
+	CheckBulkPermissions(ctx context.Context, in *v1.CheckBulkPermissionsRequest, opts ...grpc.CallOption) (*v1.CheckBulkPermissionsResponse, error)
+	LookupResources(ctx context.Context, in *v1.LookupResourcesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[v1.LookupResourcesResponse], error)
+	LookupSubjects(ctx context.Context, in *v1.LookupSubjectsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[v1.LookupSubjectsResponse], error)
+	WriteRelationships(ctx context.Context, in *v1.WriteRelationshipsRequest, opts ...grpc.CallOption) (*v1.WriteRelationshipsResponse, error)
+	ReadRelationships(ctx context.Context, in *v1.ReadRelationshipsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[v1.ReadRelationshipsResponse], error)
+}
+
 // Client implements Checker using SpiceDB
 type Client struct {
-	client *authzed.Client
+	client permissionsClient
 }
 
 // NewClient creates a new SpiceDB ReBAC client

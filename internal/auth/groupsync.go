@@ -6,13 +6,22 @@ import (
 	"log/slog"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redhat/chatplatform/internal/rebac"
 )
 
+// GroupSyncPoolInterface abstracts pgxpool for testing.
+type GroupSyncPoolInterface interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
 // GroupSyncer synchronizes Keycloak groups to teams table and SpiceDB relationships
 type GroupSyncer struct {
-	pool   *pgxpool.Pool
+	pool   GroupSyncPoolInterface
 	rebac  rebac.Checker
 }
 
