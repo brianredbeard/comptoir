@@ -20,16 +20,25 @@ import (
 
 type mockProviderStoreI struct {
 	providers  []*ModelProvider
+	listErr    error
 	createErr  error
 	deleteErr  error
 	updateErr  error
 	enabledErr error
+	credsErr   error
+	getByIDErr error
 }
 
 func (m *mockProviderStoreI) List(ctx context.Context) ([]*ModelProvider, error) {
+	if m.listErr != nil {
+		return nil, m.listErr
+	}
 	return m.providers, nil
 }
 func (m *mockProviderStoreI) GetByID(ctx context.Context, id uuid.UUID) (*ModelProvider, error) {
+	if m.getByIDErr != nil {
+		return nil, m.getByIDErr
+	}
 	for _, p := range m.providers {
 		if p.ID == id {
 			return p, nil
@@ -57,18 +66,26 @@ func (m *mockProviderStoreI) SetEnabled(ctx context.Context, id uuid.UUID, enabl
 	return m.enabledErr
 }
 func (m *mockProviderStoreI) GetCredentials(ctx context.Context, id uuid.UUID, v VaultReader) (map[string]string, error) {
+	if m.credsErr != nil {
+		return nil, m.credsErr
+	}
 	return map[string]string{"api_key": "sk-test"}, nil
 }
 
 type mockModelStoreI struct {
-	models     []*ProviderModel
-	enabled    []*EnabledModel
-	createErr  error
-	refreshErr error
-	updateErr  error
+	models        []*ProviderModel
+	enabled       []*EnabledModel
+	createErr     error
+	refreshErr    error
+	refreshAdded  int
+	updateErr     error
+	listModelsErr error
 }
 
 func (m *mockModelStoreI) ListModels(ctx context.Context, pid uuid.UUID) ([]*ProviderModel, error) {
+	if m.listModelsErr != nil {
+		return nil, m.listModelsErr
+	}
 	return m.models, nil
 }
 func (m *mockModelStoreI) GetModel(ctx context.Context, pid uuid.UUID, mid string) (*ProviderModel, error) {
@@ -83,7 +100,10 @@ func (m *mockModelStoreI) CreateModels(ctx context.Context, pid uuid.UUID, mods 
 	return m.createErr
 }
 func (m *mockModelStoreI) RefreshModels(ctx context.Context, pid uuid.UUID, disc []ModelConfig, pt ...string) (int, error) {
-	return 0, m.refreshErr
+	if m.refreshErr != nil {
+		return 0, m.refreshErr
+	}
+	return m.refreshAdded, nil
 }
 func (m *mockModelStoreI) ListEnabledModels(ctx context.Context) ([]*EnabledModel, error) {
 	return m.enabled, nil

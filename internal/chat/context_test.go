@@ -9,6 +9,15 @@ import (
 	"github.com/redhat/chatplatform/pkg/models"
 )
 
+func TestContextLimitError_Error(t *testing.T) {
+	err := &ContextLimitError{Model: "gpt-4", Limit: 8000, Used: 9001}
+	msg := err.Error()
+	assert.Contains(t, msg, "8000")
+	assert.Contains(t, msg, "gpt-4")
+	assert.Contains(t, msg, "9001")
+	assert.Contains(t, msg, "Context window exceeded")
+}
+
 type mockLimitGetter struct {
 	limit int
 	err   error

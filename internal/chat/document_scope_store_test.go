@@ -2,12 +2,71 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/pashagolub/pgxmock/v3"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestDocumentScopeStore_Save_Error(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	require.NoError(t, err)
+	defer mock.Close()
+
+	store := &DocumentScopeStore{pool: mock}
+	messageID := uuid.New()
+	docID := uuid.New()
+
+	// First insert fails — Save should return immediately without further inserts
+	mock.ExpectExec("INSERT INTO message_document_scopes").
+		WithArgs(messageID, docID).
+		WillReturnError(errors.New("insert failed"))
+
+	err = store.Save(context.Background(), messageID, []uuid.UUID{docID, uuid.New()})
+	require.Error(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestDocumentScopeStore_GetByMessage_QueryError(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	require.NoError(t, err)
+	defer mock.Close()
+
+	store := &DocumentScopeStore{pool: mock}
+	messageID := uuid.New()
+
+	mock.ExpectQuery("SELECT document_id FROM message_document_scopes").
+		WithArgs(messageID).
+		WillReturnError(errors.New("query failed"))
+
+	ids, err := store.GetByMessage(context.Background(), messageID)
+	require.Error(t, err)
+	assert.Nil(t, ids)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestDocumentScopeStore_GetByMessage_ScanError(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	require.NoError(t, err)
+	defer mock.Close()
+
+	store := &DocumentScopeStore{pool: mock}
+	messageID := uuid.New()
+
+	// A non-UUID value in the document_id column triggers a scan error
+	rows := pgxmock.NewRows([]string{"document_id"}).AddRow("not-a-uuid")
+	mock.ExpectQuery("SELECT document_id FROM message_document_scopes").
+		WithArgs(messageID).
+		WillReturnRows(rows)
+
+	ids, err := store.GetByMessage(context.Background(), messageID)
+	require.Error(t, err)
+	assert.Nil(t, ids)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
 
 func TestDocumentScopeStore_Save(t *testing.T) {
 	mock, err := pgxmock.NewPool()
