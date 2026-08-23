@@ -20,6 +20,10 @@ import (
 	oaiproto "github.com/redhat/chatplatform/pkg/aigateway/protocol/openai"
 )
 
+// maxCompletionBodyBytes bounds request bodies on the OpenAI-compatible
+// endpoints to prevent memory-exhaustion from oversized JSON payloads.
+const maxCompletionBodyBytes = 4 << 20 // 4 MiB
+
 // Handler serves OpenAI-compatible completion endpoints.
 type Handler struct {
 	runtime        *runtime.Runtime
@@ -114,6 +118,7 @@ func extractPrincipal(r *http.Request) (core.Principal, *uuid.UUID, error) {
 // Scope enforcement note: Only enforced for Personal Access Tokens (PATs).
 // Session and OIDC tokens grant full access per auth/scopes.go:25.
 func (h *Handler) HandleChatCompletions(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxCompletionBodyBytes)
 	var params providers.CompletionParams
 	if err := json.NewDecoder(r.Body).Decode(&params); err != nil {
 		oaiproto.WriteError(w, http.StatusBadRequest, "invalid request body: "+err.Error())

@@ -741,6 +741,12 @@ func run(logger *slog.Logger) error {
 	srv := &http.Server{
 		Addr:    cfg.ListenAddr,
 		Handler: r,
+		// ReadHeaderTimeout bounds slow-header (Slowloris) attacks; IdleTimeout
+		// caps idle keep-alive connections. ReadTimeout/WriteTimeout are left
+		// unset so large uploads and long-lived SSE streams are not truncated.
+		ReadHeaderTimeout: 15 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    1 << 20, // 1 MiB
 	}
 
 	// Graceful shutdown

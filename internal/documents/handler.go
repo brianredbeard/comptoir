@@ -2,6 +2,7 @@ package documents
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -30,10 +31,13 @@ type RAGClientInterface interface {
 	IngestDocument(ctx context.Context, docID, filename string, content []byte, mimeType string) (int32, error)
 }
 
+// maxUploadBytes bounds the total document upload request body.
+const maxUploadBytes = 32 << 20 // 32 MiB
+
 type Handler struct {
-	store      StoreInterface
-	checker    rebac.Checker
-	ragClient  RAGClientInterface
+	store     StoreInterface
+	checker   rebac.Checker
+	ragClient RAGClientInterface
 }
 
 func NewHandler(store StoreInterface, checker rebac.Checker, ragClient RAGClientInterface) *Handler {
@@ -48,7 +52,19 @@ func (h *Handler) HandleUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	user := auth.UserFromContext(r.Context()) // may be nil for service accounts
 
-	r.ParseMultipartForm(32 << 20) // 32MB max
+	// Bound the total request body: ParseMultipartForm's argument is only the
+	// in-memory threshold (larger parts spill to disk), so without this a huge
+	// upload exhausts disk/memory.
+	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
+	if err := r.ParseMultipartForm(8 << 20); err != nil {
+		var mbe *http.MaxBytesError
+		if errors.As(err, &mbe) {
+			api.WriteError(w, http.StatusRequestEntityTooLarge, "BODY_TOO_LARGE", "upload exceeds maximum allowed size")
+		} else {
+			api.WriteError(w, http.StatusBadRequest, "INVALID_UPLOAD", "invalid multipart form")
+		}
+		return
+	}
 
 	wsID := r.FormValue("workspace_id")
 	if wsID == "" {

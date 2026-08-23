@@ -19,6 +19,7 @@ import (
 // HandleResponses handles POST /openai/v1/responses
 // Implements the OpenAI Responses API on top of the shared gateway kernel.
 func (h *Handler) HandleResponses(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxCompletionBodyBytes)
 	var req oaiproto.ResponseRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		oaiproto.WriteError(w, http.StatusBadRequest, "invalid request body: "+err.Error())
