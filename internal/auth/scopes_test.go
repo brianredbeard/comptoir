@@ -143,3 +143,44 @@ func TestRequireScope(t *testing.T) {
 		assert.Equal(t, http.StatusForbidden, w.Code)
 	})
 }
+
+func TestRejectGatewayKey(t *testing.T) {
+	okHandler := func(called *bool) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			*called = true
+			w.WriteHeader(http.StatusOK)
+		})
+	}
+	reqWith := func(m AuthMethod) *http.Request {
+		req := httptest.NewRequest("GET", "/test", nil)
+		return req.WithContext(WithPrincipal(req.Context(), &PrincipalContext{AuthMethod: m}))
+	}
+
+	t.Run("rejects gateway key", func(t *testing.T) {
+		called := false
+		w := httptest.NewRecorder()
+		RejectGatewayKey(okHandler(&called)).ServeHTTP(w, reqWith(AuthMethodGatewayKey))
+		assert.False(t, called, "gateway keys must not reach app routes")
+		assert.Equal(t, http.StatusForbidden, w.Code)
+	})
+
+	t.Run("allows session", func(t *testing.T) {
+		called := false
+		w := httptest.NewRecorder()
+		RejectGatewayKey(okHandler(&called)).ServeHTTP(w, reqWith(AuthMethodSession))
+		assert.True(t, called)
+		assert.Equal(t, http.StatusOK, w.Code)
+	})
+
+	t.Run("allows PAT and nil principal (downstream handles)", func(t *testing.T) {
+		called := false
+		w := httptest.NewRecorder()
+		RejectGatewayKey(okHandler(&called)).ServeHTTP(w, reqWith(AuthMethodPAT))
+		assert.True(t, called)
+
+		called2 := false
+		w2 := httptest.NewRecorder()
+		RejectGatewayKey(okHandler(&called2)).ServeHTTP(w2, httptest.NewRequest("GET", "/test", nil))
+		assert.True(t, called2, "nil principal passes through; auth is enforced elsewhere")
+	})
+}

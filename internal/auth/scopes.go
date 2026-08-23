@@ -61,3 +61,19 @@ func RequireScope(scope string) func(http.Handler) http.Handler {
 func isScopeLimited(m AuthMethod) bool {
 	return m == AuthMethodPAT || m == AuthMethodGatewayKey
 }
+
+// RejectGatewayKey denies requests authenticated with a gateway key. Gateway
+// keys are confined to the AI-gateway (/openai/v1) surface; apply this to the
+// regular app route groups so a gk_ credential cannot act as its owner on
+// non-gateway routes (conversations, admin, PAT management, etc.). A nil or
+// non-gateway-key principal passes through — authentication is enforced by the
+// auth middleware, not here.
+func RejectGatewayKey(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if p := PrincipalFromContext(r.Context()); p != nil && p.AuthMethod == AuthMethodGatewayKey {
+			api.WriteError(w, http.StatusForbidden, "GATEWAY_KEY_NOT_ALLOWED", "gateway keys may only be used on the /openai/v1 endpoints")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}

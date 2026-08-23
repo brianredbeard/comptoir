@@ -446,6 +446,7 @@ func run(logger *slog.Logger) error {
 		// Protected routes (non-OpenAI)
 		r.Group(func(r chi.Router) {
 			r.Use(authMiddleware)
+			r.Use(auth.RejectGatewayKey) // gk_ keys are confined to /openai/v1
 			chatHandler.RegisterRoutes(r)
 			msgHandler.RegisterMessageRoutes(r)
 			attHandler.RegisterAttachmentRoutes(r)
@@ -642,6 +643,7 @@ func run(logger *slog.Logger) error {
 		// MCP server management (STANDARD/SCALED only) - protected routes
 		r.Group(func(r chi.Router) {
 			r.Use(authMiddleware)
+			r.Use(auth.RejectGatewayKey) // gk_ keys are confined to /openai/v1
 			if capabilities.MCPGovernance && rt.DB.Pool != nil {
 				mcpStore := mcpctrl.NewStore(rt.DB.Pool.Pool)
 				mcpConfigStore := admin.NewConfigStore(rt.DB.Pool.Pool)

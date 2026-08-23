@@ -71,6 +71,6 @@ Run on the integrated `main` (all five commits present):
 ## Follow-up Ideas
 
 - Remaining Phase 9 gateway-key features: SA-owned keys (clientID → UUID resolution) and rotation (fine-grained scopes done — see below).
-- Confine `gk_` keys to the `/openai/v1` surface entirely (today a `gk_` token can also reach the owner's regular app routes that lack `RequireScope`). Scopes limit the scope-guarded routes; a surface/audience restriction would fully contain integration keys.
+- **Confine `gk_` keys to the `/openai/v1` surface — DONE.** Added `auth.RejectGatewayKey`, applied to the app-route groups (chat/pat and mcp/docs/collab/agents/admin/usage/sharing), so a gateway key can no longer act as its owner on non-gateway routes. Runtime-verified: `gk_` on `/api/v1/conversations` → 403, on `/api/v1/openai/v1/models` → 200.
 - Consider guardrail coverage for non-workspace (personal / service-account) requests if that threat model matters.
 - **Discovered (pre-existing) bug — FIXED:** the guardrail tuple bootstrap and `seedGuardrailTuples` wrote an invalid `guardrail#admin@workspace:<ws>` tuple (the `admin` relation only permits `user | service_account | team#member`), which SpiceDB rejected every startup. Fixed by dropping that tuple — it was redundant with the `workspace` relation, since `guardrail#manage` resolves via the `workspace->manage` arrow. Regression tests added in both call sites.
