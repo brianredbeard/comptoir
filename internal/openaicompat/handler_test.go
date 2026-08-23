@@ -115,6 +115,90 @@ func TestExtractPrincipal(t *testing.T) {
 			t.Fatal("expected error for principal with no ID, got nil")
 		}
 	})
+
+	// Gateway keys are workspace-scoped. The request workspace must be bound to
+	// the key's workspace, not taken from the client-supplied X-Workspace-ID.
+	t.Run("gateway key forces its bound workspace when header omitted", func(t *testing.T) {
+		keyWS := uuid.New()
+		keyID := uuid.New()
+		req := httptest.NewRequest("POST", "/test", nil)
+		ctx := auth.WithPrincipal(req.Context(), &auth.PrincipalContext{
+			UserID:                &userID,
+			PrincipalType:         auth.PrincipalUser,
+			AuthMethod:            auth.AuthMethodGatewayKey,
+			GatewayKeyID:          &keyID,
+			GatewayKeyWorkspaceID: &keyWS,
+		})
+		req = req.WithContext(ctx)
+
+		_, workspaceID, err := extractPrincipal(req)
+		if err != nil {
+			t.Fatalf("extractPrincipal: %v", err)
+		}
+		if workspaceID == nil || *workspaceID != keyWS {
+			t.Errorf("workspaceID: got %v, want key workspace %s (must not fall back to personal mode)", workspaceID, keyWS)
+		}
+	})
+
+	t.Run("gateway key accepts matching X-Workspace-ID", func(t *testing.T) {
+		keyWS := uuid.New()
+		keyID := uuid.New()
+		req := httptest.NewRequest("POST", "/test", nil)
+		req.Header.Set("X-Workspace-ID", keyWS.String())
+		ctx := auth.WithPrincipal(req.Context(), &auth.PrincipalContext{
+			UserID:                &userID,
+			PrincipalType:         auth.PrincipalUser,
+			AuthMethod:            auth.AuthMethodGatewayKey,
+			GatewayKeyID:          &keyID,
+			GatewayKeyWorkspaceID: &keyWS,
+		})
+		req = req.WithContext(ctx)
+
+		_, workspaceID, err := extractPrincipal(req)
+		if err != nil {
+			t.Fatalf("extractPrincipal: %v", err)
+		}
+		if workspaceID == nil || *workspaceID != keyWS {
+			t.Errorf("workspaceID: got %v, want %s", workspaceID, keyWS)
+		}
+	})
+
+	t.Run("gateway key rejects mismatched X-Workspace-ID", func(t *testing.T) {
+		keyWS := uuid.New()
+		otherWS := uuid.New()
+		keyID := uuid.New()
+		req := httptest.NewRequest("POST", "/test", nil)
+		req.Header.Set("X-Workspace-ID", otherWS.String())
+		ctx := auth.WithPrincipal(req.Context(), &auth.PrincipalContext{
+			UserID:                &userID,
+			PrincipalType:         auth.PrincipalUser,
+			AuthMethod:            auth.AuthMethodGatewayKey,
+			GatewayKeyID:          &keyID,
+			GatewayKeyWorkspaceID: &keyWS,
+		})
+		req = req.WithContext(ctx)
+
+		if _, _, err := extractPrincipal(req); err == nil {
+			t.Fatal("expected error when X-Workspace-ID does not match the gateway key workspace")
+		}
+	})
+
+	t.Run("gateway key with no bound workspace is rejected", func(t *testing.T) {
+		keyID := uuid.New()
+		req := httptest.NewRequest("POST", "/test", nil)
+		ctx := auth.WithPrincipal(req.Context(), &auth.PrincipalContext{
+			UserID:        &userID,
+			PrincipalType: auth.PrincipalUser,
+			AuthMethod:    auth.AuthMethodGatewayKey,
+			GatewayKeyID:  &keyID,
+			// GatewayKeyWorkspaceID intentionally nil
+		})
+		req = req.WithContext(ctx)
+
+		if _, _, err := extractPrincipal(req); err == nil {
+			t.Fatal("expected error for gateway key with no bound workspace")
+		}
+	})
 }
 
 // Mock runtime interfaces for handler tests

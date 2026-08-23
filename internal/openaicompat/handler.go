@@ -110,6 +110,22 @@ func extractPrincipal(r *http.Request) (core.Principal, *uuid.UUID, error) {
 		workspaceID = &parsed
 	}
 
+	// Gateway keys are workspace-scoped credentials. Bind the request to the
+	// key's own workspace: never let a client-supplied X-Workspace-ID widen the
+	// key's scope to another of the owner's workspaces, and never let an omitted
+	// header drop the request to personal mode (which would evade the workspace
+	// budget). Reject a mismatched override outright.
+	if principalCtx.AuthMethod == auth.AuthMethodGatewayKey {
+		if principalCtx.GatewayKeyWorkspaceID == nil {
+			return core.Principal{}, nil, fmt.Errorf("gateway key is not bound to a workspace")
+		}
+		bound := *principalCtx.GatewayKeyWorkspaceID
+		if workspaceID != nil && *workspaceID != bound {
+			return core.Principal{}, nil, fmt.Errorf("X-Workspace-ID does not match the gateway key's workspace")
+		}
+		workspaceID = &bound
+	}
+
 	return principal, workspaceID, nil
 }
 
