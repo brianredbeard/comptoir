@@ -16,7 +16,7 @@ Type: Feature
 > - **Guardrail `apply` semantics reversed (Truth #11, Task 9, Assumption line 129):** the per-guardrail `guardrail#apply = manage` check *skipped* a rule when the requester lacked it, so guardrails enforced against admins and were bypassed by ordinary users — the opposite of intent. The per-principal `apply` gate was **removed**; guardrails now apply to every request in the workspace. `guardrail#apply` in the schema is now vestigial.
 > - **Guardrail load-error behavior:** changed from fail-open to fail-closed (a guardrail is a security control; consistent with the budget stage).
 > - **Task 5 (gateway-key workspace binding):** the handler-side validation of `X-Workspace-ID` against the key's workspace (lines 358–362, 394–403) was **not** implemented in `extractPrincipal`. Added 2026-08-23 (`4b9db19`) as pre-enablement hardening.
-> - **Task 4 / Task 11 (gateway-key auth path):** the `gk_` middleware path is **still not wired** in production (`auth.Middleware` is constructed without a gateway-key store). Truths #2–#5 are therefore not reachable today; enabling remains Phase 9. The binding logic is now correct *when* enabled.
+> - **Task 4 / Task 11 (gateway-key auth path):** ~~the `gk_` middleware path is still not wired~~ **Wired 2026-08-23 (`8831115`)**, gated on `GATEWAY_KEY_HMAC_SECRET` (disabled by default; gk_ tokens fall through to OIDC when unset). Truths #2–#5 are now reachable when enabled. SA-owned keys, rotation, and scopes remain Phase 9.
 
 ## Summary
 
@@ -64,7 +64,7 @@ Type: Feature
 | Requirement | Status After This Plan | Remaining Work | Next Phase/Doc |
 |-------------|----------------------|----------------|----------------|
 | `AGW-R5` | Extended — ReBAC spine now covers agents, guardrails, gateway keys | None for this plan's surfaces | Maintained |
-| `AGW-R6` (gateway_key) | ~~Partial — user-owned management + enforcement~~ **Corrected 2026-08-23:** `gk_` auth path still unwired in production; workspace-binding logic added (`4b9db19`) but not yet reachable | Wire `gk_` middleware; SA-owned keys, rotation, fine-grained scopes | Phase 9 |
+| `AGW-R6` (gateway_key) | ~~Partial — user-owned management + enforcement~~ **Corrected 2026-08-23:** workspace-binding added (`4b9db19`); `gk_` auth path now wired (`8831115`, config-gated on `GATEWAY_KEY_HMAC_SECRET`) | SA-owned keys, rotation, fine-grained scopes | Phase 9 |
 | `AGW-R6` (guardrail) | ~~Partial — pre-execution enforcement~~ **Corrected 2026-08-23:** enforcement was never wired; now live (`a7b0307`, `61e23a6`), per-principal `apply` gate removed, fail-closed | Post-execution response filtering, ML injection, drop vestigial `guardrail#apply` | Phase 9 |
 | `AGW-R6` (agent) | Done — per-operation ReBAC enforcement | None | N/A |
 | `AGW-R6` (integration_key budget) | Done — end-to-end wiring | None (requires `BUDGET_MULTI_SCOPE_ENABLED=true`) | N/A |
@@ -192,14 +192,14 @@ Type: Feature
 - [x] Task 1: DB migration — gateway_keys and guardrails tables
 - [x] Task 2: Gateway key store (HMAC-indexed, Vault-backed)
 - [x] Task 3: Gateway key CRUD API (ReBAC-authorized)
-- [x] Task 4: Auth middleware — gateway key extraction + workspace binding ⚠️ `gk_` path not wired in production — see Correction (2026-08-23)
+- [x] Task 4: Auth middleware — gateway key extraction + workspace binding ✅ wired 2026-08-23 (`8831115`, config-gated) — see Correction (2026-08-23)
 - [x] Task 5: Integration-key budget wiring + tuple fix ⚠️ handler-side workspace-binding validation was missing; added `4b9db19` — see Correction (2026-08-23)
 - [x] Task 6: Agent per-operation ReBAC enforcement + tuple lifecycle
 - [x] Task 7: Extend policy.Request for content inspection
 - [x] Task 8: Guardrail store and CRUD API (ReBAC-authorized) ⚠️ CRUD store never wired; fixed `a7b0307` — see Correction (2026-08-23)
 - [x] Task 9: GuardrailStage policy enforcement ⚠️ never wired into pipeline + inverted `apply`; fixed `a7b0307` — see Correction (2026-08-23)
 - [x] Task 10: Bootstrap tuple seeding
-- [x] Task 11: Feature flag wiring and integration tests ⚠️ guardrail/gateway-key wiring incomplete; completed `a7b0307`/`4b9db19` — see Correction (2026-08-23)
+- [x] Task 11: Feature flag wiring and integration tests ✅ guardrail + gateway-key wiring completed 2026-08-23 (`a7b0307`, `8831115`) — see Correction (2026-08-23)
 
 **Total Tasks:** 11 | **Completed:** 11 | **Remaining:** 0
 
