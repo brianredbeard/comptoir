@@ -6,7 +6,8 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 
 source "$PROJECT_ROOT/.env.dev"
 
-PODMAN="podman --connection ${PODMAN_CONNECTION}"
+# Use a remote connection only when PODMAN_CONNECTION is set; otherwise local Podman.
+PODMAN="podman ${PODMAN_CONNECTION:+--connection $PODMAN_CONNECTION}"
 
 echo "==> Destroying all dev services on connection: ${PODMAN_CONNECTION}"
 echo "    WARNING: This deletes all data volumes!"

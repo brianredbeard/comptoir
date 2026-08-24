@@ -7,7 +7,8 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 # Load dev environment
 source "$PROJECT_ROOT/.env.dev"
 
-PODMAN="podman --connection ${PODMAN_CONNECTION}"
+# Use a remote connection only when PODMAN_CONNECTION is set; otherwise local Podman.
+PODMAN="podman ${PODMAN_CONNECTION:+--connection $PODMAN_CONNECTION}"
 NETWORK="chatplatform"
 REMOTE_DATA_DIR="\$HOME/.local/share/chatplatform"
 SSH_KEY="/Users/bharrington/.ssh/podman"
