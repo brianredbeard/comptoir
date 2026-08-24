@@ -31,6 +31,10 @@ jobs:
 
       - name: Upload coverage report
         if: always()
+        # Non-fatal: self-hosted Forgejo/Gitea runners may lack the artifacts
+        # backend (this instance exposes no artifacts API), and upload-artifact
+        # would otherwise fail the whole job even though build/vet/tests passed.
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: coverage
