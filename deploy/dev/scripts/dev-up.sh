@@ -195,6 +195,46 @@ echo "    gRPC:    berstuk:50051 (token: $SPICEDB_TOKEN)"
 echo "    HTTP:    http://berstuk:8443"
 echo "    Metrics: http://berstuk:9090"
 
+# --- Vault (dev mode; secret storage for gateway keys) ---
+VAULT_CONTAINER="chatplatform-vault"
+VAULT_TOKEN="dev-token"
+
+if $PODMAN container exists "$VAULT_CONTAINER" 2>/dev/null; then
+    echo "==> Container $VAULT_CONTAINER already exists, starting if stopped"
+    $PODMAN start "$VAULT_CONTAINER" 2>/dev/null || true
+else
+    echo "==> Creating Vault container (dev mode)"
+
+    # Dev mode: in-memory storage, KV v2 at secret/, unsealed with a root token.
+    # For local development only — never for production.
+    $PODMAN run -d \
+        --name "$VAULT_CONTAINER" \
+        --network "$NETWORK" \
+        --publish 8200:8200 \
+        --cap-add IPC_LOCK \
+        --env VAULT_DEV_ROOT_TOKEN_ID="$VAULT_TOKEN" \
+        --env VAULT_DEV_LISTEN_ADDRESS=0.0.0.0:8200 \
+        docker.io/hashicorp/vault:1.17 \
+        server -dev
+
+    echo "==> Waiting for Vault to be ready..."
+    for i in $(seq 1 30); do
+        if $PODMAN exec "$VAULT_CONTAINER" sh -c "wget -q -O- http://localhost:8200/v1/sys/health" &>/dev/null; then
+            echo "==> Vault is ready"
+            break
+        fi
+        if [ "$i" -eq 30 ]; then
+            echo "ERROR: Vault failed to start within 30 seconds"
+            echo "       Check logs: podman --connection $PODMAN_CONNECTION logs $VAULT_CONTAINER"
+            exit 1
+        fi
+        sleep 1
+    done
+fi
+
+echo "==> Vault available at ${CHATPLATFORM_VAULT_ADDR:-http://berstuk:8200} (token: $VAULT_TOKEN)"
+echo "    Required for gateway-key creation (no encrypted-DB fallback)."
+
 # --- AI Sidecar (RAG / Embeddings) ---
 # Sidecar is application code — always rebuild from source (no stale container reuse)
 SIDECAR_CONTAINER="chatplatform-ai-sidecar"

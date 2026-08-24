@@ -1,0 +1,27 @@
+[Unit]
+Description=Chat Platform Vault (dev mode — secret storage for gateway keys)
+
+[Container]
+ContainerName=chatplatform-vault
+Image=docker.io/hashicorp/vault:1.17
+Network=chatplatform.network
+PublishPort=8200:8200
+# Dev mode: in-memory storage, KV v2 mounted at secret/, unsealed with a root
+# token. Suitable for local development only — never for production.
+Exec=server -dev
+Environment=VAULT_DEV_ROOT_TOKEN_ID=dev-token
+Environment=VAULT_DEV_LISTEN_ADDRESS=0.0.0.0:8200
+# Vault mlocks memory to keep secrets out of swap.
+AddCapability=IPC_LOCK
+HealthCmd=wget -q -O- http://localhost:8200/v1/sys/health || exit 1
+HealthInterval=30s
+HealthRetries=5
+HealthStartPeriod=10s
+AutoUpdate=registry
+
+[Service]
+Restart=always
+TimeoutStartSec=60
+
+[Install]
+WantedBy=default.target

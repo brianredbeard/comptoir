@@ -1,6 +1,6 @@
 [Unit]
 Description=Chat Platform API Server (STANDARD mode deployment)
-After=chatplatform-postgres.service chatplatform-keycloak.service chatplatform-spicedb.service
+After=chatplatform-postgres.service chatplatform-keycloak.service chatplatform-spicedb.service chatplatform-vault.service
 
 [Container]
 Image=quay.io/redhat/chatplatform-api:latest
@@ -35,6 +35,14 @@ Environment=CHATPLATFORM_SPICEDB_INSECURE=true
 
 # RAG sidecar
 Environment=CHATPLATFORM_RAG_ADDR=chatplatform-sidecar:50052
+
+# Vault (secret storage for gateway keys)
+Environment=CHATPLATFORM_VAULT_ADDR=http://chatplatform-vault:8200
+Environment=CHATPLATFORM_VAULT_TOKEN=dev-token
+# Gateway-key (gk_) auth is disabled until an HMAC secret is provided. Set a
+# strong secret here (or via a drop-in) to enable minting/validating gk_ keys,
+# including service-account-owned keys. Do not commit a real secret.
+# Environment=GATEWAY_KEY_HMAC_SECRET=
 
 # Server config
 Environment=CHATPLATFORM_LISTEN_ADDR=:8080

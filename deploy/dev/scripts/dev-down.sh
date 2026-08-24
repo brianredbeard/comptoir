@@ -11,7 +11,7 @@ PODMAN="podman ${PODMAN_CONNECTION:+--connection $PODMAN_CONNECTION}"
 
 echo "==> Stopping dev services on connection: ${PODMAN_CONNECTION}"
 
-for container in chatplatform-ai-sidecar chatplatform-spicedb chatplatform-keycloak chatplatform-postgres; do
+for container in chatplatform-ai-sidecar chatplatform-vault chatplatform-spicedb chatplatform-keycloak chatplatform-postgres; do
     if $PODMAN container exists "$container" 2>/dev/null; then
         echo "    Stopping $container"
         $PODMAN stop "$container" 2>/dev/null || true
