@@ -54,3 +54,7 @@ coverage.html
 coverage-data/
 .worktrees/
 .provider_key
+
+# Confidential threat models — keep out of git history (handle per data-classification policy)
+docs/reviews/threat-model-*.md
+docs/reviews/threat-model-*.otm.json
