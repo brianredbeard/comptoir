@@ -15,6 +15,13 @@ import (
 	"golang.org/x/image/draw"
 )
 
+// maxDecodePixels caps the total pixel count (width*height) an image may declare
+// before we attempt to decode it. A small, highly-compressed file can declare
+// enormous dimensions and force a multi-gigabyte RGBA allocation on decode
+// (decompression bomb). 40 megapixels comfortably covers legitimate uploads
+// (e.g. 8K is ~33 MP) while bounding the worst-case buffer to ~160 MiB. TM-023.
+const maxDecodePixels = 40 * 1000 * 1000
+
 // ReadImageAsDataURL reads an image file, resizes if needed, and returns a base64 data URL.
 // maxDim is the maximum dimension (width or height) - images larger are resized proportionally.
 func ReadImageAsDataURL(filePath string, maxDim int) (string, error) {
@@ -42,6 +49,17 @@ func ReadImageAsDataURL(filePath string, maxDim int) (string, error) {
 	// Additional size check for GIF/WebP
 	if (mimeType == "image/gif" || mimeType == "image/webp") && info.Size() > 5*1024*1024 {
 		return "", fmt.Errorf("GIF/WebP file too large: %d bytes (max 5MB)", info.Size())
+	}
+
+	// Reject decompression bombs before decoding: inspect the declared pixel
+	// dimensions (cheap, header-only) and refuse anything that would allocate an
+	// oversized pixel buffer. TM-023.
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return "", fmt.Errorf("decode image config: %w", err)
+	}
+	if int64(cfg.Width)*int64(cfg.Height) > maxDecodePixels {
+		return "", fmt.Errorf("image dimensions too large: %dx%d (max %d pixels)", cfg.Width, cfg.Height, maxDecodePixels)
 	}
 
 	// Decode image

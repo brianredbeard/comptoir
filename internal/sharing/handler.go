@@ -302,6 +302,15 @@ func (h *Handler) HandleAuthenticatedView(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	// Only serve links explicitly shared for viewing (authenticated or the
+	// strictly-more-permissive public). Any other visibility is not meant to be
+	// served here, so treat it as not found rather than disclosing the
+	// conversation (TM-014).
+	if link.Visibility != "authenticated" && link.Visibility != "public" {
+		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "shared link not found or expired")
+		return
+	}
+
 	// Fetch conversation
 	conv, err := h.convStore.GetByID(r.Context(), link.ConversationID)
 	if err != nil {

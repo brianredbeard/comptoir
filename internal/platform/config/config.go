@@ -44,6 +44,7 @@ type Config struct {
 	RateLimitRPS             int      // per-IP requests/sec (<=0 disables). Default 20.
 	RateLimitBurst           int      // per-IP burst. Default 40.
 	MCPAllowedHosts          []string // hostnames allowed to bypass SSRF check for MCP proxying
+	TrustedProxies           []string // CIDRs/IPs whose X-Forwarded-For/X-Real-IP is trusted (TM-012)
 	WorkspaceEnforcementMode string   // log, warn, or enforce (default: log)
 	ToolEnforcementMode      string   // log, warn, or enforce (default: log)
 	KnownTools               []string // tool function names with SpiceDB identity (seeded at bootstrap)
@@ -187,6 +188,7 @@ func Load() (*Config, error) {
 		RateLimitRPS:             getEnvIntOrDefault("CHATPLATFORM_RATE_LIMIT_RPS", 20),
 		RateLimitBurst:           getEnvIntOrDefault("CHATPLATFORM_RATE_LIMIT_BURST", 40),
 		MCPAllowedHosts:          parseCommaSeparated(os.Getenv("CHATPLATFORM_MCP_ALLOWED_HOSTS")),
+		TrustedProxies:           parseCommaSeparated(os.Getenv("CHATPLATFORM_TRUSTED_PROXIES")),
 		WorkspaceEnforcementMode: getEnvOrDefault("CHATPLATFORM_WORKSPACE_ENFORCEMENT", "enforce"),
 		ToolEnforcementMode:      getEnvOrDefault("CHATPLATFORM_TOOL_ENFORCEMENT", "enforce"),
 		KnownTools:               parseCommaSeparated(os.Getenv("CHATPLATFORM_KNOWN_TOOLS")),

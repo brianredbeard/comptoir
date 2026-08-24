@@ -345,3 +345,61 @@ func TestHandler_HandlePublicView_AuthenticatedLink_Returns404(t *testing.T) {
 
 	assert.Equal(t, http.StatusNotFound, rr.Code)
 }
+
+func TestHandler_HandleAuthenticatedView_ServesAuthenticatedLink(t *testing.T) {
+	shareStore := &mockShareStore{}
+	convStore := &mockConversationStore{conversations: make(map[uuid.UUID]*models.Conversation)}
+	msgStore := &mockMessageStore{messages: make(map[uuid.UUID][]*models.Message)}
+	handler := NewHandler(shareStore, &mockChecker{})
+	handler.WithStores(convStore, msgStore)
+
+	conversationID := uuid.New()
+	token := "authed-token"
+	convStore.conversations[conversationID] = &models.Conversation{ID: conversationID, Title: "Shared", ModelID: "gpt-4"}
+	shareStore.Create(context.Background(), &models.SharedLink{
+		ID: uuid.New(), ConversationID: conversationID, Token: token,
+		Visibility: "authenticated", CreatedBy: uuid.New(), CreatedAt: time.Now(),
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/shared/"+token, nil)
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("token", token)
+	req = req.WithContext(context.WithValue(context.Background(), chi.RouteCtxKey, rctx))
+
+	rr := httptest.NewRecorder()
+	handler.HandleAuthenticatedView(rr, req)
+
+	assert.Equal(t, http.StatusOK, rr.Code)
+}
+
+// TM-014: a link whose visibility is neither "authenticated" nor "public" (e.g.
+// a stale/unknown value) must not be served by the authenticated view.
+func TestHandler_HandleAuthenticatedView_RejectsNonShareableVisibility(t *testing.T) {
+	shareStore := &mockShareStore{}
+	convStore := &mockConversationStore{conversations: make(map[uuid.UUID]*models.Conversation)}
+	msgStore := &mockMessageStore{messages: make(map[uuid.UUID][]*models.Message)}
+	handler := NewHandler(shareStore, &mockChecker{})
+	handler.WithStores(convStore, msgStore)
+
+	conversationID := uuid.New()
+	token := "private-token"
+	convStore.conversations[conversationID] = &models.Conversation{ID: conversationID, Title: "Secret", ModelID: "gpt-4"}
+	msgStore.messages[conversationID] = []*models.Message{
+		{ID: uuid.New(), ConversationID: conversationID, Role: "user", Content: "confidential"},
+	}
+	shareStore.Create(context.Background(), &models.SharedLink{
+		ID: uuid.New(), ConversationID: conversationID, Token: token,
+		Visibility: "private", CreatedBy: uuid.New(), CreatedAt: time.Now(),
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/shared/"+token, nil)
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("token", token)
+	req = req.WithContext(context.WithValue(context.Background(), chi.RouteCtxKey, rctx))
+
+	rr := httptest.NewRecorder()
+	handler.HandleAuthenticatedView(rr, req)
+
+	assert.Equal(t, http.StatusNotFound, rr.Code)
+	assert.NotContains(t, rr.Body.String(), "confidential", "must not leak content for non-shareable links")
+}

@@ -77,7 +77,7 @@ var gatewayMetricsRegisterer prometheus.Registerer = prometheus.DefaultRegistere
 // securityHeaders adds baseline hardening headers to every response. The CSP is
 // configurable (config.DefaultCSP by default; empty disables it) since a
 // too-strict policy can break the SPA — validate changes in a browser.
-func securityHeaders(csp string) func(http.Handler) http.Handler {
+func securityHeaders(csp string, hstsAlways bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			h := w.Header()
@@ -87,7 +87,11 @@ func securityHeaders(csp string) func(http.Handler) http.Handler {
 			if csp != "" {
 				h.Set("Content-Security-Policy", csp)
 			}
-			if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+			// Emit HSTS unconditionally in non-dev modes (deployments are HTTPS);
+			// otherwise only when the request is observed to be HTTPS. Relying on
+			// the client-influenceable X-Forwarded-Proto alone would let a plain
+			// HTTP request suppress HSTS (TM-026).
+			if hstsAlways || r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
 				h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 			}
 			next.ServeHTTP(w, r)
@@ -122,6 +126,16 @@ func run(logger *slog.Logger) error {
 	// Fail closed on insecure configuration in non-dev modes (TM-002).
 	if err := cfg.ValidateSecurity(); err != nil {
 		return fmt.Errorf("insecure configuration: %w", err)
+	}
+
+	// Force Secure cookies / unconditional HSTS outside dev mode (TM-026).
+	nonDev := cfg.Mode != "dev"
+	auth.SetSecureCookies(nonDev)
+
+	// Parse the trusted-proxy allowlist for client-IP derivation (TM-012).
+	trustedProxies, err := parseCIDRs(cfg.TrustedProxies)
+	if err != nil {
+		return fmt.Errorf("invalid CHATPLATFORM_TRUSTED_PROXIES: %w", err)
 	}
 
 	// Log runtime mode and providers
@@ -181,10 +195,13 @@ func run(logger *slog.Logger) error {
 
 	// Middleware chain
 	r.Use(middleware.RequestID)
-	r.Use(middleware.RealIP)
+	// Trusted-proxy-aware client IP: only honors X-Forwarded-For/X-Real-IP when
+	// the direct peer is an allowlisted proxy, otherwise uses RemoteAddr. With no
+	// allowlist configured it never trusts these headers (fail closed). TM-012.
+	r.Use(trustedRealIP(trustedProxies))
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
-	r.Use(securityHeaders(cfg.CSP))
+	r.Use(securityHeaders(cfg.CSP, nonDev))
 	// Per-IP rate limiting (after RealIP so the client IP is accurate).
 	if cfg.RateLimitRPS > 0 {
 		r.Use(newIPRateLimiter(cfg.RateLimitRPS, cfg.RateLimitBurst).middleware)

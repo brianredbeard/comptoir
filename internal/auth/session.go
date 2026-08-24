@@ -18,12 +18,12 @@ const (
 
 // SessionData holds session state server-side
 type SessionData struct {
-	UserSub      string
-	Email        string
-	DisplayName  string
-	Groups       []string
-	Token        *oauth2.Token
-	CreatedAt    time.Time
+	UserSub     string
+	Email       string
+	DisplayName string
+	Groups      []string
+	Token       *oauth2.Token
+	CreatedAt   time.Time
 }
 
 // SessionStore is an in-memory session store (deprecated: use MemorySessionStore)
@@ -88,10 +88,28 @@ func (s *MemorySessionStore) Delete(ctx context.Context, id string) {
 	s.mu.Unlock()
 }
 
+// secureCookies, when true, forces the Secure attribute on cookies regardless of
+// the observed request scheme. It is set once at startup from the runtime mode so
+// non-dev deployments never issue a cookie without Secure just because a request
+// arrived (or appeared to arrive) over plain HTTP. See TM-026.
+var secureCookies bool
+
+// SetSecureCookies configures whether auth cookies are always marked Secure.
+// Call once at startup with (mode != "dev").
+func SetSecureCookies(v bool) { secureCookies = v }
+
 // requestIsSecure reports whether the request arrived over HTTPS, honoring a
 // TLS-terminating reverse proxy via X-Forwarded-Proto.
 func requestIsSecure(r *http.Request) bool {
 	return r != nil && (r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https")
+}
+
+// cookieSecure reports whether cookies should carry the Secure attribute:
+// unconditionally in non-dev modes, or whenever the request is observed to be
+// HTTPS. X-Forwarded-Proto is client-influenceable, so it can only add Secure,
+// never remove it (TM-026).
+func cookieSecure(r *http.Request) bool {
+	return secureCookies || requestIsSecure(r)
 }
 
 // SetSessionCookie sets the session cookie on the response. Secure is derived
@@ -104,7 +122,7 @@ func SetSessionCookie(w http.ResponseWriter, r *http.Request, sessionID string) 
 		Path:     "/",
 		MaxAge:   sessionMaxAge,
 		HttpOnly: true,
-		Secure:   requestIsSecure(r),
+		Secure:   cookieSecure(r),
 		SameSite: http.SameSiteLaxMode,
 	})
 }
@@ -118,7 +136,7 @@ func ClearSessionCookie(w http.ResponseWriter, r *http.Request) {
 		Path:     "/",
 		MaxAge:   -1,
 		HttpOnly: true,
-		Secure:   requestIsSecure(r),
+		Secure:   cookieSecure(r),
 		SameSite: http.SameSiteLaxMode,
 	})
 }

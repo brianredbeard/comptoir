@@ -64,16 +64,15 @@ func (h *Handler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Store state in a short-lived cookie for CSRF protection
-	// Secure flag only set when accessed via HTTPS (not local dev over HTTP)
-	isSecure := r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
+	// Store state in a short-lived cookie for CSRF protection. Secure is forced
+	// in non-dev modes and otherwise set when the request is HTTPS (TM-026).
 	http.SetCookie(w, &http.Cookie{
 		Name:     "oauth_state",
 		Value:    state,
 		Path:     "/",
 		MaxAge:   300, // 5 minutes
 		HttpOnly: true,
-		Secure:   isSecure,
+		Secure:   cookieSecure(r),
 		SameSite: http.SameSiteLaxMode,
 	})
 
@@ -204,9 +203,10 @@ func (h *Handler) HandleLogout(w http.ResponseWriter, r *http.Request) {
 		// Derive logout URL from auth URL: replace /auth with /logout
 		logoutURL := issuer[:len(issuer)-len("/auth")] + "/logout"
 		// Derive scheme from the request instead of forcing http:// (which would
-		// downgrade the post-logout redirect on HTTPS deployments).
+		// downgrade the post-logout redirect on HTTPS deployments). Non-dev modes
+		// always use https (TM-026).
 		scheme := "http"
-		if requestIsSecure(r) {
+		if cookieSecure(r) {
 			scheme = "https"
 		}
 		redirectURI := url.QueryEscape(scheme + "://" + r.Host + "/")
@@ -286,26 +286,32 @@ func (h *Handler) HandleUserInfo(w http.ResponseWriter, r *http.Request) {
 
 	tokenStr := authHeader[7:]
 
-	// Verify the access token with OIDC provider
-	userInfo, err := h.oidc.Provider.UserInfo(r.Context(), oauth2StaticToken(tokenStr))
+	if h.provider == nil {
+		api.WriteError(w, http.StatusInternalServerError, "NOT_CONFIGURED", "auth provider not configured")
+		return
+	}
+
+	// Validate through the provider, which binds the token's audience to this
+	// application before trusting it (fail-closed). Calling the raw OIDC
+	// UserInfo endpoint directly would accept any token minted for any client
+	// in the same realm (audience confusion) -- see TM-032.
+	userInfo, err := h.provider.ValidateBearerToken(r.Context(), tokenStr)
 	if err != nil {
 		api.WriteError(w, http.StatusUnauthorized, "INVALID_TOKEN", "token validation failed")
 		return
 	}
 
-	var info map[string]interface{}
-	if err := userInfo.Claims(&info); err != nil {
-		api.WriteError(w, http.StatusInternalServerError, "CLAIMS_ERROR", "failed to extract claims")
-		return
-	}
-
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(info)
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"sub":          userInfo.Subject,
+		"email":        userInfo.Email,
+		"display_name": userInfo.DisplayName,
+		"groups":       userInfo.Groups,
+	})
 }
 
 // oauth2StaticToken creates a static token source for UserInfo calls
 func oauth2StaticToken(token string) oauth2.TokenSource {
 	return oauth2.StaticTokenSource(&oauth2.Token{AccessToken: token})
 }
-
