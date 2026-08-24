@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
 	"time"
@@ -15,10 +16,10 @@ import (
 )
 
 const (
-	patPrefix    = "cpat_"
-	patTokenLen  = 32
-	argon2Time   = 1
-	argon2Memory = 64 * 1024
+	patPrefix     = "cpat_"
+	patTokenLen   = 32
+	argon2Time    = 1
+	argon2Memory  = 64 * 1024
 	argon2Threads = 4
 	argon2KeyLen  = 32
 )
@@ -164,19 +165,12 @@ func (s *PATStore) ValidateToken(ctx context.Context, plaintext string) (uuid.UU
 
 		computed := argon2.IDKey([]byte(plaintext), salt, argon2Time, argon2Memory, argon2Threads, argon2KeyLen)
 
-		if len(computed) == len(expectedHash) {
-			match := true
-			for i := range computed {
-				if computed[i] != expectedHash[i] {
-					match = false
-					break
-				}
-			}
-			if match {
-				// Update last_used_at
-				s.pool.Exec(ctx, `UPDATE personal_access_tokens SET last_used_at = NOW() WHERE id = $1`, id)
-				return userID, scopes, nil
-			}
+		// Constant-time comparison to avoid a timing side channel. ConstantTimeCompare
+		// returns 0 (not 1) when the lengths differ, so the length check is implicit.
+		if subtle.ConstantTimeCompare(computed, expectedHash) == 1 {
+			// Update last_used_at
+			s.pool.Exec(ctx, `UPDATE personal_access_tokens SET last_used_at = NOW() WHERE id = $1`, id)
+			return userID, scopes, nil
 		}
 	}
 

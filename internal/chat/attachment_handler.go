@@ -52,6 +52,20 @@ func (h *AttachmentHandler) WithRAGClient(client RAGIngester) *AttachmentHandler
 	return h
 }
 
+// canEditConversation reports whether the user holds the "edit" permission on the
+// conversation. A checker error is treated as denial (fail closed). Callers should
+// return a 404 (not 403) on denial to avoid disclosing conversation existence.
+func (h *AttachmentHandler) canEditConversation(r *http.Request, convID, userID uuid.UUID) bool {
+	allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
+		ResourceType: "conversation",
+		ResourceID:   convID.String(),
+		Permission:   "edit",
+		SubjectType:  "user",
+		SubjectID:    userID.String(),
+	})
+	return err == nil && allowed
+}
+
 // HandleUpload handles POST /conversations/{id}/attachments
 func (h *AttachmentHandler) HandleUpload(w http.ResponseWriter, r *http.Request) {
 	user := auth.UserFromContext(r.Context())
@@ -67,14 +81,7 @@ func (h *AttachmentHandler) HandleUpload(w http.ResponseWriter, r *http.Request)
 	}
 
 	// Authorization check — need edit permission to upload attachments
-	allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-		ResourceType: "conversation",
-		ResourceID:   convID.String(),
-		Permission:   "edit",
-		SubjectType:  "user",
-		SubjectID:    user.ID.String(),
-	})
-	if err != nil || !allowed {
+	if !h.canEditConversation(r, convID, user.ID) {
 		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "conversation not found")
 		return
 	}
@@ -270,6 +277,12 @@ func (h *AttachmentHandler) HandleDelete(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	// Authorization check — need edit permission on the conversation to delete attachments
+	if !h.canEditConversation(r, convID, user.ID) {
+		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "attachment not found")
+		return
+	}
+
 	// Get attachment to find storage path
 	att, err := h.store.GetByID(r.Context(), attID)
 	if err != nil || att == nil || att.ConversationID != convID {
@@ -330,6 +343,12 @@ func (h *AttachmentHandler) HandleUpdateMode(w http.ResponseWriter, r *http.Requ
 
 	if req.Mode != "full" && req.Mode != "rag" {
 		api.WriteError(w, http.StatusBadRequest, "INVALID_MODE", "mode must be 'full' or 'rag'")
+		return
+	}
+
+	// Authorization check — need edit permission on the conversation to change mode
+	if !h.canEditConversation(r, convID, user.ID) {
+		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "attachment not found")
 		return
 	}
 

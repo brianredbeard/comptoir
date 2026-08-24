@@ -173,6 +173,81 @@ func TestAttachmentHandler_Delete(t *testing.T) {
 	assert.NoFileExists(t, testFile)
 }
 
+func TestAttachmentHandler_Delete_Unauthorized(t *testing.T) {
+	tmpDir := t.TempDir()
+	convID := uuid.New()
+	attID := uuid.New()
+
+	storagePath := filepath.Join(convID.String(), attID.String(), "test.txt")
+	testFile := filepath.Join(tmpDir, storagePath)
+	require.NoError(t, os.MkdirAll(filepath.Dir(testFile), 0755))
+	require.NoError(t, os.WriteFile(testFile, []byte("content"), 0644))
+
+	store := &mockAttachmentStore{
+		atts: map[uuid.UUID]*models.Attachment{
+			attID: {ID: attID, ConversationID: convID, StoragePath: storagePath},
+		},
+	}
+	// Checker denies edit — caller does not own the conversation.
+	handler := NewAttachmentHandler(store, &mockChecker{allowAll: false}, tmpDir)
+
+	user := &models.User{ID: uuid.New()}
+	req := httptest.NewRequest("DELETE", "/api/v1/conversations/"+convID.String()+"/attachments/"+attID.String(), nil)
+	req = req.WithContext(auth.WithUser(context.Background(), user))
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", convID.String())
+	rctx.URLParams.Add("attachmentId", attID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	w := httptest.NewRecorder()
+	handler.HandleDelete(w, req)
+
+	// 404 (not 403) to avoid disclosing existence; the attachment must survive.
+	assert.Equal(t, http.StatusNotFound, w.Code)
+	assert.False(t, store.deleted, "attachment must not be deleted without edit permission")
+	assert.FileExists(t, testFile, "file must not be removed without edit permission")
+}
+
+func TestAttachmentHandler_UpdateMode_Authz(t *testing.T) {
+	convID := uuid.New()
+	attID := uuid.New()
+	newStore := func() *mockAttachmentStore {
+		return &mockAttachmentStore{
+			atts: map[uuid.UUID]*models.Attachment{
+				attID: {ID: attID, ConversationID: convID, Mode: "full"},
+			},
+		}
+	}
+	user := &models.User{ID: uuid.New()}
+
+	doRequest := func(h *AttachmentHandler) *httptest.ResponseRecorder {
+		body := bytes.NewReader([]byte(`{"mode":"rag"}`))
+		req := httptest.NewRequest("PATCH", "/api/v1/conversations/"+convID.String()+"/attachments/"+attID.String()+"/mode", body)
+		req = req.WithContext(auth.WithUser(context.Background(), user))
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", convID.String())
+		rctx.URLParams.Add("attachmentId", attID.String())
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+		h.HandleUpdateMode(w, req)
+		return w
+	}
+
+	t.Run("allows update with edit permission", func(t *testing.T) {
+		store := newStore()
+		w := doRequest(NewAttachmentHandler(store, newMockChecker(), ""))
+		assert.Equal(t, http.StatusNoContent, w.Code)
+		assert.Equal(t, "rag", store.atts[attID].Mode)
+	})
+
+	t.Run("denies update without edit permission", func(t *testing.T) {
+		store := newStore()
+		w := doRequest(NewAttachmentHandler(store, &mockChecker{allowAll: false}, ""))
+		assert.Equal(t, http.StatusNotFound, w.Code)
+		assert.Equal(t, "full", store.atts[attID].Mode, "mode must not change without edit permission")
+	})
+}
+
 // Mock AttachmentStore for testing
 type mockAttachmentStore struct {
 	atts    map[uuid.UUID]*models.Attachment

@@ -9,7 +9,10 @@ Network=chatplatform.network
 PublishPort=8080:8080
 
 # Runtime mode and providers
-Environment=CHATPLATFORM_MODE=standard
+# Dev stack: uses dev credentials + insecure transport, so it must run in "dev"
+# mode. standard/scaled fail closed on these dev defaults (see TM-002). This unit
+# is NOT a production STANDARD deployment.
+Environment=CHATPLATFORM_MODE=dev
 Environment=CHATPLATFORM_AUTH_PROVIDER=oidc
 Environment=CHATPLATFORM_AUTHZ_PROVIDER=spicedb
 Environment=CHATPLATFORM_SESSION_PROVIDER=postgres

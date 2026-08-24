@@ -237,3 +237,82 @@ func TestKnownTools(t *testing.T) {
 		assert.Equal(t, []string{"weather_lookup", "calculator", "search"}, cfg.KnownTools)
 	})
 }
+
+func TestValidateSecurity(t *testing.T) {
+	// A fully-hardened config used as the baseline for "secure" cases.
+	secure := func() *Config {
+		return &Config{
+			Mode:     "standard",
+			DB:       DatabaseConfig{Password: "s3cret", SSLMode: "require"},
+			Keycloak: KeycloakConfig{URL: "https://kc.example.com", ClientSecret: "real-secret"},
+			SpiceDB:  SpiceDBConfig{Token: "real-token", Insecure: false},
+			Vault:    VaultConfig{Token: "real-vault-token"},
+		}
+	}
+
+	t.Run("dev mode skips all checks", func(t *testing.T) {
+		c := secure()
+		c.Mode = "dev"
+		c.DB.Password = devDBPassword
+		c.DB.SSLMode = insecureSSLMode
+		c.SpiceDB.Insecure = true
+		c.SpiceDB.Token = devSpiceDBToken
+		c.Vault.Token = devVaultToken
+		c.Keycloak.ClientSecret = devClientSecret
+		c.Keycloak.URL = devKeycloakURL
+		assert.NoError(t, c.ValidateSecurity())
+	})
+
+	t.Run("hardened standard config passes", func(t *testing.T) {
+		assert.NoError(t, secure().ValidateSecurity())
+	})
+
+	t.Run("hardened scaled config passes", func(t *testing.T) {
+		c := secure()
+		c.Mode = "scaled"
+		assert.NoError(t, c.ValidateSecurity())
+	})
+
+	cases := map[string]func(*Config){
+		"dev db password":       func(c *Config) { c.DB.Password = devDBPassword },
+		"dev client secret":     func(c *Config) { c.Keycloak.ClientSecret = devClientSecret },
+		"dev spicedb token":     func(c *Config) { c.SpiceDB.Token = devSpiceDBToken },
+		"dev vault token":       func(c *Config) { c.Vault.Token = devVaultToken },
+		"dev keycloak url":      func(c *Config) { c.Keycloak.URL = devKeycloakURL },
+		"sslmode disable":       func(c *Config) { c.DB.SSLMode = insecureSSLMode },
+		"spicedb insecure true": func(c *Config) { c.SpiceDB.Insecure = true },
+	}
+	for name, mutate := range cases {
+		t.Run("standard rejects "+name, func(t *testing.T) {
+			c := secure()
+			mutate(c)
+			err := c.ValidateSecurity()
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "insecure configuration")
+		})
+	}
+
+	t.Run("reports all problems at once", func(t *testing.T) {
+		c := secure()
+		c.DB.Password = devDBPassword
+		c.SpiceDB.Insecure = true
+		err := c.ValidateSecurity()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "CHATPLATFORM_DB_PASSWORD")
+		assert.Contains(t, err.Error(), "CHATPLATFORM_SPICEDB_INSECURE")
+	})
+}
+
+func TestRuntimeMode_Dev(t *testing.T) {
+	os.Clearenv()
+	os.Setenv("CHATPLATFORM_MODE", "dev")
+	defer os.Unsetenv("CHATPLATFORM_MODE")
+
+	cfg, err := Load()
+	require.NoError(t, err)
+	assert.Equal(t, "dev", cfg.Mode)
+	// Dev mode still uses the postgres/oidc/spicedb providers.
+	assert.Equal(t, "oidc", cfg.Providers.Auth)
+	assert.Equal(t, "spicedb", cfg.Providers.Authz)
+	assert.NoError(t, cfg.ValidateSecurity())
+}

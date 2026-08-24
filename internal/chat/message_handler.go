@@ -26,6 +26,10 @@ import (
 	"github.com/redhat/chatplatform/pkg/models"
 )
 
+// maxMessageBodyBytes caps the request body on chat message-write endpoints to
+// bound memory use from a single request, matching the OpenAI-compatible surface.
+const maxMessageBodyBytes = 4 << 20 // 4 MiB
+
 // UsageRecorder records token usage for cost tracking
 type UsageRecorder interface {
 	Record(ctx context.Context, userID uuid.UUID, workspaceID *uuid.UUID, providerName, modelID string, conversationID, messageID uuid.UUID, inputTokens, outputTokens int) error
@@ -70,20 +74,20 @@ type AttachmentStoreInterface interface {
 
 // MessageHandler handles message endpoints
 type MessageHandler struct {
-	msgStore    MessageStoreInterface
-	convStore   ConversationStoreInterface
-	registry    *llm.ProviderRegistry
-	checker     rebac.Checker
-	ragClient   *providerPkg.RAGClient
-	limitGetter LimitGetter
-	attStore    AttachmentStoreInterface
-	usageStore  UsageRecorder
-	uploadDir   string
-	resizeCache sync.Map // map[string]string - caches resized image data URLs
-	mcpStore    *mcpctrl.Store
-	mcpFactory  *mcpPkg.SessionFactory
+	msgStore      MessageStoreInterface
+	convStore     ConversationStoreInterface
+	registry      *llm.ProviderRegistry
+	checker       rebac.Checker
+	ragClient     *providerPkg.RAGClient
+	limitGetter   LimitGetter
+	attStore      AttachmentStoreInterface
+	usageStore    UsageRecorder
+	uploadDir     string
+	resizeCache   sync.Map // map[string]string - caches resized image data URLs
+	mcpStore      *mcpctrl.Store
+	mcpFactory    *mcpPkg.SessionFactory
 	docScopeStore *DocumentScopeStore
-	docStore    DocumentStoreInterface
+	docStore      DocumentStoreInterface
 }
 
 // NewMessageHandler creates a new message handler
@@ -142,10 +146,10 @@ func (h *MessageHandler) WithDocumentStore(store DocumentStoreInterface) *Messag
 
 // SendMessageRequest is the request body for sending a message
 type SendMessageRequest struct {
-	Content              string   `json:"content"`
-	AttachmentIDs        []string `json:"attachment_ids,omitempty"`
-	FocusedDocumentIDs   []string `json:"focused_document_ids,omitempty"`
-	IncludeImageHistory  *bool    `json:"include_image_history,omitempty"`
+	Content             string   `json:"content"`
+	AttachmentIDs       []string `json:"attachment_ids,omitempty"`
+	FocusedDocumentIDs  []string `json:"focused_document_ids,omitempty"`
+	IncludeImageHistory *bool    `json:"include_image_history,omitempty"`
 }
 
 // HandleSendMessage handles POST /conversations/{id}/messages
@@ -182,6 +186,7 @@ func (h *MessageHandler) HandleSendMessage(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	r.Body = http.MaxBytesReader(w, r.Body, maxMessageBodyBytes)
 	var req SendMessageRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		api.WriteError(w, http.StatusBadRequest, "INVALID_BODY", "invalid request body")
@@ -670,6 +675,7 @@ func (h *MessageHandler) HandleInsertMessage(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	r.Body = http.MaxBytesReader(w, r.Body, maxMessageBodyBytes)
 	var req struct {
 		Content string `json:"content"`
 		Role    string `json:"role"`
@@ -911,6 +917,7 @@ func (h *MessageHandler) HandleRegenerateMessage(w http.ResponseWriter, r *http.
 		return
 	}
 
+	r.Body = http.MaxBytesReader(w, r.Body, maxMessageBodyBytes)
 	var req RegenerateRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		api.WriteError(w, http.StatusBadRequest, "INVALID_BODY", "invalid request body")
@@ -1323,12 +1330,16 @@ type toolLoopSSEAdapter struct {
 	sse *SSEWriter
 }
 
-func (a *toolLoopSSEAdapter) WriteToken(content string) error          { return a.sse.WriteToken(content) }
-func (a *toolLoopSSEAdapter) WriteDone(event interface{}) error        { return nil } // handled by caller
-func (a *toolLoopSSEAdapter) WriteError(code, message string) error    { return a.sse.WriteError(code, message) }
-func (a *toolLoopSSEAdapter) WriteWarning(message string) error        { return a.sse.WriteWarning(message) }
-func (a *toolLoopSSEAdapter) WriteToolCall(data interface{}) error     { return a.sse.WriteToolCall(data) }
-func (a *toolLoopSSEAdapter) WriteToolResult(data interface{}) error   { return a.sse.WriteToolResult(data) }
+func (a *toolLoopSSEAdapter) WriteToken(content string) error   { return a.sse.WriteToken(content) }
+func (a *toolLoopSSEAdapter) WriteDone(event interface{}) error { return nil } // handled by caller
+func (a *toolLoopSSEAdapter) WriteError(code, message string) error {
+	return a.sse.WriteError(code, message)
+}
+func (a *toolLoopSSEAdapter) WriteWarning(message string) error    { return a.sse.WriteWarning(message) }
+func (a *toolLoopSSEAdapter) WriteToolCall(data interface{}) error { return a.sse.WriteToolCall(data) }
+func (a *toolLoopSSEAdapter) WriteToolResult(data interface{}) error {
+	return a.sse.WriteToolResult(data)
+}
 
 // toolLoopFactoryAdapter adapts mcp.SessionFactory to mcp.ToolLoopSessionFactory interface
 type toolLoopFactoryAdapter struct {

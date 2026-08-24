@@ -2,6 +2,10 @@ package runtime
 
 // Runtime modes
 const (
+	// ModeDev is a local-development mode that permits insecure defaults
+	// (dev credentials, plaintext transport). It must never be used in
+	// production; standard/scaled fail closed on those defaults.
+	ModeDev      = "dev"
 	ModeStandard = "standard"
 	ModeScaled   = "scaled"
 )
@@ -9,7 +13,7 @@ const (
 // IsValidMode checks if a mode string is valid
 func IsValidMode(mode string) bool {
 	switch mode {
-	case ModeStandard, ModeScaled:
+	case ModeDev, ModeStandard, ModeScaled:
 		return true
 	default:
 		return false

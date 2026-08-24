@@ -17,18 +17,29 @@ const DefaultCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'uns
 	"img-src 'self' data:; font-src 'self' data:; connect-src 'self'; " +
 	"frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
 
+// Known dev-only default secrets. These are applied as fallbacks in dev mode but
+// are rejected by ValidateSecurity() in standard/scaled modes (see TM-002).
+const (
+	devDBPassword   = "devpassword"
+	devClientSecret = "dev-client-secret"
+	devSpiceDBToken = "chatplatform-dev-token"
+	devVaultToken   = "dev-token"
+	devKeycloakURL  = "http://localhost:8180"
+	insecureSSLMode = "disable"
+)
+
 type Config struct {
-	Mode        string
-	Providers   ProvidersConfig
-	ExternalURL string
-	DB          DatabaseConfig
-	Keycloak    KeycloakConfig
-	SpiceDB     SpiceDBConfig
-	Vault       VaultConfig
-	OTLP        OTLPConfig
-	RAG         RAGConfig
-	Upload          UploadConfig
-	ListenAddr              string
+	Mode                     string
+	Providers                ProvidersConfig
+	ExternalURL              string
+	DB                       DatabaseConfig
+	Keycloak                 KeycloakConfig
+	SpiceDB                  SpiceDBConfig
+	Vault                    VaultConfig
+	OTLP                     OTLPConfig
+	RAG                      RAGConfig
+	Upload                   UploadConfig
+	ListenAddr               string
 	CSP                      string   // Content-Security-Policy header value ("" disables). Override via CHATPLATFORM_CSP.
 	RateLimitRPS             int      // per-IP requests/sec (<=0 disables). Default 20.
 	RateLimitBurst           int      // per-IP burst. Default 40.
@@ -139,19 +150,19 @@ func Load() (*Config, error) {
 			Port:     dbPort,
 			Name:     getEnvOrDefault("CHATPLATFORM_DB_NAME", "chatplatform"),
 			User:     getEnvOrDefault("CHATPLATFORM_DB_USER", "chatplatform"),
-			Password: getEnvOrDefault("CHATPLATFORM_DB_PASSWORD", "devpassword"),
-			SSLMode:  getEnvOrDefault("CHATPLATFORM_DB_SSLMODE", "disable"),
+			Password: getEnvOrDefault("CHATPLATFORM_DB_PASSWORD", devDBPassword),
+			SSLMode:  getEnvOrDefault("CHATPLATFORM_DB_SSLMODE", insecureSSLMode),
 		},
 		Keycloak: KeycloakConfig{
-			URL:          getEnvOrDefault("CHATPLATFORM_KEYCLOAK_URL", "http://localhost:8180"),
-			Realm:        getEnvOrDefault("CHATPLATFORM_KEYCLOAK_REALM", "chatplatform"),
+			URL:               getEnvOrDefault("CHATPLATFORM_KEYCLOAK_URL", devKeycloakURL),
+			Realm:             getEnvOrDefault("CHATPLATFORM_KEYCLOAK_REALM", "chatplatform"),
 			ClientID:          getEnvOrDefault("CHATPLATFORM_KEYCLOAK_CLIENT_ID", "chatplatform-app"),
-			ClientSecret:      getEnvOrDefault("CHATPLATFORM_KEYCLOAK_CLIENT_SECRET", "dev-client-secret"),
+			ClientSecret:      getEnvOrDefault("CHATPLATFORM_KEYCLOAK_CLIENT_SECRET", devClientSecret),
 			AcceptedAudiences: splitAndTrim(os.Getenv("CHATPLATFORM_ACCEPTED_AUDIENCES")),
 		},
 		SpiceDB: SpiceDBConfig{
 			Endpoint: getEnvOrDefault("CHATPLATFORM_SPICEDB_ENDPOINT", "localhost:50051"),
-			Token:    getEnvOrDefault("CHATPLATFORM_SPICEDB_TOKEN", "chatplatform-dev-token"),
+			Token:    getEnvOrDefault("CHATPLATFORM_SPICEDB_TOKEN", devSpiceDBToken),
 			Insecure: spicedbInsecure,
 		},
 		Vault: VaultConfig{
@@ -171,11 +182,11 @@ func Load() (*Config, error) {
 		Upload: UploadConfig{
 			Dir: getEnvOrDefault("CHATPLATFORM_UPLOAD_DIR", "data/uploads/"),
 		},
-		ListenAddr:              getEnvOrDefault("CHATPLATFORM_LISTEN_ADDR", ":8080"),
+		ListenAddr:               getEnvOrDefault("CHATPLATFORM_LISTEN_ADDR", ":8080"),
 		CSP:                      getEnvOrDefault("CHATPLATFORM_CSP", DefaultCSP),
 		RateLimitRPS:             getEnvIntOrDefault("CHATPLATFORM_RATE_LIMIT_RPS", 20),
 		RateLimitBurst:           getEnvIntOrDefault("CHATPLATFORM_RATE_LIMIT_BURST", 40),
-		MCPAllowedHosts:         parseCommaSeparated(os.Getenv("CHATPLATFORM_MCP_ALLOWED_HOSTS")),
+		MCPAllowedHosts:          parseCommaSeparated(os.Getenv("CHATPLATFORM_MCP_ALLOWED_HOSTS")),
 		WorkspaceEnforcementMode: getEnvOrDefault("CHATPLATFORM_WORKSPACE_ENFORCEMENT", "enforce"),
 		ToolEnforcementMode:      getEnvOrDefault("CHATPLATFORM_TOOL_ENFORCEMENT", "enforce"),
 		KnownTools:               parseCommaSeparated(os.Getenv("CHATPLATFORM_KNOWN_TOOLS")),
@@ -194,16 +205,55 @@ func Load() (*Config, error) {
 
 func validateMode(mode string) error {
 	switch mode {
-	case "standard", "scaled":
+	case "dev", "standard", "scaled":
 		return nil
 	default:
-		return fmt.Errorf("invalid mode %q: must be standard or scaled", mode)
+		return fmt.Errorf("invalid mode %q: must be dev, standard, or scaled", mode)
 	}
+}
+
+// ValidateSecurity fails closed on insecure configuration in non-dev modes. It
+// rejects any secret still set to a known dev default, plaintext database
+// transport (sslmode=disable), and the insecure SpiceDB channel. In dev mode it
+// is a no-op so the local stack can keep using dev defaults. Addresses TM-002.
+func (c *Config) ValidateSecurity() error {
+	if c.Mode == "dev" {
+		return nil
+	}
+
+	var problems []string
+	if c.DB.Password == devDBPassword {
+		problems = append(problems, "CHATPLATFORM_DB_PASSWORD is the known dev default")
+	}
+	if c.Keycloak.ClientSecret == devClientSecret {
+		problems = append(problems, "CHATPLATFORM_KEYCLOAK_CLIENT_SECRET is the known dev default")
+	}
+	if c.SpiceDB.Token == devSpiceDBToken {
+		problems = append(problems, "CHATPLATFORM_SPICEDB_TOKEN is the known dev default")
+	}
+	if c.Vault.Token == devVaultToken {
+		problems = append(problems, "CHATPLATFORM_VAULT_TOKEN is the known dev default")
+	}
+	if c.Keycloak.URL == devKeycloakURL {
+		problems = append(problems, "CHATPLATFORM_KEYCLOAK_URL is the known dev default")
+	}
+	if c.DB.SSLMode == insecureSSLMode {
+		problems = append(problems, "CHATPLATFORM_DB_SSLMODE=disable disables database transport encryption")
+	}
+	if c.SpiceDB.Insecure {
+		problems = append(problems, "CHATPLATFORM_SPICEDB_INSECURE=true disables SpiceDB transport encryption")
+	}
+
+	if len(problems) > 0 {
+		return fmt.Errorf("insecure configuration in %q mode (set real values or use CHATPLATFORM_MODE=dev for local development): %s",
+			c.Mode, strings.Join(problems, "; "))
+	}
+	return nil
 }
 
 func defaultProviders(mode string) ProvidersConfig {
 	switch mode {
-	case "standard", "scaled":
+	case "dev", "standard", "scaled":
 		return ProvidersConfig{
 			Auth:    "oidc",
 			Authz:   "spicedb",

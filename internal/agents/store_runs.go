@@ -259,13 +259,13 @@ func (s *Store) transitionRun(ctx context.Context, workspaceID, id uuid.UUID, ne
 		return fmt.Errorf("append event: %w", err)
 	}
 
-	baseSQL := "UPDATE agent_runs SET status = '" + newStatus + "'"
+	baseSQL := "UPDATE agent_runs SET status = $4"
 	if modifySQL != nil {
 		baseSQL = modifySQL(baseSQL)
 	}
-	baseSQL += ", event_history = $3 WHERE id = $1 AND workspace_id = $2 AND status = '" + requiredStatus + "'"
+	baseSQL += ", event_history = $3 WHERE id = $1 AND workspace_id = $2 AND status = $5"
 
-	tag, err := s.pool.Exec(ctx, baseSQL, id, workspaceID, newHistory)
+	tag, err := s.pool.Exec(ctx, baseSQL, id, workspaceID, newHistory, newStatus, requiredStatus)
 	if err != nil {
 		return fmt.Errorf("transition run to %s: %w", newStatus, err)
 	}

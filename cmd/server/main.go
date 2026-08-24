@@ -39,17 +39,17 @@ import (
 	"github.com/redhat/chatplatform/internal/platform/provider"
 	"github.com/redhat/chatplatform/internal/platform/runtime"
 	"github.com/redhat/chatplatform/internal/platform/vault"
-	"github.com/redhat/chatplatform/pkg/aigateway/policy"
-	oaiproto "github.com/redhat/chatplatform/pkg/aigateway/protocol/openai"
-	gwRouter "github.com/redhat/chatplatform/pkg/aigateway/router"
-	gwRuntime "github.com/redhat/chatplatform/pkg/aigateway/runtime"
-	"github.com/redhat/chatplatform/pkg/aigateway/telemetry"
 	"github.com/redhat/chatplatform/internal/prompts"
 	appRebac "github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/internal/saved"
 	"github.com/redhat/chatplatform/internal/sharing"
 	"github.com/redhat/chatplatform/internal/uploads"
 	"github.com/redhat/chatplatform/internal/usage"
+	"github.com/redhat/chatplatform/pkg/aigateway/policy"
+	oaiproto "github.com/redhat/chatplatform/pkg/aigateway/protocol/openai"
+	gwRouter "github.com/redhat/chatplatform/pkg/aigateway/router"
+	gwRuntime "github.com/redhat/chatplatform/pkg/aigateway/runtime"
+	"github.com/redhat/chatplatform/pkg/aigateway/telemetry"
 	"github.com/redhat/chatplatform/pkg/api"
 	"github.com/redhat/chatplatform/pkg/models"
 )
@@ -117,6 +117,11 @@ func run(logger *slog.Logger) error {
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)
+	}
+
+	// Fail closed on insecure configuration in non-dev modes (TM-002).
+	if err := cfg.ValidateSecurity(); err != nil {
+		return fmt.Errorf("insecure configuration: %w", err)
 	}
 
 	// Log runtime mode and providers

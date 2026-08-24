@@ -95,9 +95,9 @@ func TestStore_StartRun_FromPending(t *testing.T) {
 		WithArgs(runID, wsID).
 		WillReturnRows(pgxmock.NewRows([]string{"event_history"}).AddRow(currentHistory))
 
-	// Expect UPDATE with status='pending' WHERE condition
-	mock.ExpectExec("UPDATE agent_runs SET status = 'running'").
-		WithArgs(runID, wsID, pgxmock.AnyArg()). // AnyArg for jsonb event
+	// Expect parameterized UPDATE: status/required-status are bound params ($4/$5).
+	mock.ExpectExec("UPDATE agent_runs SET status = \\$4").
+		WithArgs(runID, wsID, pgxmock.AnyArg(), "running", "pending"). // AnyArg for jsonb event
 		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 
 	err = store.StartRun(context.Background(), wsID, runID)
@@ -121,8 +121,8 @@ func TestStore_StartRun_InvalidTransition(t *testing.T) {
 		WillReturnRows(pgxmock.NewRows([]string{"event_history"}).AddRow(currentHistory))
 
 	// Run is already running/completed — no rows affected
-	mock.ExpectExec("UPDATE agent_runs SET status = 'running'").
-		WithArgs(runID, wsID, pgxmock.AnyArg()).
+	mock.ExpectExec("UPDATE agent_runs SET status = \\$4").
+		WithArgs(runID, wsID, pgxmock.AnyArg(), "running", "pending").
 		WillReturnResult(pgxmock.NewResult("UPDATE", 0))
 
 	err = store.StartRun(context.Background(), wsID, runID)

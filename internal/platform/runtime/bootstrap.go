@@ -12,13 +12,13 @@ import (
 
 // Runtime holds all bootstrapped services and runtime configuration
 type Runtime struct {
-	Mode           string
-	Health         HealthReport
-	Capabilities   Capabilities
-	DB             DBConnection
-	SessionStore   auth.SessionStoreInterface
-	AuthProvider   auth.Provider
-	AuthzChecker   rebac.Checker
+	Mode         string
+	Health       HealthReport
+	Capabilities Capabilities
+	DB           DBConnection
+	SessionStore auth.SessionStoreInterface
+	AuthProvider auth.Provider
+	AuthzChecker rebac.Checker
 }
 
 // DBConnection represents the Postgres connection
@@ -30,7 +30,7 @@ type DBConnection struct {
 func Bootstrap(ctx context.Context, cfg *config.Config) (*Runtime, error) {
 	// Validate mode
 	if !IsValidMode(cfg.Mode) {
-		return nil, fmt.Errorf("invalid mode %q: must be standard or scaled", cfg.Mode)
+		return nil, fmt.Errorf("invalid mode %q: must be dev, standard, or scaled", cfg.Mode)
 	}
 
 	rt := &Runtime{
