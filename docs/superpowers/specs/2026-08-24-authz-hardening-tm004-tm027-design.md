@@ -1,7 +1,7 @@
 # Authorization Hardening: Platform-Admin ReBAC + Step-Up + Pre-Handler Authz Enforcement (TM-004, TM-027)
 
 Created: 2026-08-24
-Status: Draft (revision 3 — addresses review rounds 1 and 2)
+Status: Draft (revision 5 — addresses review rounds 1–4)
 Author: Claude (Opus 4.8) with Brian 'redbeard' Harrington
 Scope: Threat-model remediation bucket 1 — authorization hardening
 
@@ -65,22 +65,27 @@ IdP-independent local break-glass login is explicitly out of scope.
 
 The group claim is only an input that seeds ReBAC; it is never the runtime gate.
 
-## Component B — `RequirePlatformAdmin` + `RequireAdmin(checker)` (resolves #5)
+## Component B — `RequirePlatformAdmin` as the single admin primitive (resolves #5; round-4 #3)
+
+The **registry `PlatformAdmin` policy is the sole route-level admin gate.** There
+is no `RequireAdmin` middleware factory — introducing one alongside the registry
+would create two sources of truth and two SpiceDB checks, and a stray legacy
+group-claim check could still deny a legitimately (directly) granted ReBAC admin
+whom the dispatcher allows (round-4 #3).
 
 - `authz.RequirePlatformAdmin(ctx, checker) error` — resolves the principal and
   calls `checker.Check(platform:system, administer, <subjectType>:<id>)`,
-  fail-closed on nil checker / error / deny.
-- `admin.RequireAdmin(checker rebac.Checker) func(http.Handler) http.Handler` — a
-  middleware **factory** (the current `AdminOnly` has no checker dependency and
-  cannot get one without a package global, which we reject). Migration enumerates
-  and updates every call site and its constructor:
-  - `internal/admin` (`AdminOnly` → `RequireAdmin`; handler already has a checker
-    or gains one via constructor),
-  - `internal/mcpctrl/handler.go` (3 inline checks, incl. removing `"admins"`),
-  - `internal/feedback/handler.go` (2 inline checks),
-  - any `usage`/`profile` admin routes that reference `AdminOnly`.
-  Each affected handler constructor gains a `rebac.Checker` parameter, wired from
-  `rt.AuthzChecker` in `cmd/server/main.go`. No package-global checker.
+  fail-closed on nil checker / error / deny. It is the **shared primitive** used by
+  the dispatcher for `PlatformAdmin` policies and by any genuinely non-HTTP callers.
+- **Remove** the per-route/inline admin gates now superseded by the registry:
+  - `admin.AdminOnly` middleware and all `r.With(AdminOnly)` usages
+    (`internal/admin`, `internal/usage` ~30 routes, `internal/admin/profile_handler.go`);
+  - the `r.With(adminOnly)` wiring for the (unmounted) chat admin route;
+  - the inline `platform-admins`/`"admins"` group checks in
+    `internal/mcpctrl/handler.go` (×3) and `internal/feedback/handler.go` (×2).
+  Those routes are declared `PlatformAdmin` in the registry instead; the checker is
+  wired once into the dispatcher from `rt.AuthzChecker` in `cmd/server/main.go`, so
+  handler constructors do **not** each need a checker. No package-global checker.
 
 ## Component C — Pre-handler route authorization policy (the security boundary; resolves #1, #2, #7, #8)
 
@@ -95,12 +100,14 @@ type Authz int
 const ( Public Authz = iota; Authenticated; PlatformAdmin; Permission; HandlerEnforced )
 
 type Policy struct {
-    Authz        Authz
-    Scopes       []string   // credential-constraint layer (PAT/gateway-key), ANDed
-    ResourceType string     // for Permission
-    Perm         string     // for Permission
-    IDParam      string     // chi URL param carrying the resource ID
-    StepUp       bool       // sensitive admin mutation (see Component E)
+    Authz           Authz
+    Scopes          []string // credential-constraint layer (PAT/gateway-key), ANDed
+    ResourceType    string   // for Permission
+    Perm            string   // for Permission
+    IDParam         string   // chi URL param carrying the resource ID
+    StepUp          bool     // sensitive admin mutation (see Component E)
+    AllowGatewayKey bool     // gk_ principals allowed (only /openai/v1); default false
+    ErrorStyle      string   // "default" | "openai" — how denials are rendered
 }
 ```
 
@@ -119,41 +126,79 @@ policy table (below) with a one-line justification and a test asserting it
 neither reads nor mutates another principal's data. Misusing `Authenticated` for a
 resource route is exactly the TM-027 failure, so the table + tests gate it.
 
-### Registry + enforcement (resolves round-2 #2)
+### Production middleware topology (resolves round-3 #1, #2, #6; round-2 #2)
 
-The security boundary is an **outer dispatcher**, not a route-mounted middleware —
-because a route registered through raw `r.Get`/`r.Post` (bypassing the registrar)
-would also bypass any registrar-mounted middleware. The dispatcher cannot be
-bypassed by how a route is registered:
+The whole-server handler is a single explicit chain. Authorization is **not** a
+route-mounted middleware (raw `r.Get` would bypass it) and **not** a naked outer
+wrapper (that would skip infra middleware and run before authentication). It is a
+dispatcher sandwiched so that infrastructure wraps every outcome, matching precedes
+policy, and authentication precedes policy evaluation:
 
-- Route registration goes through a wrapper that records `(method, pattern) →
-  Policy` in a per-router **registry**. This is the *only* place policy is
-  declared; it does **not** rely on mounting per-route middleware for enforcement.
-- The fully-built `*chi.Mux` is wrapped by an `authzDispatcher(mux, registry,
-  checker)` `http.Handler` that, per request: builds a fresh `chi.Context`, calls
-  `mux.Match(rctx, method, path)` to resolve the matched **route pattern without
-  executing the handler**, looks up the pattern in the registry, evaluates the
-  policy, and only on success delegates to `mux.ServeHTTP`. A matched route with
-  **no registry entry → 403, logged (default-deny)** — including routes added via
-  raw `r.Get`. An unmatched path passes through to the mux (which 404s).
-- Policy evaluation:
-  - `Public` → allow.
-  - `Authenticated` → require a non-nil principal (authn already done).
-  - `PlatformAdmin` → `RequirePlatformAdmin` + the Component E session-principal
-    restriction.
-  - `Permission` → `checker.Check(ResourceType, URLParam(IDParam), Perm,
-    principal)`; deny convention matches the handler's existing 404/403.
-  - `Scopes` (if set) → enforced for scope-limited credentials (PAT/gk).
-  - `HandlerEnforced` → allowed past the dispatcher **but** the handler MUST
-    perform the check (only where the decision needs the request body or multiple
-    resources). Every `HandlerEnforced` route is listed in the table and covered
-    by a handler-level authorization test.
-- Rollout toggle `CHATPLATFORM_AUTHZ_GATE=enforce|log` (default `log` for one
-  release): `log` mode logs a missing/failed policy but allows it, surfacing gaps
-  in staging before enforcement.
-- **Bypass test (resolves round-2 #2):** a runtime test registers a route via raw
-  `r.Get` with no policy and asserts the dispatcher returns 403 in `enforce` mode
-  and that the handler body never ran (side-effect flag unset).
+```
+serverHandler =
+  infraChain(                       // RequestID, trustedRealIP, Logger, Recoverer,
+                                    // securityHeaders, CORS, rate-limit, otel
+    enforcingDispatcher(            // match → policy → conditional auth → authorize
+      mux))                         // the routed handlers (no auth/authz middleware
+                                    //   inside the groups anymore)
+```
+
+- **Infra first (resolves round-3 #2):** the infra middleware is applied *around*
+  the dispatcher, so an authorization denial the dispatcher emits still gets a
+  request ID, security headers, CORS handling, logging, telemetry, and panic
+  recovery. Infra middleware is removed from the mux itself and lives only here.
+- **enforcingDispatcher** per request:
+  1. **Match into a private context** `matchCtx := chi.NewRouteContext();
+     if !mux.Match(matchCtx, method, path)` → `mux.ServeHTTP(w, r)` so chi returns
+     the correct 404 / 405; CORS preflight is handled by infra CORS before this.
+     `matchCtx` is used **only** for policy lookup and reading URL params
+     (`matchCtx.URLParam(IDParam)`); it is **never** attached to the dispatched
+     request — chi reuses a pre-existing `RouteCtxKey` and would otherwise
+     double-populate/duplicate params (`mux.go` ServeHTTP checks for it). This
+     resolves round-4 #2.
+  2. `policy := registry.Lookup(method, matchCtx.RoutePattern())`.
+     **No registry entry → unregistered-route handling (toggle below).**
+  3. `Public` → dispatch (step 6). Otherwise:
+  4. **Authenticate then authorize (resolves round-3 #1):** invoke the *existing*
+     `auth.Middleware` around an authorization continuation, so the principal is
+     populated *before* policy evaluation. The duplicate `r.Use(authMiddleware)` on
+     the protected groups is **removed** (auth happens here, once).
+  5. The continuation evaluates the policy using the principal (from the auth'd
+     request) and the **matched param map from `matchCtx`** (not `chi.URLParam` on
+     the request). **Every registered policy always fails closed** on deny /
+     authz-error, in both toggle modes (round-4 #1):
+     - `Authenticated` → non-nil principal.
+     - `PlatformAdmin` → `RequirePlatformAdmin` + Component E session-principal rule.
+     - `Permission` → `checker.Check(ResourceType, matchCtx.URLParam(IDParam), Perm, principal)`.
+     - `Scopes` (if set) → enforced for scope-limited creds (PAT/gk).
+     - `Policy.AllowGatewayKey` **false by default**; a gateway-key principal on a
+       route without it is rejected — replaces `RejectGatewayKey`. Only `/openai/v1`
+       sets it true.
+     - `HandlerEnforced` → pass; handler performs the check (body/multi-resource
+       cases only); listed in the table + tested.
+     On deny → render in the route's **`Policy.ErrorStyle`** (`default` JSON via
+     `api.WriteError`, or `openai` for `/openai/v1`) so the OpenAI error contract
+     holds even for auth/authz denials (resolves round-3 #1); `/openai/v1` keeps
+     its response-rewriter for handler output.
+  6. On allow → `mux.ServeHTTP(w, rAuthed)` where `rAuthed` carries the principal
+     but **no** `RouteCtxKey`, so chi allocates and populates its own routing
+     context exactly as a normal request would (round-4 #2). Policy evaluation
+     never depends on the dispatch context. Nested mounts, wildcards, `HEAD`, and
+     405 are handled by chi's own matcher and covered by tests (round-3 #6).
+- **Unregistered-route toggle** `CHATPLATFORM_AUTHZ_UNREGISTERED_ROUTE=deny|log`
+  (default `log` for one release) applies **only to the missing-registry-entry
+  case**, never to real policy denials (resolves round-4 #1): `log` → log the
+  omission and delegate; `deny` → 403. Registered-policy authentication, ReBAC,
+  scope, gateway-key, and step-up denials **always** fail closed regardless of this
+  setting.
+- **Tests:** (a) a real session through the *complete* production stack reaches an
+  allowed handler; (b) a dispatcher-generated 403 still carries request ID +
+  security headers (round-3 #2); (c) a raw-`r.Get` route with no policy → 403 in
+  `deny` mode, handler never ran (round-2 #2); (d) an `/openai/v1` denial is
+  OpenAI-formatted; (e) nested-mount / wildcard / `HEAD` / 405 resolve correctly;
+  (f) **a non-admin on a `PlatformAdmin` route is denied even in `log` mode**
+  (round-4 #1); (g) handler-observed route pattern + repeated/nested URL params
+  equal normal chi dispatch (round-4 #2).
 
 ### Response-writer wrapper → diagnostic only (resolves #8)
 
@@ -184,10 +229,18 @@ authorized response.
 Sensitive admin mutations (`StepUp: true`) are permitted **only for
 session-authenticated human users**. A principal that holds `platform#administer`
 but authenticated via OIDC bearer, PAT, or is a service account is **denied**
-(`403 STEP_UP_UNSUPPORTED`), not told to step up indefinitely. "Sensitive" =
-provider create/update/delete (credential-bearing), user status changes, platform
-config changes, gateway-key minting, guardrail/budget admin. Read-only admin lists
-are `PlatformAdmin` without `StepUp`.
+(`403 STEP_UP_UNSUPPORTED`), not told to step up indefinitely.
+
+"Sensitive" is defined **exactly by the route policy table below** (which is the
+authoritative, mechanically-checked source — resolves round-3 #5). The criterion
+the table applies: step-up is required for **credential/secret handling,
+irreversible actions, SSRF/endpoint-boundary changes, credential minting, or
+pricing changes**. Deliberately *not* sensitive (reversible operational actions,
+`PlatformAdmin` without step-up): user suspend/activate, provider enable/disable
+and model refresh, guardrail and budget administration, gateway-key revocation,
+moderation resolution, and admin profile edits. Read-only admin endpoints are
+`PlatformAdmin` without step-up. Where the earlier prose and the table disagreed,
+**the table wins**.
 
 ### Session/context plumbing (#3, #6)
 
@@ -202,18 +255,52 @@ are `PlatformAdmin` without `StepUp`.
   type StepUpSession struct { ID, UserSub, Acr string; AuthTime time.Time }
   ```
 
-- `SessionStoreInterface` gains an explicit **atomic** update (today it exposes
-  only Create/Get/Delete): `RefreshAuth(ctx, id string, authTime time.Time, acr
-  string, expectedSub string) error`. It updates `AuthTime`/`Acr` **only if** the
-  stored session still exists and its `UserSub == expectedSub`, and it does so
-  under the store lock (memory) / a single `UPDATE ... WHERE id=$ AND user_sub=$`
-  (postgres). This is what makes the callback's consume-and-update atomic.
+- Step-up completion (consume state **and** refresh session) is a **single atomic
+  store operation**, resolving the storage/atomicity gaps (round-3 #3, #4):
+
+  ```go
+  // StepUpStore backs the pending step-up state; Postgres in scaled mode, memory in dev.
+  type StepUpStore interface {
+      // Begin persists a single-use state record bound to sessionID + expectedSub.
+      Begin(ctx, state, sessionID, expectedSub, returnTo string, ttl time.Duration) error
+      // Complete atomically consumes the state and refreshes the session's auth
+      // freshness iff the fresh identity matches. Returns returnTo on success.
+      Complete(ctx, state, freshSub string, authTime time.Time, acr string) (returnTo string, err error)
+  }
+  ```
+
+  **Postgres** `Complete` runs in **one transaction**:
+  1. `DELETE FROM step_up_states WHERE state=$1 AND expires_at > now()
+     RETURNING session_id, expected_sub, return_to` — atomic single-use consume
+     (concurrent callbacks can't both get a row); no row → error (invalid/expired/
+     replayed).
+  2. reject if `expected_sub != freshSub` (rolls back → state not consumed).
+  3. **Read-modify-write** the session so JSON stays byte-compatible with the
+     app's own serializer (resolves round-4 #5 — avoids hand-built JSON via
+     `jsonb_set`): `SELECT data FROM sessions WHERE id=$sessionID AND expires_at >
+     now() FOR UPDATE`; `json.Unmarshal` into `SessionData`; reject if
+     `data.UserSub != freshSub`; set `AuthTime`/`Acr`; `json.Marshal`; `UPDATE
+     sessions SET data=$json WHERE id=$sessionID`. Zero rows selected → error.
+     (`UserSub` lives inside the `data` JSONB — the table is
+     `id/data/created_at/expires_at`, no `user_sub` column, round-3 #3.)
+  4. commit → return `return_to`.
+
+  Because consume + refresh share one transaction, either both apply or neither
+  does (resolves round-3 #4); on any failure the state is **not** consumed and no
+  freshness change occurs. **Memory** store does the same steps under its mutex.
+  A new migration adds `step_up_states(state PK, session_id, expected_sub,
+  return_to, expires_at, created_at)` with an `expires_at` index. A test
+  round-trips a refreshed session back through `json.Unmarshal` to confirm
+  `AuthTime` (RFC3339Nano / timezone) survives (round-4 #5).
+
+  `SessionStoreInterface` is unchanged for the general path; `StepUpStore` is a
+  separate, small interface so `SessionData`/the OAuth token are never exposed.
 
 ### Flow (#3) with identity binding (resolves round-2 #1)
 
 - **Initiation endpoint** `GET /api/v1/auth/step-up` (session-authenticated):
-  generates OAuth `state`, stores a server-side state record **bound to both the
-  session id and the expected subject** (`UserSub`) with a short TTL and a
+  generates OAuth `state`, calls `StepUpStore.Begin(state, sessionID, UserSub,
+  return_to, ttl)` — record **bound to session id + expected subject**, with a
   **validated same-origin `return_to`** (path-only; reject absolute/off-origin —
   open-redirect protection), and returns the Keycloak authorization URL built with
   `oidc.MaxAge(0)` + `prompt=login`. Middleware never fabricates an AuthCodeURL.
@@ -221,19 +308,16 @@ are `PlatformAdmin` without `StepUp`.
   `401 STEP_UP_REQUIRED` with `{ "step_up_url": ".../auth/step-up?return_to=..." }`
   when `now - AuthTime > maxAge` (default 5 min, `CHATPLATFORM_ADMIN_STEPUP_MAX_AGE`)
   or `AuthTime` is zero (fail-closed).
-- **Callback** distinguishes step-up from login via the state record
-  (`kind=stepup|login`). For step-up it enforces **all** of (round-2 #1):
-  1. the state record exists, is unexpired, and is consumed **single-use**;
-  2. the session named by the record still exists and is session-authenticated;
-  3. the **fresh ID token's `sub` equals the record's bound subject and the
-     session's `UserSub`** — a mismatch → reject, session unchanged (prevents
-     re-authenticating as a different, non-admin identity to refresh an admin
-     session's `AuthTime`);
-  4. `auth_time` is recent and **not unreasonably in the future** (small skew
-     allowance);
-  5. the update is applied via `RefreshAuth(id, authTime, acr, expectedSub)` so
-     the identity check and the write are **atomic** (no new session is minted);
-  then redirects to the validated `return_to`.
+- **Callback** distinguishes step-up from login by looking the incoming `state` up
+  as a step-up record (vs the login state cookie). For step-up it verifies the
+  fresh ID token, then requires `auth_time` recent and **not unreasonably in the
+  future** (small skew allowance), and calls `StepUpStore.Complete(state,
+  freshSub, authTime, acr)`, which (per Component E's store section) **atomically**:
+  consumes the single-use state, rejects unless `expected_sub == freshSub ==
+  session.UserSub`, and refreshes the session's `AuthTime`/`Acr` — all in one
+  transaction, so a different or non-admin identity cannot refresh an admin
+  session (round-2 #1). On success it redirects to the validated `return_to`; on
+  any failure the state is not consumed and the session is unchanged.
 - Test: "a different user completes step-up → denied, original session unchanged."
 
 ## Route policy table (resolves round-2 #5)
@@ -258,19 +342,44 @@ SSRF/endpoint boundary, or credential minting. All are `PlatformAdmin`.
 | POST | /api/v1/admin/users/{id}/suspend | no | any admin |
 | POST | /api/v1/admin/users/{id}/activate | no | any admin |
 | DELETE | /api/v1/admin/users/{id} | yes (irreversible) | session |
+| PUT | /api/v1/admin/users/{userId}/profile | no | any admin |
 | GET | /api/v1/admin/audit | no | any admin |
 | GET | /api/v1/admin/system/{key} | no | any admin |
 | PUT | /api/v1/admin/system/{key} | yes | session |
-| GET | /api/v1/admin/usage/* , /admin/budgets* (reads) | no | any admin |
-| PUT/POST/DELETE | /api/v1/admin/budgets* (writes) | no (audited; see TM-028) | any admin |
+| GET | /api/v1/admin/usage/by-user\|by-workspace\|by-cost-center\|by-model\|by-time | no | any admin |
+| GET | /api/v1/admin/usage/export | no | any admin |
+| GET | /api/v1/admin/budgets | no | any admin |
+| PUT | /api/v1/admin/budgets/{userId} | no (audited; see TM-028) | any admin |
+| POST | /api/v1/admin/budgets/{userId}/override | no | any admin |
+| GET | /api/v1/admin/budgets/{userId}/overrides | no | any admin |
+| GET | /api/v1/admin/budgets/scoped | no | any admin |
+| PUT | /api/v1/admin/budgets/scoped | no (audited; see TM-028) | any admin |
+| DELETE | /api/v1/admin/budgets/scoped/{budgetId} | no | any admin |
+| GET | /api/v1/admin/budgets/scoped/{scopeType}/{scopeId}/spend | no | any admin |
 | POST | /api/v1/admin/gateway-keys | yes (mints credential) | session |
 | GET | /api/v1/admin/gateway-keys | no | any admin |
 | DELETE | /api/v1/admin/gateway-keys/{keyId} | no (revoke = safety-increasing) | any admin |
-| POST/PUT/DELETE | /api/v1/admin/guardrails* | no | any admin |
+| POST | /api/v1/admin/guardrails | no | any admin |
+| GET | /api/v1/admin/guardrails | no | any admin |
+| PUT | /api/v1/admin/guardrails/{guardrailId} | no | any admin |
+| DELETE | /api/v1/admin/guardrails/{guardrailId} | no | any admin |
 | GET | /api/v1/admin/moderation | no | any admin |
 | PATCH | /api/v1/admin/moderation/{id} | no | any admin |
 | GET | /api/v1/mcp/config/allowed-hosts | no | any admin |
 | PUT | /api/v1/mcp/config/allowed-hosts | yes (SSRF boundary) | session |
+
+The table is **authoritative and mechanically verified** (resolves round-3 #5):
+Component D's manifest test asserts that the set of `PlatformAdmin` routes found by
+walking the real router equals the set of rows here (method+path), so a new admin
+route or a drifted step-up flag fails CI. Note `/admin/moderation*` is currently
+protected by inline group-claim checks (no `AdminOnly` middleware) — migrating it
+into the registry is part of Component B's consolidation.
+
+`GET /api/v1/admin/messages/deleted` has a registration method
+(`RegisterAdminMessageRoutes`) but is **not mounted** in `cmd/server/main.go`, so
+it is deliberately **excluded** from this table (round-4 #4). Mounting it is a
+product decision out of scope here; if it is later mounted it must be added as
+`PlatformAdmin`, no step-up.
 
 Non-admin, resource-scoped routes are **not** in the step-up scope and use
 `Permission`/`HandlerEnforced`, not `PlatformAdmin`: `/mcp/servers*` (workspace/
@@ -297,6 +406,18 @@ enumerated in the manifest with their `Permission` policy or listed as
   TTL-expiry; off-origin `return_to` rejected; **different-user completes
   step-up → denied, original session's `AuthTime`/identity unchanged** (round-2
   #1); future `auth_time` rejected.
+- Middleware topology (round-3 #1, #2): a real session through the **complete
+  production stack** reaches an allowed handler; a dispatcher 403 still carries a
+  request ID + security headers; an `/openai/v1` auth/authz denial is
+  OpenAI-formatted; a gateway-key principal is rejected on a non-`/openai/v1`
+  route.
+- Step-up store (round-3 #3, #4): `Complete` on the postgres store updates via
+  `data->>'UserSub'` and requires `RowsAffected==1`; concurrent `Complete` on the
+  same state → exactly one succeeds; refresh-failure leaves state unconsumed.
+- Routing edge cases (round-3 #6): nested mount, wildcard, `HEAD`, and
+  method-not-allowed resolve to the correct policy / 404 / 405.
+- Manifest completeness (round-3 #5): the walked `PlatformAdmin` route set equals
+  the policy table; adding an unlisted admin route fails.
 
 ## Rollout, risks, migration
 
@@ -323,7 +444,7 @@ enumerated in the manifest with their `Permission` policy or listed as
 
 | # | Finding | Resolution |
 |---|---|---|
-| 1 | Writer gate acts after mutation | Enforcement moved **pre-handler** via the outer dispatcher; writer wrapper is diagnostic-only (Component C). |
+| 1 | Writer gate acts after mutation | Enforcement moved **pre-handler** via the dispatcher; writer wrapper is diagnostic-only (Component C). |
 | 2 | `RequireScope` is a no-op for session/OIDC | `Scopes` is a separate credential-constraint axis; it never satisfies the `Authz` axis (Component C). |
 | 3 | Step-up flow incomplete | Full flow: initiation endpoint with correlated single-use TTL state, validated same-origin `return_to`, callback distinguishes login/step-up and updates the session; session data plumbed to context (Component E). |
 | 4 | Admin principals vs step-up | Sensitive mutations restricted to session-authenticated humans; other principals get `403 STEP_UP_UNSUPPORTED` (Component E). |
@@ -336,9 +457,30 @@ enumerated in the manifest with their `Permission` policy or listed as
 
 | # | Finding | Resolution |
 |---|---|---|
-| 1 | Step-up doesn't bind new identity to session | Callback requires fresh `sub` == state-bound subject == session `UserSub`, session still exists + session-auth, `auth_time` recent & not-future, and consumes state atomically with the `RefreshAuth` update; different-user test added (Component E). |
-| 2 | Omission backstop bypassable via raw `r.Get` | Enforcement is an **outer dispatcher** wrapping the mux (matches route → policy lookup → authorize → delegate), so registration style can't bypass it; runtime bypass test added (Component C). |
+| 1 | Step-up doesn't bind new identity to session | Callback requires fresh `sub` == state-bound subject == session `UserSub`, session still session-auth, `auth_time` recent & not-future, consumed atomically with the session refresh in `StepUpStore.Complete`; different-user test added (Component E). |
+| 2 | Omission backstop bypassable via raw `r.Get` | Enforcement is a dispatcher between infra and the mux (match → policy → auth → authorize → delegate), so registration style can't bypass it; runtime bypass test added (Component C). |
 | 3 | "Provenance-tagged" tuples unsupported | Dedicated `bootstrap_admin` relation reconciled in isolation; `admin` grants untouched (Component A). |
 | 4 | `Authenticated` escape hatch | Narrow semantics (own-principal / non-sensitive-global only); every such route in the table + a test proving no cross-principal access (Component C). |
 | 5 | Sensitive-admin coverage ambiguous | Explicit route-by-route policy table (method/path/step-up/auth) for all admin + platform-global MCP routes. |
-| 6 | Full mutable `SessionData` in context | Immutable `StepUpSession{ID,UserSub,AuthTime,Acr}` value in context; new atomic `SessionStoreInterface.RefreshAuth(...)` (Component E). |
+| 6 | Full mutable `SessionData` in context | Immutable `StepUpSession{ID,UserSub,AuthTime,Acr}` value in context; step-up completion via the separate `StepUpStore` so the OAuth token is never exposed (Component E). |
+
+### Round 3
+
+| # | Finding | Resolution |
+|---|---|---|
+| 1 | Dispatcher runs before authentication; must preserve OpenAI rewriter | Explicit topology `infra → match/policy → conditional auth → authorize → handler`; the existing `auth.Middleware` runs inside the dispatcher before policy eval and the duplicate group auth middleware is removed; denials render in `Policy.ErrorStyle` (openai for `/openai/v1`); gateway-key restriction becomes `Policy.AllowGatewayKey`; real-stack integration test (Component C). |
+| 2 | Outer wrapper skips infra middleware on denials | Infra middleware wraps the dispatcher, so denials still get request ID / security headers / CORS / logging / telemetry / recovery; test asserts a 403 carries them (Component C). |
+| 3 | Session update references a nonexistent `user_sub` column | The sessions table is `id/data/created_at/expires_at` (no such column); step-up refresh is a read-modify-write of the `data` JSONB (`SELECT ... FOR UPDATE`, unmarshal, check `UserSub`, marshal, update) inside the tx (Component E). |
+| 4 | State consume + session refresh not jointly atomic | Single `StepUpStore.Complete` runs consume (`DELETE ... RETURNING`) + refresh in **one transaction**; either both apply or neither; new `step_up_states` table (Component E). |
+| 5 | Route table incomplete / contradicts definition | Table completed (adds profile, budgets/scoped, guardrails, usage reads); "sensitive" prose reconciled to the table; table declared authoritative + checked against `chi.Walk` (Component E, table, Component D). |
+| 6 | Match-context propagation unspecified | Dispatcher uses a private match context for policy lookup + URL params and lets `mux.ServeHTTP` build its own routing context for dispatch (see round-4 #2); nested-mount / wildcard / `HEAD` / 405 covered by tests (Component C). |
+
+### Round 4
+
+| # | Finding | Resolution |
+|---|---|---|
+| 1 | `log` mode bypasses real denials | Toggle renamed `CHATPLATFORM_AUTHZ_UNREGISTERED_ROUTE=deny|log` and scoped **only** to the missing-registry-entry case; all registered-policy denials (auth, ReBAC, scope, gateway-key, step-up) always fail closed; test: non-admin denied in `log` mode (Component C). |
+| 2 | Reusing matched chi context for dispatch is unsafe | Two contexts: a private `matchCtx` for policy lookup + URL params (never attached to the dispatched request), and the authenticated request without `RouteCtxKey` so `mux.ServeHTTP` builds its own; test asserts handler-observed pattern/params equal normal dispatch (Component C). |
+| 3 | `RequireAdmin` vs registry = two sources of truth | Registry `PlatformAdmin` is the **sole** route-level admin gate; `AdminOnly`/inline group checks removed from registered routes; only `RequirePlatformAdmin` remains as the shared primitive; no `RequireAdmin` middleware (Component B). |
+| 4 | Table lists an unmounted route | `/admin/messages/deleted` is not mounted in `main.go`; excluded from the authoritative table with a note (Component table). |
+| 5 | JSON time round-trip fragility | Session refresh is a read-modify-write via `json.Unmarshal`/`Marshal` (not hand-built `jsonb_set`); a test round-trips `AuthTime` (RFC3339Nano/timezone) (Component E). |
