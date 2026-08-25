@@ -321,3 +321,25 @@ func TestRuntimeMode_Dev(t *testing.T) {
 	assert.Equal(t, "spicedb", cfg.Providers.Authz)
 	assert.NoError(t, cfg.ValidateSecurity())
 }
+
+func TestBootstrapAdmins(t *testing.T) {
+	t.Run("parses comma-separated UUIDs", func(t *testing.T) {
+		os.Clearenv()
+		os.Setenv("CHATPLATFORM_BOOTSTRAP_ADMINS", "11111111-1111-1111-1111-111111111111, 22222222-2222-2222-2222-222222222222")
+		defer os.Unsetenv("CHATPLATFORM_BOOTSTRAP_ADMINS")
+
+		cfg, err := Load()
+		require.NoError(t, err)
+		assert.Equal(t, []string{
+			"11111111-1111-1111-1111-111111111111",
+			"22222222-2222-2222-2222-222222222222",
+		}, cfg.BootstrapAdmins)
+	})
+
+	t.Run("defaults to empty", func(t *testing.T) {
+		os.Clearenv()
+		cfg, err := Load()
+		require.NoError(t, err)
+		assert.Empty(t, cfg.BootstrapAdmins)
+	})
+}

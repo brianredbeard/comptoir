@@ -51,6 +51,7 @@ type Config struct {
 	WorkspaceEnforcementMode string   // log, warn, or enforce (default: log)
 	ToolEnforcementMode      string   // log, warn, or enforce (default: log)
 	KnownTools               []string // tool function names with SpiceDB identity (seeded at bootstrap)
+	BootstrapAdmins          []string // user UUIDs granted platform:system#bootstrap_admin (CHATPLATFORM_BOOTSTRAP_ADMINS) — TM-004 break-glass
 }
 
 // ProvidersConfig defines runtime provider selections
@@ -197,6 +198,7 @@ func Load() (*Config, error) {
 		WorkspaceEnforcementMode: getEnvOrDefault("CHATPLATFORM_WORKSPACE_ENFORCEMENT", "enforce"),
 		ToolEnforcementMode:      getEnvOrDefault("CHATPLATFORM_TOOL_ENFORCEMENT", "enforce"),
 		KnownTools:               parseCommaSeparated(os.Getenv("CHATPLATFORM_KNOWN_TOOLS")),
+		BootstrapAdmins:          parseCommaSeparated(os.Getenv("CHATPLATFORM_BOOTSTRAP_ADMINS")),
 	}
 
 	// Validate enforcement modes

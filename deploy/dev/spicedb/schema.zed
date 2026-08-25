@@ -150,3 +150,9 @@ definition tool {
     permission manage = admin
     permission use = manage + user_access
 }
+
+definition platform {
+    relation admin: user | service_account | team#member  // group/workflow-managed
+    relation bootstrap_admin: user                          // config-managed only
+    permission administer = admin + bootstrap_admin
+}
