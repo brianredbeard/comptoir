@@ -320,11 +320,11 @@ func run(logger *slog.Logger) error {
 		defer auditLogger.Close()
 
 		// Set up provider registry
-		providerRegistry = llm.NewRegistry(rt.DB.Pool.Pool, vaultClient)
+		providerRegistry = llm.NewRegistry(rt.DB.Pool.Pool, vaultClient, cfg.Mode, cfg.ProviderAllowedHosts)
 	}
 
 	if providerRegistry == nil {
-		providerRegistry = llm.NewRegistry(nil, nil)
+		providerRegistry = llm.NewRegistry(nil, nil, cfg.Mode, cfg.ProviderAllowedHosts)
 	}
 
 	// Gateway key (gk_) auth — enabled only when an HMAC secret is configured and
