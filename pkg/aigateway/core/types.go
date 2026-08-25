@@ -89,24 +89,24 @@ type ScopeResult struct {
 
 // UsageEvent contains token usage data for recording.
 type UsageEvent struct {
-	UserID              uuid.UUID  // user or service account ID
-	WorkspaceID         *uuid.UUID // workspace ID (nil for stateless completions)
-	ProviderName        string     // provider name (e.g., "gemini", "ramalama") — legacy field
-	ModelID             string     // model ID as seen by the provider — legacy field
-	ProviderOfferingID  *uuid.UUID // provider_models.id (specific model offering) — nil for passthrough
-	ModelFamilyID       *uuid.UUID // model_families.id (model family) — nil for passthrough
-	ConversationID      uuid.UUID  // conversation ID (uuid.Nil for stateless)
-	MessageID           uuid.UUID  // message ID (uuid.Nil for stateless)
-	InputTokens         int        // prompt tokens
-	OutputTokens        int        // completion tokens
+	UserID             uuid.UUID  // user or service account ID
+	WorkspaceID        *uuid.UUID // workspace ID (nil for stateless completions)
+	ProviderName       string     // provider name (e.g., "gemini", "ramalama") — legacy field
+	ModelID            string     // model ID as seen by the provider — legacy field
+	ProviderOfferingID *uuid.UUID // provider_models.id (specific model offering) — nil for passthrough
+	ModelFamilyID      *uuid.UUID // model_families.id (model family) — nil for passthrough
+	ConversationID     uuid.UUID  // conversation ID (uuid.Nil for stateless)
+	MessageID          uuid.UUID  // message ID (uuid.Nil for stateless)
+	InputTokens        int        // prompt tokens
+	OutputTokens       int        // completion tokens
 	// Phase 8B: routing metadata (informational, persisted in route_metadata JSONB for user principals)
-	DeploymentID        string     // deployment UUID that served the request
-	FallbackUsed        bool       // whether fallback was used
-	RetryCount          int        // total non-skipped attempts - 1
-	Degraded            bool       // whether the serving deployment was in a degraded health state
+	DeploymentID string // deployment UUID that served the request
+	FallbackUsed bool   // whether fallback was used
+	RetryCount   int    // total non-skipped attempts - 1
+	Degraded     bool   // whether the serving deployment was in a degraded health state
 	// Phase 8: budget and chargeback (Task 3, Task 5)
-	IntegrationKeyID    *uuid.UUID // integration key ID (nil if not bound to a key) — from GatewayContext
-	ChargebackTags      []string   // supplemental cost attribution tags from X-Chargeback-Tags header — from GatewayContext
+	IntegrationKeyID *uuid.UUID // integration key ID (nil if not bound to a key) — from GatewayContext
+	ChargebackTags   []string   // supplemental cost attribution tags from X-Chargeback-Tags header — from GatewayContext
 }
 
 // ModelInfo represents a model in the catalog.
@@ -135,23 +135,23 @@ type Deployment struct {
 // After alias resolution, every request carries this typed identity.
 // Downstream consumers (router, policy, usage) read from these fields instead of parsing raw strings.
 type ResolvedModel struct {
-	RawInput          string     // original client model string (e.g., "gpt-4o", "openai/gpt-4o")
-	OfferingID        *uuid.UUID // provider_models.id (nil for passthrough)
-	FamilyID          *uuid.UUID // model_families.id (nil for passthrough)
-	ProviderName      string     // resolved provider name (e.g., "openai")
-	UpstreamModelID   string     // resolved upstream model ID (e.g., "gpt-4o", "models/gemini-2.5-flash")
-	CompatibilityAlias string    // alias for protocol-compatible responses
-	IsPassthrough     bool       // true when no catalog match found (passthrough mode)
+	RawInput           string     // original client model string (e.g., "gpt-4o", "openai/gpt-4o")
+	OfferingID         *uuid.UUID // provider_models.id (nil for passthrough)
+	FamilyID           *uuid.UUID // model_families.id (nil for passthrough)
+	ProviderName       string     // resolved provider name (e.g., "openai")
+	UpstreamModelID    string     // resolved upstream model ID (e.g., "gpt-4o", "models/gemini-2.5-flash")
+	CompatibilityAlias string     // alias for protocol-compatible responses
+	IsPassthrough      bool       // true when no catalog match found (passthrough mode)
 }
 
 // RouteRequest carries routing context through the Router interface.
 // Includes identity fields so routers can delegate authorization filtering.
 type RouteRequest struct {
-	Principal   Principal       // authenticated principal
-	WorkspaceID *uuid.UUID      // workspace context (nil for stateless)
-	Model       string          // logical model in provider/model format (deprecated, use Resolved)
-	Resolved    *ResolvedModel  // resolved catalog identity (nil for legacy/test paths)
-	Gateway     GatewayContext  // gateway execution context (endpoint, mode, key binding)
+	Principal   Principal      // authenticated principal
+	WorkspaceID *uuid.UUID     // workspace context (nil for stateless)
+	Model       string         // logical model in provider/model format (deprecated, use Resolved)
+	Resolved    *ResolvedModel // resolved catalog identity (nil for legacy/test paths)
+	Gateway     GatewayContext // gateway execution context (endpoint, mode, key binding)
 }
 
 // ProviderName returns the provider name from the resolved model if available,
@@ -226,15 +226,15 @@ type RouteAttempt struct {
 // Self-contained in core — no references to runtime.RoutePlan or runtime.RouteDecision.
 // Fields match the 8B telemetry plan's contract exactly.
 type RouteOutcome struct {
-	PrimaryDeploymentID string        // intended first-choice deployment
-	ActualDeploymentID  string        // deployment that actually served the request
-	ProviderName        string        // provider that served the request
-	ResolvedModel       string        // model ID as provider sees it
-	FallbackUsed        bool          // true if actual != primary
-	RetryCount          int           // number of retry attempts (0 = first attempt succeeded)
-	Degraded            bool          // true if serving deployment is in degraded health state
-	FinalStatus         string        // "success", "fallback", "error"
-	TotalLatency        time.Duration // total routing + execution time
+	PrimaryDeploymentID string         // intended first-choice deployment
+	ActualDeploymentID  string         // deployment that actually served the request
+	ProviderName        string         // provider that served the request
+	ResolvedModel       string         // model ID as provider sees it
+	FallbackUsed        bool           // true if actual != primary
+	RetryCount          int            // number of retry attempts (0 = first attempt succeeded)
+	Degraded            bool           // true if serving deployment is in degraded health state
+	FinalStatus         string         // "success", "fallback", "error"
+	TotalLatency        time.Duration  // total routing + execution time
 	Attempts            []RouteAttempt // ordered list of all attempts (including skips)
 }
 

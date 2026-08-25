@@ -25,7 +25,7 @@ var ErrResponseUnauthorized = errors.New("response unauthorized: belongs to diff
 // Includes ownership metadata for isolation.
 type StoredResponse struct {
 	ID                string              `json:"id"`
-	PrincipalID       string              `json:"principal_id"`        // Owner principal ID (user or service account)
+	PrincipalID       string              `json:"principal_id"`           // Owner principal ID (user or service account)
 	WorkspaceID       string              `json:"workspace_id,omitempty"` // Workspace context (empty for stateless)
 	Model             string              `json:"model"`
 	CreatedAt         int64               `json:"created_at"`

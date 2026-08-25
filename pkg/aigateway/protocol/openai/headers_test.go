@@ -84,9 +84,9 @@ func TestSetGatewayHeaders_NilOutcome(t *testing.T) {
 func TestSetGatewayHeaders_FeatureFlagDisabled(t *testing.T) {
 	rec := httptest.NewRecorder()
 	outcome := &core.RouteOutcome{
-		ProviderName: "gemini",
+		ProviderName:       "gemini",
 		ActualDeploymentID: "deploy-123",
-		ResolvedModel: "models/gemini-2.5-flash",
+		ResolvedModel:      "models/gemini-2.5-flash",
 	}
 
 	SetGatewayHeaders(rec, outcome, false)

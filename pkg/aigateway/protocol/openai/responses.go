@@ -12,26 +12,26 @@ import (
 
 // ResponseRequest represents a request to the /openai/v1/responses endpoint.
 type ResponseRequest struct {
-	Model            string     `json:"model"`
-	Input            any        `json:"input"` // string or []InputItem
-	Instructions     string     `json:"instructions,omitempty"`
-	MaxOutputTokens  *int       `json:"max_output_tokens,omitempty"`
-	Temperature      *float64   `json:"temperature,omitempty"`
-	TopP             *float64   `json:"top_p,omitempty"`
-	Tools            []providers.Tool     `json:"tools,omitempty"`
-	ToolChoice       any        `json:"tool_choice,omitempty"`
-	Stream           bool       `json:"stream,omitempty"`
-	PreviousResponseID string   `json:"previous_response_id,omitempty"`
+	Model              string           `json:"model"`
+	Input              any              `json:"input"` // string or []InputItem
+	Instructions       string           `json:"instructions,omitempty"`
+	MaxOutputTokens    *int             `json:"max_output_tokens,omitempty"`
+	Temperature        *float64         `json:"temperature,omitempty"`
+	TopP               *float64         `json:"top_p,omitempty"`
+	Tools              []providers.Tool `json:"tools,omitempty"`
+	ToolChoice         any              `json:"tool_choice,omitempty"`
+	Stream             bool             `json:"stream,omitempty"`
+	PreviousResponseID string           `json:"previous_response_id,omitempty"`
 }
 
 // InputItem represents an input item in a ResponseRequest.
 // Type can be "message" or "function_call_output".
 type InputItem struct {
 	Type    string         `json:"type"`
-	Role    string         `json:"role,omitempty"`           // for type="message"
-	Content []InputContent `json:"content,omitempty"`        // for type="message"
-	CallID  string         `json:"call_id,omitempty"`        // for type="function_call_output"
-	Output  string         `json:"output,omitempty"`         // for type="function_call_output"
+	Role    string         `json:"role,omitempty"`    // for type="message"
+	Content []InputContent `json:"content,omitempty"` // for type="message"
+	CallID  string         `json:"call_id,omitempty"` // for type="function_call_output"
+	Output  string         `json:"output,omitempty"`  // for type="function_call_output"
 }
 
 // InputContent represents content in an input message item.
@@ -42,23 +42,23 @@ type InputContent struct {
 
 // Response represents the response from /openai/v1/responses.
 type Response struct {
-	ID      string          `json:"id"`
-	Object  string          `json:"object"`
-	Status  string          `json:"status"` // "in_progress", "completed", "failed", "incomplete"
-	Model   string          `json:"model"`
-	Output  []OutputItem    `json:"output"`
-	Usage   *ResponseUsage  `json:"usage,omitempty"`
-	Created int64           `json:"created"`
+	ID      string         `json:"id"`
+	Object  string         `json:"object"`
+	Status  string         `json:"status"` // "in_progress", "completed", "failed", "incomplete"
+	Model   string         `json:"model"`
+	Output  []OutputItem   `json:"output"`
+	Usage   *ResponseUsage `json:"usage,omitempty"`
+	Created int64          `json:"created"`
 }
 
 // OutputItem represents an output item in a Response.
 // Type can be "message" or "function_call".
 type OutputItem struct {
 	// Common fields
-	Type   string         `json:"type"`
-	ID     string         `json:"id"`
-	Index  int            `json:"index"`
-	Status string         `json:"status,omitempty"`
+	Type   string `json:"type"`
+	ID     string `json:"id"`
+	Index  int    `json:"index"`
+	Status string `json:"status,omitempty"`
 
 	// For type="message"
 	Role    string          `json:"role,omitempty"`

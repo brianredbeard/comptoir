@@ -300,7 +300,7 @@ func TestResolver_WorkspaceAliasShadowing(t *testing.T) {
 		{ID: off2UUID, ProviderName: "azure-openai", UpstreamModelID: "gpt-4o", LogicalModelID: famUUID, DisplayName: "GPT-4o (Azure)"},
 	}
 	aliases := []Alias{
-		{Name: "gpt-4o", LogicalModelID: famUUID, WorkspaceID: nil},      // global alias → family (ambiguous: 2 offerings)
+		{Name: "gpt-4o", LogicalModelID: famUUID, WorkspaceID: nil},  // global alias → family (ambiguous: 2 offerings)
 		{Name: "gpt-4o", OfferingID: off2UUID, WorkspaceID: &wsUUID}, // workspace-scoped alias shadows global
 	}
 

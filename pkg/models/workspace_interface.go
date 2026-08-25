@@ -33,19 +33,19 @@ type WorkspaceInterface struct {
 
 // A2AAgentCard represents an A2A Protocol v1.0.0 Agent Card
 type A2AAgentCard struct {
-	Name               string                  `json:"name"`
-	Description        string                  `json:"description"`
-	Version            string                  `json:"version"`
-	URL                string                  `json:"url"`
-	DocumentationURL   string                  `json:"documentationUrl,omitempty"`
-	IconURL            string                  `json:"iconUrl,omitempty"`
-	Provider           *A2AProvider            `json:"provider,omitempty"`
-	Capabilities       A2ACapabilities         `json:"capabilities"`
-	Skills             []A2ASkill              `json:"skills"`
-	DefaultInputModes  []string                `json:"defaultInputModes,omitempty"`
-	DefaultOutputModes []string                `json:"defaultOutputModes,omitempty"`
-	SecuritySchemes    map[string]interface{}  `json:"securitySchemes,omitempty"`
-	Security           []map[string][]string   `json:"security,omitempty"`
+	Name               string                 `json:"name"`
+	Description        string                 `json:"description"`
+	Version            string                 `json:"version"`
+	URL                string                 `json:"url"`
+	DocumentationURL   string                 `json:"documentationUrl,omitempty"`
+	IconURL            string                 `json:"iconUrl,omitempty"`
+	Provider           *A2AProvider           `json:"provider,omitempty"`
+	Capabilities       A2ACapabilities        `json:"capabilities"`
+	Skills             []A2ASkill             `json:"skills"`
+	DefaultInputModes  []string               `json:"defaultInputModes,omitempty"`
+	DefaultOutputModes []string               `json:"defaultOutputModes,omitempty"`
+	SecuritySchemes    map[string]interface{} `json:"securitySchemes,omitempty"`
+	Security           []map[string][]string  `json:"security,omitempty"`
 }
 
 // A2AProvider represents the provider information in an Agent Card
@@ -57,9 +57,9 @@ type A2AProvider struct {
 
 // A2ACapabilities declares what the agent supports
 type A2ACapabilities struct {
-	Streaming          bool `json:"streaming"`
-	PushNotifications  bool `json:"pushNotifications"`
-	ExtendedAgentCard  bool `json:"extendedAgentCard"`
+	Streaming         bool `json:"streaming"`
+	PushNotifications bool `json:"pushNotifications"`
+	ExtendedAgentCard bool `json:"extendedAgentCard"`
 }
 
 // A2ASkill represents a discrete capability in an Agent Card

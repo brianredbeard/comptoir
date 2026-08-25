@@ -57,7 +57,7 @@ func TestUser_JSONSerialization(t *testing.T) {
 
 		user := &User{
 			ID:                uuid.New(),
-			Subject:       "auth0|12345",
+			Subject:           "auth0|12345",
 			Email:             "alice@example.com",
 			DisplayName:       "Alice Smith",
 			AvatarURL:         &avatarURL,
@@ -97,7 +97,7 @@ func TestUser_JSONSerialization(t *testing.T) {
 	t.Run("omits optional fields when nil or empty", func(t *testing.T) {
 		user := &User{
 			ID:             uuid.New(),
-			Subject:    "sub-123",
+			Subject:        "sub-123",
 			Email:          "test@example.com",
 			DisplayName:    "Test",
 			Status:         "active",

@@ -83,10 +83,10 @@ type RouteDecision struct {
 // RoutePlan represents a routing plan with primary, fallbacks, and retry policy.
 // Phase 8B addition: FilteredCandidates surfaces which candidates were removed by filters and why.
 type RoutePlan struct {
-	Primary            RouteDecision             // first-choice deployment
-	Fallbacks          []RouteDecision           // ordered fallback chain (may be empty)
-	RetryPolicy        RetryPolicy               // retry configuration
-	FilteredCandidates []core.FilteredCandidate  // candidates removed by filter chain (health, authz, etc.)
+	Primary            RouteDecision            // first-choice deployment
+	Fallbacks          []RouteDecision          // ordered fallback chain (may be empty)
+	RetryPolicy        RetryPolicy              // retry configuration
+	FilteredCandidates []core.FilteredCandidate // candidates removed by filter chain (health, authz, etc.)
 }
 
 // RetryPolicy configures retry behavior for a route plan.

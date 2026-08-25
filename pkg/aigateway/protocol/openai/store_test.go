@@ -208,7 +208,7 @@ func TestJSONLResponseStore_TTLEviction(t *testing.T) {
 
 	// Write entries with different ages
 	now := time.Now().Unix()
-	old := now - (48 * 3600)   // 48 hours old
+	old := now - (48 * 3600)    // 48 hours old
 	recent := now - (12 * 3600) // 12 hours old
 
 	oldEntry := fmt.Sprintf(`{"id":"resp_old","principal_id":"%s","workspace_id":"","model":"gpt-4","created_at":%d,"conversation_items":[],"output":[]}`, testPrincipal, old) + "\n"

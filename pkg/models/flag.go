@@ -22,9 +22,9 @@ type MessageFlag struct {
 // FlagWithContext includes message and user context for admin display
 type FlagWithContext struct {
 	MessageFlag
-	MessageContent   string `json:"message_content" db:"message_content"`
-	ConversationID   string `json:"conversation_id" db:"conversation_id"`
+	MessageContent    string `json:"message_content" db:"message_content"`
+	ConversationID    string `json:"conversation_id" db:"conversation_id"`
 	ConversationTitle string `json:"conversation_title" db:"conversation_title"`
-	ReporterEmail    string `json:"reporter_email" db:"reporter_email"`
-	ModelID          string `json:"model_id" db:"model_id"`
+	ReporterEmail     string `json:"reporter_email" db:"reporter_email"`
+	ModelID           string `json:"model_id" db:"model_id"`
 }

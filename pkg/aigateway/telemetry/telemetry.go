@@ -14,9 +14,9 @@ import (
 
 // Metrics holds Prometheus metrics for gateway routing (Phase 8B).
 type Metrics struct {
-	RequestsTotal      *prometheus.CounterVec   // by provider, fallback_used, status
-	RoutingDuration    *prometheus.HistogramVec // by provider
-	RequestDuration    *prometheus.HistogramVec // by provider, status
+	RequestsTotal   *prometheus.CounterVec   // by provider, fallback_used, status
+	RoutingDuration *prometheus.HistogramVec // by provider
+	RequestDuration *prometheus.HistogramVec // by provider, status
 }
 
 // NewMetrics creates and registers gateway routing metrics.

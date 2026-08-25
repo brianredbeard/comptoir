@@ -481,13 +481,13 @@ func TestResolvedModel_ResolvedCase(t *testing.T) {
 	familyID := uuid.New()
 
 	resolved := ResolvedModel{
-		RawInput:          "gpt-4o",
-		OfferingID:        &offeringID,
-		FamilyID:          &familyID,
-		ProviderName:      "openai",
-		UpstreamModelID:   "gpt-4o",
+		RawInput:           "gpt-4o",
+		OfferingID:         &offeringID,
+		FamilyID:           &familyID,
+		ProviderName:       "openai",
+		UpstreamModelID:    "gpt-4o",
 		CompatibilityAlias: "gpt-4o",
-		IsPassthrough:     false,
+		IsPassthrough:      false,
 	}
 
 	if resolved.RawInput != "gpt-4o" {
@@ -552,16 +552,16 @@ func TestUsageEvent_DualWriteFields(t *testing.T) {
 	familyID := uuid.New()
 
 	event := UsageEvent{
-		UserID:              uuid.New(),
-		WorkspaceID:         &workspaceID,
-		ProviderName:        "openai",
-		ModelID:             "gpt-4o",
-		ProviderOfferingID:  &offeringID,
-		ModelFamilyID:       &familyID,
-		ConversationID:      uuid.New(),
-		MessageID:           uuid.New(),
-		InputTokens:         100,
-		OutputTokens:        50,
+		UserID:             uuid.New(),
+		WorkspaceID:        &workspaceID,
+		ProviderName:       "openai",
+		ModelID:            "gpt-4o",
+		ProviderOfferingID: &offeringID,
+		ModelFamilyID:      &familyID,
+		ConversationID:     uuid.New(),
+		MessageID:          uuid.New(),
+		InputTokens:        100,
+		OutputTokens:       50,
 	}
 
 	// Legacy string fields
@@ -658,7 +658,7 @@ func TestRouteRequest_Helpers_FallbackToSplitModelID(t *testing.T) {
 		},
 		WorkspaceID: nil,
 		Model:       "gemini/models/gemini-2.5-flash", // composite ID
-		Resolved:    nil,                               // no resolved model
+		Resolved:    nil,                              // no resolved model
 	}
 
 	// Helpers should fall back to SplitModelID when Resolved is nil

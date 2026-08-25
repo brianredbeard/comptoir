@@ -9,7 +9,7 @@ import (
 // Document represents an uploaded document for RAG
 type Document struct {
 	ID          uuid.UUID  `json:"id" db:"id"`
-	WorkspaceID uuid.UUID `json:"workspace_id" db:"workspace_id"`
+	WorkspaceID uuid.UUID  `json:"workspace_id" db:"workspace_id"`
 	Filename    string     `json:"filename" db:"filename"`
 	MimeType    string     `json:"mime_type" db:"mime_type"`
 	SizeBytes   int64      `json:"size_bytes" db:"size_bytes"`

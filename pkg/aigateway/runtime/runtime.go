@@ -219,7 +219,7 @@ func (rt *Runtime) Execute(ctx context.Context, principal core.Principal, worksp
 			DeploymentID: fc.DeploymentID,
 			ProviderName: fc.ProviderName,
 			ModelID:      fc.ModelID,
-			AttemptNum:   0,    // skipped, not executed
+			AttemptNum:   0, // skipped, not executed
 			Duration:     0,
 			Skipped:      true,
 			SkipReason:   fc.Reason,

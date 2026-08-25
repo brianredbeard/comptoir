@@ -15,7 +15,7 @@ import (
 //
 // Not wired to request path in this phase — standalone testable component.
 type Resolver struct {
-	globalAliases      map[string]Alias            // global aliases (WorkspaceID = nil)
+	globalAliases      map[string]Alias               // global aliases (WorkspaceID = nil)
 	workspaceAliases   map[uuid.UUID]map[string]Alias // workspace-scoped aliases by workspace ID
 	offeringByID       map[string]Offering
 	offeringsByLogical map[string][]Offering
@@ -101,10 +101,10 @@ func (r *Resolver) LoadFromCatalog(families []LogicalModel, offerings []Offering
 func (r *Resolver) Resolve(ctx context.Context, input string, workspaceID *uuid.UUID) (*core.ResolvedModel, error) {
 	if input == "" {
 		return &core.ResolvedModel{
-			RawInput:      "",
-			ProviderName:  "",
+			RawInput:        "",
+			ProviderName:    "",
 			UpstreamModelID: "",
-			IsPassthrough: true,
+			IsPassthrough:   true,
 		}, nil
 	}
 
@@ -171,13 +171,13 @@ func (r *Resolver) Resolve(ctx context.Context, input string, workspaceID *uuid.
 		}
 
 		return &core.ResolvedModel{
-			RawInput:          input,
-			OfferingID:        &offeringUUID,
-			FamilyID:          familyUUID,
-			ProviderName:      offering.ProviderName,
-			UpstreamModelID:   offering.UpstreamModelID,
+			RawInput:           input,
+			OfferingID:         &offeringUUID,
+			FamilyID:           familyUUID,
+			ProviderName:       offering.ProviderName,
+			UpstreamModelID:    offering.UpstreamModelID,
 			CompatibilityAlias: input,
-			IsPassthrough:     false,
+			IsPassthrough:      false,
 		}, nil
 	}
 
@@ -235,13 +235,13 @@ func (r *Resolver) Resolve(ctx context.Context, input string, workspaceID *uuid.
 		}
 
 		return &core.ResolvedModel{
-			RawInput:          input,
-			OfferingID:        &offeringUUID,
-			FamilyID:          &familyUUID,
-			ProviderName:      offering.ProviderName,
-			UpstreamModelID:   offering.UpstreamModelID,
+			RawInput:           input,
+			OfferingID:         &offeringUUID,
+			FamilyID:           &familyUUID,
+			ProviderName:       offering.ProviderName,
+			UpstreamModelID:    offering.UpstreamModelID,
 			CompatibilityAlias: input,
-			IsPassthrough:     false,
+			IsPassthrough:      false,
 		}, nil
 	}
 

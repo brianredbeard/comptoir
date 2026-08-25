@@ -22,7 +22,7 @@ const (
 type DeploymentHealth struct {
 	Status               DeploymentStatus
 	ConsecutiveFailures  int
-	ConsecutiveSuccesses int       // for recovery hysteresis (RecoveryThreshold)
+	ConsecutiveSuccesses int // for recovery hysteresis (RecoveryThreshold)
 	LastFailureTime      time.Time
 	CooldownExpiry       time.Time
 	Probing              bool   // true when a recovery probe is in flight (TryRecoveryProbe)

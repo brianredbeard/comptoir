@@ -489,7 +489,7 @@ func TestExecute_ParamsNotMutated(t *testing.T) {
 // Test: Nil router returns ErrNotConfigured
 func TestExecute_NilRouter(t *testing.T) {
 	rt := New(
-		// No router
+	// No router
 	)
 
 	_, err := rt.Execute(context.Background(), testPrincipal(), nil, testParams(), core.GatewayContext{}, nil)
@@ -1247,7 +1247,7 @@ func TestExecute_DeploymentIDFlowsToRouteInfo(t *testing.T) {
 		capturedRoute *policy.RouteInfo
 	}
 	mock := &postRouteOnlyMock{capturedRoute: &policy.RouteInfo{}}
-	
+
 	rt := New(
 		WithRouter(&mockRouter{decision: decision}),
 		WithPolicy(&mockPolicyEvaluator{capturedRoute: mock.capturedRoute}),

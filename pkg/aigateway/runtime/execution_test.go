@@ -13,9 +13,9 @@ import (
 
 // retryableExecutor fails N times with a retryable error, then succeeds.
 type retryableExecutor struct {
-	failCount   int
-	callCount   int
-	statusCode  int
+	failCount  int
+	callCount  int
+	statusCode int
 }
 
 func (e *retryableExecutor) Completion(_ context.Context, params providers.CompletionParams) (*providers.ChatCompletion, error) {
@@ -52,8 +52,12 @@ type healthRecorderMock struct {
 	failures  []uuid.UUID
 }
 
-func (h *healthRecorderMock) ReportSuccess(id uuid.UUID, _ string)         { h.successes = append(h.successes, id) }
-func (h *healthRecorderMock) ReportFailure(id uuid.UUID, _ string, _ error) { h.failures = append(h.failures, id) }
+func (h *healthRecorderMock) ReportSuccess(id uuid.UUID, _ string) {
+	h.successes = append(h.successes, id)
+}
+func (h *healthRecorderMock) ReportFailure(id uuid.UUID, _ string, _ error) {
+	h.failures = append(h.failures, id)
+}
 
 func retryPlan(primary, fallback Executor) *RoutePlan {
 	plan := &RoutePlan{

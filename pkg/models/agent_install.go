@@ -11,7 +11,7 @@ import (
 type AgentInstall struct {
 	ID                 uuid.UUID       `json:"id" db:"id"`
 	WorkspaceID        uuid.UUID       `json:"workspace_id" db:"workspace_id"`
-	BlueprintID        *uuid.UUID      `json:"blueprint_id" db:"blueprint_id"` // Nullable after blueprint delete
+	BlueprintID        *uuid.UUID      `json:"blueprint_id" db:"blueprint_id"`                 // Nullable after blueprint delete
 	BlueprintVersionID *uuid.UUID      `json:"blueprint_version_id" db:"blueprint_version_id"` // Nullable after blueprint delete
 	DisplayName        string          `json:"display_name" db:"display_name"`
 	Status             string          `json:"status" db:"status"`
@@ -21,8 +21,8 @@ type AgentInstall struct {
 	CreatedAt          time.Time       `json:"created_at" db:"created_at"`
 	UpdatedAt          time.Time       `json:"updated_at" db:"updated_at"`
 	// Fields populated via JOIN queries (not in DB)
-	BlueprintName  string `json:"blueprint_name,omitempty" db:"-"`
-	VersionString  string `json:"version_string,omitempty" db:"-"`
+	BlueprintName string `json:"blueprint_name,omitempty" db:"-"`
+	VersionString string `json:"version_string,omitempty" db:"-"`
 }
 
 // InstallOverrides is the structured payload stored in agent_installs.overrides

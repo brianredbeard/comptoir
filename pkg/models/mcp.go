@@ -28,10 +28,10 @@ type MCPServerDefinition struct {
 	CreatedAt   time.Time       `json:"created_at" db:"created_at"`
 
 	// Health/discovery metadata (populated by Test Connection)
-	LastTestedAt          *time.Time `json:"last_tested_at,omitempty" db:"last_tested_at"`
-	LastTestStatus        *string    `json:"last_test_status,omitempty" db:"last_test_status"`        // "ok", "offline", "error"
-	LastTestError         *string    `json:"last_test_error,omitempty" db:"last_test_error"`
-	LastDiscoveredToolCount *int     `json:"last_discovered_tool_count,omitempty" db:"last_discovered_tool_count"`
+	LastTestedAt            *time.Time `json:"last_tested_at,omitempty" db:"last_tested_at"`
+	LastTestStatus          *string    `json:"last_test_status,omitempty" db:"last_test_status"` // "ok", "offline", "error"
+	LastTestError           *string    `json:"last_test_error,omitempty" db:"last_test_error"`
+	LastDiscoveredToolCount *int       `json:"last_discovered_tool_count,omitempty" db:"last_discovered_tool_count"`
 }
 
 // MCPServerView is the API-safe projection of an MCP server definition returned

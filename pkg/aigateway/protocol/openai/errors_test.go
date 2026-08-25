@@ -9,8 +9,8 @@ import (
 
 func TestWriteError(t *testing.T) {
 	cases := []struct {
-		status      int
-		message     string
+		status       int
+		message      string
 		expectedType string
 	}{
 		{http.StatusBadRequest, "model is required", "invalid_request_error"},
