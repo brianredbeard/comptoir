@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -242,11 +243,12 @@ func TestValidateSecurity(t *testing.T) {
 	// A fully-hardened config used as the baseline for "secure" cases.
 	secure := func() *Config {
 		return &Config{
-			Mode:     "standard",
-			DB:       DatabaseConfig{Password: "s3cret", SSLMode: "require"},
-			Keycloak: KeycloakConfig{URL: "https://kc.example.com", ClientSecret: "real-secret"},
-			SpiceDB:  SpiceDBConfig{Token: "real-token", Insecure: false},
-			Vault:    VaultConfig{Token: "real-vault-token"},
+			Mode:          "standard",
+			EncryptionKey: strings.Repeat("ab", 32), // valid 32-byte (64 hex) key
+			DB:            DatabaseConfig{Password: "s3cret", SSLMode: "require"},
+			Keycloak:      KeycloakConfig{URL: "https://kc.example.com", ClientSecret: "real-secret"},
+			SpiceDB:       SpiceDBConfig{Token: "real-token", Insecure: false},
+			Vault:         VaultConfig{Token: "real-vault-token"},
 		}
 	}
 
@@ -274,13 +276,16 @@ func TestValidateSecurity(t *testing.T) {
 	})
 
 	cases := map[string]func(*Config){
-		"dev db password":       func(c *Config) { c.DB.Password = devDBPassword },
-		"dev client secret":     func(c *Config) { c.Keycloak.ClientSecret = devClientSecret },
-		"dev spicedb token":     func(c *Config) { c.SpiceDB.Token = devSpiceDBToken },
-		"dev vault token":       func(c *Config) { c.Vault.Token = devVaultToken },
-		"dev keycloak url":      func(c *Config) { c.Keycloak.URL = devKeycloakURL },
-		"sslmode disable":       func(c *Config) { c.DB.SSLMode = insecureSSLMode },
-		"spicedb insecure true": func(c *Config) { c.SpiceDB.Insecure = true },
+		"dev db password":        func(c *Config) { c.DB.Password = devDBPassword },
+		"dev client secret":      func(c *Config) { c.Keycloak.ClientSecret = devClientSecret },
+		"dev spicedb token":      func(c *Config) { c.SpiceDB.Token = devSpiceDBToken },
+		"dev vault token":        func(c *Config) { c.Vault.Token = devVaultToken },
+		"dev keycloak url":       func(c *Config) { c.Keycloak.URL = devKeycloakURL },
+		"sslmode disable":        func(c *Config) { c.DB.SSLMode = insecureSSLMode },
+		"spicedb insecure true":  func(c *Config) { c.SpiceDB.Insecure = true },
+		"missing encryption key": func(c *Config) { c.EncryptionKey = "" },
+		"short encryption key":   func(c *Config) { c.EncryptionKey = "abcd" },
+		"non-hex encryption key": func(c *Config) { c.EncryptionKey = strings.Repeat("zz", 32) },
 	}
 	for name, mutate := range cases {
 		t.Run("standard rejects "+name, func(t *testing.T) {

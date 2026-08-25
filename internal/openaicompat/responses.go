@@ -150,7 +150,7 @@ func (h *Handler) HandleResponses(w http.ResponseWriter, r *http.Request) {
 	// Non-streaming path
 	result, err := h.runtime.Execute(ctx, principal, workspaceID, params, gatewayCtx, toolIDs)
 	if err != nil {
-		h.writeRuntimeError(w, err)
+		h.writeRuntimeError(w, r.Context(), err)
 		return
 	}
 
@@ -200,10 +200,15 @@ func (h *Handler) handleResponsesStreaming(w http.ResponseWriter, ctx context.Co
 		return
 	}
 
+	// Cap streaming wall-clock so a stalled upstream cannot hold the stream open
+	// indefinitely (TM-015).
+	ctx, cancel := context.WithTimeout(ctx, maxStreamDuration)
+	defer cancel()
+
 	// Execute stream via runtime
 	result, err := h.runtime.ExecuteStream(ctx, principal, workspaceID, params, gatewayCtx, toolIDs)
 	if err != nil {
-		h.writeRuntimeError(w, err)
+		h.writeRuntimeError(w, ctx, err)
 		return
 	}
 

@@ -11,8 +11,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/go-chi/chi/v5"
+	chimw "github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
 	"github.com/mozilla-ai/any-llm-go/providers"
 	"github.com/redhat/chatplatform/internal/audit"
@@ -29,6 +31,26 @@ import (
 // maxMessageBodyBytes caps the request body on chat message-write endpoints to
 // bound memory use from a single request, matching the OpenAI-compatible surface.
 const maxMessageBodyBytes = 4 << 20 // 4 MiB
+
+// maxStreamDuration caps the wall-clock lifetime of a single SSE completion
+// stream. The HTTP server leaves WriteTimeout unset so streams are not
+// truncated mid-token, so this per-stream deadline bounds how long a stalled or
+// endless upstream can hold a connection and its resources (TM-015).
+const maxStreamDuration = 10 * time.Minute
+
+// sanitizeStreamError logs err with the request's correlation ID and returns a
+// generic client-facing message. Raw provider/upstream error text can disclose
+// internal endpoints, credentials, or model wiring, so it must never reach the
+// SSE client; operators correlate the client-visible ref to the server log
+// (TM-013).
+func sanitizeStreamError(r *http.Request, logMsg string, err error) string {
+	reqID := chimw.GetReqID(r.Context())
+	slog.Error(logMsg, "error", err, "request_id", reqID)
+	if reqID != "" {
+		return "upstream request failed (ref: " + reqID + ")"
+	}
+	return "upstream request failed"
+}
 
 // UsageRecorder records token usage for cost tracking
 type UsageRecorder interface {
@@ -482,6 +504,11 @@ func (h *MessageHandler) HandleSendMessage(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	// Cap the total streaming wall-clock (TM-015). Used for the provider stream
+	// calls below; post-stream DB writes keep using r.Context().
+	streamCtx, cancelStream := context.WithTimeout(r.Context(), maxStreamDuration)
+	defer cancelStream()
+
 	// Send budget warning if present
 	if budgetWarning != "" {
 		if err := sse.WriteWarning(budgetWarning); err != nil {
@@ -525,10 +552,9 @@ func (h *MessageHandler) HandleSendMessage(w http.ResponseWriter, r *http.Reques
 			UserID:          user.ID,
 		}
 
-		content, model, usage, err := mcpPkg.StreamWithToolLoop(r.Context(), loopParams)
+		content, model, usage, err := mcpPkg.StreamWithToolLoop(streamCtx, loopParams)
 		if err != nil {
-			slog.Error("tool loop error", "error", err)
-			sse.WriteError("STREAM_ERROR", err.Error())
+			sse.WriteError("STREAM_ERROR", sanitizeStreamError(r, "tool loop error", err))
 			return
 		}
 
@@ -541,7 +567,7 @@ func (h *MessageHandler) HandleSendMessage(w http.ResponseWriter, r *http.Reques
 		}
 	} else {
 		// Standard streaming without tools
-		chunks, errs := provider.CompletionStream(r.Context(), params)
+		chunks, errs := provider.CompletionStream(streamCtx, params)
 
 		for chunk := range chunks {
 			if len(chunk.Choices) > 0 && chunk.Choices[0].Delta.Content != "" {
@@ -564,8 +590,7 @@ func (h *MessageHandler) HandleSendMessage(w http.ResponseWriter, r *http.Reques
 		}
 
 		if err := <-errs; err != nil {
-			slog.Error("stream error", "error", err)
-			sse.WriteError("STREAM_ERROR", err.Error())
+			sse.WriteError("STREAM_ERROR", sanitizeStreamError(r, "stream error", err))
 			return
 		}
 	}
@@ -1122,6 +1147,11 @@ func (h *MessageHandler) HandleRegenerateMessage(w http.ResponseWriter, r *http.
 		return
 	}
 
+	// Cap the total streaming wall-clock (TM-015). Used for the provider stream
+	// calls below; post-stream DB writes keep using r.Context().
+	streamCtx, cancelStream := context.WithTimeout(r.Context(), maxStreamDuration)
+	defer cancelStream()
+
 	// Send budget warning if present
 	if budgetWarningRegen != "" {
 		if err := sse.WriteWarning(budgetWarningRegen); err != nil {
@@ -1164,10 +1194,9 @@ func (h *MessageHandler) HandleRegenerateMessage(w http.ResponseWriter, r *http.
 			UserID:          user.ID,
 		}
 
-		content, model, usage, err := mcpPkg.StreamWithToolLoop(r.Context(), loopParams)
+		content, model, usage, err := mcpPkg.StreamWithToolLoop(streamCtx, loopParams)
 		if err != nil {
-			slog.Error("tool loop error during regeneration", "error", err)
-			sse.WriteError("STREAM_ERROR", err.Error())
+			sse.WriteError("STREAM_ERROR", sanitizeStreamError(r, "tool loop error during regeneration", err))
 			return
 		}
 
@@ -1180,7 +1209,7 @@ func (h *MessageHandler) HandleRegenerateMessage(w http.ResponseWriter, r *http.
 		}
 	} else {
 		// Standard streaming without tools
-		chunks, errs := provider.CompletionStream(r.Context(), params)
+		chunks, errs := provider.CompletionStream(streamCtx, params)
 
 		for chunk := range chunks {
 			if len(chunk.Choices) > 0 && chunk.Choices[0].Delta.Content != "" {
@@ -1203,8 +1232,7 @@ func (h *MessageHandler) HandleRegenerateMessage(w http.ResponseWriter, r *http.
 		}
 
 		if err := <-errs; err != nil {
-			slog.Error("stream error", "error", err)
-			sse.WriteError("STREAM_ERROR", err.Error())
+			sse.WriteError("STREAM_ERROR", sanitizeStreamError(r, "stream error", err))
 			return
 		}
 	}

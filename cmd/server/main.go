@@ -138,6 +138,10 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("invalid CHATPLATFORM_TRUSTED_PROXIES: %w", err)
 	}
 
+	// Bearer token gating access to the observability surfaces (/metrics and the
+	// detailed /readyz body) alongside the in-cluster-network fallback (TM-010).
+	metricsToken := os.Getenv("CHATPLATFORM_METRICS_TOKEN")
+
 	// Log runtime mode and providers
 	slog.Info("runtime configuration",
 		"mode", cfg.Mode,
@@ -221,8 +225,16 @@ func run(logger *slog.Logger) error {
 		api.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 
-	// Prometheus metrics
-	r.Handle("/metrics", promhttp.Handler())
+	// Prometheus metrics — gated to authorized/internal callers in non-dev modes
+	// so runtime internals are not exposed to arbitrary external clients (TM-010).
+	metricsHandler := promhttp.Handler()
+	r.Handle("/metrics", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if !observabilityAllowed(req, nonDev, metricsToken) {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		metricsHandler.ServeHTTP(w, req)
+	}))
 
 	// Extract providers from runtime
 	sessions := rt.SessionStore
@@ -402,6 +414,19 @@ func run(logger *slog.Logger) error {
 		status := http.StatusOK
 		if dbStatus != "ok" {
 			status = http.StatusServiceUnavailable
+		}
+
+		// Unauthenticated/external callers get only the aggregate readiness so the
+		// probe still works for orchestrators without leaking mode, providers,
+		// capabilities, or per-dependency status (TM-010). Authorized/internal
+		// callers get the full report.
+		if !observabilityAllowed(req, nonDev, metricsToken) {
+			body := "ready"
+			if status != http.StatusOK {
+				body = "not ready"
+			}
+			api.WriteJSON(w, status, map[string]string{"status": body})
+			return
 		}
 
 		// Report mode, providers, and capabilities

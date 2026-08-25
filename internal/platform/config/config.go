@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/hex"
 	"fmt"
 	"os"
 	"strconv"
@@ -32,6 +33,7 @@ type Config struct {
 	Mode                     string
 	Providers                ProvidersConfig
 	ExternalURL              string
+	EncryptionKey            string // CHATPLATFORM_ENCRYPTION_KEY: 32-byte AES-256 key (64 hex) for credential-at-rest encryption
 	DB                       DatabaseConfig
 	Keycloak                 KeycloakConfig
 	SpiceDB                  SpiceDBConfig
@@ -143,9 +145,10 @@ func Load() (*Config, error) {
 	spicedbInsecure := getEnvOrDefault("CHATPLATFORM_SPICEDB_INSECURE", "false") == "true"
 
 	cfg := &Config{
-		Mode:        mode,
-		Providers:   providers,
-		ExternalURL: os.Getenv("CHATPLATFORM_EXTERNAL_URL"),
+		Mode:          mode,
+		Providers:     providers,
+		ExternalURL:   os.Getenv("CHATPLATFORM_EXTERNAL_URL"),
+		EncryptionKey: os.Getenv("CHATPLATFORM_ENCRYPTION_KEY"),
 		DB: DatabaseConfig{
 			Host:     getEnvOrDefault("CHATPLATFORM_DB_HOST", "localhost"),
 			Port:     dbPort,
@@ -244,6 +247,16 @@ func (c *Config) ValidateSecurity() error {
 	}
 	if c.SpiceDB.Insecure {
 		problems = append(problems, "CHATPLATFORM_SPICEDB_INSECURE=true disables SpiceDB transport encryption")
+	}
+	// The encryption key protects provider credentials at rest (AES-256-GCM).
+	// Outside dev it must be present and a valid 32-byte (64 hex char) key so a
+	// missing/malformed key fails closed at startup rather than silently at the
+	// first credential write, and so a copied dev config can't run without one
+	// being set (TM-008).
+	if c.EncryptionKey == "" {
+		problems = append(problems, "CHATPLATFORM_ENCRYPTION_KEY is not set")
+	} else if key, err := hex.DecodeString(c.EncryptionKey); err != nil || len(key) != 32 {
+		problems = append(problems, "CHATPLATFORM_ENCRYPTION_KEY must be 64 hex characters (32-byte AES-256 key)")
 	}
 
 	if len(problems) > 0 {

@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
+	chimw "github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
 	"github.com/mozilla-ai/any-llm-go/providers"
 	"github.com/redhat/chatplatform/internal/auth"
@@ -23,6 +25,11 @@ import (
 // maxCompletionBodyBytes bounds request bodies on the OpenAI-compatible
 // endpoints to prevent memory-exhaustion from oversized JSON payloads.
 const maxCompletionBodyBytes = 4 << 20 // 4 MiB
+
+// maxStreamDuration caps the wall-clock lifetime of a single streaming
+// completion. The server leaves WriteTimeout unset for SSE, so this per-stream
+// deadline bounds how long a stalled upstream can hold resources (TM-015).
+const maxStreamDuration = 10 * time.Minute
 
 // Handler serves OpenAI-compatible completion endpoints.
 type Handler struct {
@@ -192,7 +199,7 @@ func (h *Handler) HandleChatCompletions(w http.ResponseWriter, r *http.Request) 
 	// Non-streaming completion via runtime
 	result, err := h.runtime.Execute(ctx, principal, workspaceID, params, gatewayCtx, toolIDs)
 	if err != nil {
-		h.writeRuntimeError(w, err)
+		h.writeRuntimeError(w, r.Context(), err)
 		return
 	}
 
@@ -216,10 +223,15 @@ func (h *Handler) handleStreaming(w http.ResponseWriter, ctx context.Context, pr
 		return
 	}
 
+	// Cap streaming wall-clock so a stalled upstream cannot hold the stream open
+	// indefinitely (TM-015).
+	ctx, cancel := context.WithTimeout(ctx, maxStreamDuration)
+	defer cancel()
+
 	// Execute stream via runtime
 	result, err := h.runtime.ExecuteStream(ctx, principal, workspaceID, params, gatewayCtx, toolIDs)
 	if err != nil {
-		h.writeRuntimeError(w, err)
+		h.writeRuntimeError(w, ctx, err)
 		return
 	}
 
@@ -259,8 +271,22 @@ func (h *Handler) handleStreaming(w http.ResponseWriter, ctx context.Context, pr
 	}
 }
 
-// writeRuntimeError maps runtime errors to HTTP status codes.
-func (h *Handler) writeRuntimeError(w http.ResponseWriter, err error) {
+// gatewayErrorRef logs err with the request correlation ID and returns a
+// generic client message referencing it, so internal error detail from the
+// gateway/provider path is not disclosed to OpenAI-API clients (TM-013).
+func gatewayErrorRef(ctx context.Context, logMsg string, err error) string {
+	reqID := chimw.GetReqID(ctx)
+	slog.Error(logMsg, "error", err, "request_id", reqID)
+	if reqID != "" {
+		return "internal gateway error (ref: " + reqID + ")"
+	}
+	return "internal gateway error"
+}
+
+// writeRuntimeError maps runtime errors to HTTP status codes. Client-actionable
+// (4xx) errors keep their message; server-side (5xx) errors are genericized via
+// gatewayErrorRef so upstream detail is not leaked (TM-013).
+func (h *Handler) writeRuntimeError(w http.ResponseWriter, ctx context.Context, err error) {
 	switch {
 	case errors.Is(err, policy.ErrPolicyDenied):
 		oaiproto.WriteError(w, http.StatusForbidden, err.Error())
@@ -294,11 +320,11 @@ func (h *Handler) writeRuntimeError(w http.ResponseWriter, err error) {
 	case errors.Is(err, core.ErrNotConfigured):
 		oaiproto.WriteError(w, http.StatusServiceUnavailable, "OpenAI-compatible endpoint requires STANDARD or SCALED mode")
 	case errors.Is(err, core.ErrRouteNotFound):
-		oaiproto.WriteError(w, http.StatusBadGateway, fmt.Sprintf("route error: %v", err))
+		oaiproto.WriteError(w, http.StatusBadGateway, gatewayErrorRef(ctx, "route not found", err))
 	case errors.Is(err, core.ErrProviderUnavailable):
-		oaiproto.WriteError(w, http.StatusBadGateway, fmt.Sprintf("provider error: %v", err))
+		oaiproto.WriteError(w, http.StatusBadGateway, gatewayErrorRef(ctx, "provider unavailable", err))
 	default:
-		oaiproto.WriteError(w, http.StatusBadGateway, fmt.Sprintf("gateway error: %v", err))
+		oaiproto.WriteError(w, http.StatusBadGateway, gatewayErrorRef(ctx, "gateway error", err))
 	}
 }
 
@@ -327,15 +353,14 @@ func (h *Handler) HandleListModels(w http.ResponseWriter, r *http.Request) {
 			GatewayContext: gatewayCtx,
 		}
 		if err := h.gatewayPolicy.EvaluatePreflight(r.Context(), policyReq); err != nil {
-			h.writeRuntimeError(w, err)
+			h.writeRuntimeError(w, r.Context(), err)
 			return
 		}
 	}
 
 	modelInfos, err := h.runtime.ListModels(r.Context())
 	if err != nil {
-		slog.Error("failed to list models", "error", err)
-		oaiproto.WriteError(w, http.StatusInternalServerError, "failed to list models: "+err.Error())
+		oaiproto.WriteError(w, http.StatusInternalServerError, gatewayErrorRef(r.Context(), "failed to list models", err))
 		return
 	}
 
@@ -383,7 +408,7 @@ func (h *Handler) HandleGetModel(w http.ResponseWriter, r *http.Request) {
 			GatewayContext: gatewayCtx,
 		}
 		if err := h.gatewayPolicy.EvaluatePreflight(r.Context(), policyReq); err != nil {
-			h.writeRuntimeError(w, err)
+			h.writeRuntimeError(w, r.Context(), err)
 			return
 		}
 	}
@@ -410,7 +435,7 @@ func (h *Handler) HandleGetModel(w http.ResponseWriter, r *http.Request) {
 
 	resolved, err := h.runtime.ResolveModel(r.Context(), rawInput, workspaceID)
 	if err != nil {
-		h.writeRuntimeError(w, err)
+		h.writeRuntimeError(w, r.Context(), err)
 		return
 	}
 
@@ -422,8 +447,7 @@ func (h *Handler) HandleGetModel(w http.ResponseWriter, r *http.Request) {
 			oaiproto.WriteError(w, http.StatusNotFound, fmt.Sprintf("model %q not found", rawInput))
 			return
 		}
-		slog.Error("failed to get model", "model_id", rawInput, "error", err)
-		oaiproto.WriteError(w, http.StatusInternalServerError, "failed to get model: "+err.Error())
+		oaiproto.WriteError(w, http.StatusInternalServerError, gatewayErrorRef(r.Context(), "failed to get model", err))
 		return
 	}
 
