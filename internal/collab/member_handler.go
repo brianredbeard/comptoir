@@ -3,7 +3,6 @@ package collab
 import (
 	"log/slog"
 	"net/http"
-	"strconv"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -256,7 +255,11 @@ func (h *Handler) HandleRemoveMember(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// HandleSearchUsers searches for users by email (global endpoint)
+// HandleSearchUsers resolves a user by their EXACT email for the invite flow.
+// It deliberately does not do substring matching: an authenticated user could
+// otherwise iterate substrings to harvest the whole directory's emails and names
+// (TM-003). Only a caller who already knows the full email gets a single match,
+// and every lookup is audited.
 func HandleSearchUsers(w http.ResponseWriter, r *http.Request, userStore *admin.UserStore) {
 	user := auth.UserFromContext(r.Context())
 	if user == nil {
@@ -270,29 +273,27 @@ func HandleSearchUsers(w http.ResponseWriter, r *http.Request, userStore *admin.
 		return
 	}
 
-	limit := 10
-	if l := r.URL.Query().Get("limit"); l != "" {
-		if parsed, err := strconv.Atoi(l); err == nil && parsed > 0 {
-			limit = parsed
-		}
-	}
-
-	users, err := userStore.SearchByEmail(r.Context(), query, limit)
+	match, err := userStore.FindActiveByEmail(r.Context(), query)
 	if err != nil {
-		slog.Error("search users failed", "error", err)
+		slog.Error("user lookup failed", "error", err)
 		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "search failed")
 		return
 	}
 
-	// Return minimal user info
-	results := make([]map[string]string, len(users))
-	for i, u := range users {
-		results[i] = map[string]string{
-			"id":           u.ID.String(),
-			"email":        u.Email,
-			"display_name": u.DisplayName,
-		}
-	}
+	// Audit the lookup so directory probing is attributable (TM-003). The query
+	// itself is not logged verbatim to avoid recording third-party emails.
+	actorType, actorID := auth.ActorInfo(r.Context())
+	appAudit.LogEventWithDetail(r.Context(), actorID, actorType, "user.search", "user", "", map[string]any{
+		"matched": match != nil,
+	})
 
+	results := []map[string]string{}
+	if match != nil {
+		results = append(results, map[string]string{
+			"id":           match.ID.String(),
+			"email":        match.Email,
+			"display_name": match.DisplayName,
+		})
+	}
 	api.WriteJSON(w, http.StatusOK, map[string]interface{}{"users": results})
 }

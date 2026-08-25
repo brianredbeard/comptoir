@@ -48,12 +48,61 @@ func TestGroupSyncer_SyncUserGroups_NoOp(t *testing.T) {
 		err := s.SyncUserGroups(context.Background(), uuid.New(), []string{"g1"})
 		assert.NoError(t, err)
 	})
+}
 
-	t.Run("empty groups is a no-op", func(t *testing.T) {
-		s := &GroupSyncer{pool: nil, rebac: &mockRebacChecker{}}
-		err := s.SyncUserGroups(context.Background(), uuid.New(), nil)
-		assert.NoError(t, err)
-	})
+// TM-029: an empty groups claim is authoritative — reconciliation must still run
+// and remove stale memberships rather than short-circuiting.
+func TestGroupSyncer_SyncUserGroups_EmptyGroupsRemovesStale(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	require.NoError(t, err)
+	defer mock.Close()
+
+	rebacMock := &mockRebacChecker{}
+	s := &GroupSyncer{pool: mock, rebac: rebacMock}
+
+	userID := uuid.New()
+	staleTeamID := uuid.New()
+
+	mock.ExpectQuery("SELECT t.id, t.keycloak_group").
+		WithArgs(userID).
+		WillReturnRows(pgxmock.NewRows([]string{"id", "keycloak_group"}).
+			AddRow(staleTeamID, "old-group"))
+	mock.ExpectExec("DELETE FROM team_members").
+		WithArgs(staleTeamID, userID).
+		WillReturnResult(pgxmock.NewResult("DELETE", 1))
+
+	err = s.SyncUserGroups(context.Background(), userID, nil)
+	require.NoError(t, err)
+	assert.NoError(t, mock.ExpectationsWereMet())
+	require.Len(t, rebacMock.updates, 1)
+	assert.Equal(t, rebac.RelationshipDelete, rebacMock.updates[0][0].Operation)
+	assert.Equal(t, staleTeamID.String(), rebacMock.updates[0][0].ResourceID)
+}
+
+// TM-029: a failed stale-membership removal must surface as an error, not be
+// silently swallowed.
+func TestGroupSyncer_SyncUserGroups_RemovalErrorSurfaces(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	require.NoError(t, err)
+	defer mock.Close()
+
+	rebacMock := &mockRebacChecker{}
+	s := &GroupSyncer{pool: mock, rebac: rebacMock}
+
+	userID := uuid.New()
+	staleTeamID := uuid.New()
+
+	mock.ExpectQuery("SELECT t.id, t.keycloak_group").
+		WithArgs(userID).
+		WillReturnRows(pgxmock.NewRows([]string{"id", "keycloak_group"}).
+			AddRow(staleTeamID, "old-group"))
+	mock.ExpectExec("DELETE FROM team_members").
+		WithArgs(staleTeamID, userID).
+		WillReturnError(errors.New("db down"))
+
+	err = s.SyncUserGroups(context.Background(), userID, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "stale membership")
 }
 
 func TestGroupSyncer_SyncUserGroups_AddsAndRemoves(t *testing.T) {

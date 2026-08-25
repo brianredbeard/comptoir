@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/pashagolub/pgxmock/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -200,6 +201,48 @@ func TestUserStore_UpdateUserProfile(t *testing.T) {
 		err = store.UpdateUserProfile(context.Background(), uuid.New(), "cc")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "update user profile")
+	})
+}
+
+// TM-003: exact-match lookup for the invite flow — no substring enumeration.
+func TestUserStore_FindActiveByEmail(t *testing.T) {
+	cols := []string{"id", "keycloak_sub", "email", "display_name", "avatar_url", "status", "created_at", "last_login_at"}
+
+	t.Run("returns the exact match", func(t *testing.T) {
+		mock, err := pgxmock.NewPool()
+		require.NoError(t, err)
+		defer mock.Close()
+
+		store := &UserStore{pool: mock}
+		id := uuid.New()
+		now := time.Now()
+
+		mock.ExpectQuery("WHERE lower\\(email\\) = lower\\(\\$1\\) AND status = 'active'").
+			WithArgs("alice@example.com").
+			WillReturnRows(pgxmock.NewRows(cols).
+				AddRow(id, "kc", "alice@example.com", "Alice", (*string)(nil), "active", now, (*time.Time)(nil)))
+
+		u, err := store.FindActiveByEmail(context.Background(), "alice@example.com")
+		require.NoError(t, err)
+		require.NotNil(t, u)
+		assert.Equal(t, id, u.ID)
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("returns nil when no match", func(t *testing.T) {
+		mock, err := pgxmock.NewPool()
+		require.NoError(t, err)
+		defer mock.Close()
+
+		store := &UserStore{pool: mock}
+		mock.ExpectQuery("WHERE lower\\(email\\) = lower\\(\\$1\\)").
+			WithArgs("nobody@example.com").
+			WillReturnError(pgx.ErrNoRows)
+
+		u, err := store.FindActiveByEmail(context.Background(), "nobody@example.com")
+		require.NoError(t, err)
+		assert.Nil(t, u)
+		require.NoError(t, mock.ExpectationsWereMet())
 	})
 }
 

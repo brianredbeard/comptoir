@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -30,9 +31,13 @@ func NewGroupSyncer(pool *pgxpool.Pool, rebac rebac.Checker) *GroupSyncer {
 	return &GroupSyncer{pool: pool, rebac: rebac}
 }
 
-// SyncUserGroups synchronizes a user's Keycloak groups to teams and SpiceDB
+// SyncUserGroups synchronizes a user's Keycloak groups to teams and SpiceDB.
+// An empty groups slice is authoritative: it means the user is in no groups, so
+// reconciliation still runs and removes any stale memberships. Previously an
+// empty claim short-circuited, silently retaining every prior team membership
+// and SpiceDB tuple (TM-029).
 func (s *GroupSyncer) SyncUserGroups(ctx context.Context, userID uuid.UUID, groups []string) error {
-	if s.rebac == nil || len(groups) == 0 {
+	if s.rebac == nil {
 		return nil
 	}
 
@@ -86,7 +91,10 @@ func (s *GroupSyncer) SyncUserGroups(ctx context.Context, userID uuid.UUID, grou
 		slog.Info("user added to team", "user_id", userID, "team", group)
 	}
 
-	// Remove stale memberships
+	// Remove stale memberships. Removal failures are the security-critical case
+	// (they leave over-privilege), so track them and return an error to the
+	// caller instead of silently succeeding (TM-029).
+	var removalErrs []error
 	for group, teamID := range currentSet {
 		if desiredSet[group] {
 			continue // still in group
@@ -94,6 +102,7 @@ func (s *GroupSyncer) SyncUserGroups(ctx context.Context, userID uuid.UUID, grou
 
 		if err := s.removeMembership(ctx, teamID, userID); err != nil {
 			slog.Error("remove membership failed", "group", group, "error", err)
+			removalErrs = append(removalErrs, fmt.Errorf("remove team %q: %w", group, err))
 			continue
 		}
 
@@ -109,9 +118,15 @@ func (s *GroupSyncer) SyncUserGroups(ctx context.Context, userID uuid.UUID, grou
 			},
 		}); err != nil {
 			slog.Error("delete SpiceDB team relationship failed", "group", group, "error", err)
+			removalErrs = append(removalErrs, fmt.Errorf("delete SpiceDB tuple for team %q: %w", group, err))
 		}
 
 		slog.Info("user removed from team", "user_id", userID, "team", group)
+	}
+
+	if len(removalErrs) > 0 {
+		// Stale team membership may persist — surface so the caller can log/alert.
+		return fmt.Errorf("group sync left %d stale membership(s): %w", len(removalErrs), errors.Join(removalErrs...))
 	}
 
 	return nil

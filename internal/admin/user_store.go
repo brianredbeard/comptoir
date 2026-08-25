@@ -2,9 +2,11 @@ package admin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redhat/chatplatform/pkg/models"
 )
@@ -87,6 +89,25 @@ func (s *UserStore) UpdateUserProfile(ctx context.Context, userID uuid.UUID, def
 		return fmt.Errorf("update user profile: %w", err)
 	}
 	return nil
+}
+
+// FindActiveByEmail returns the active user whose email exactly matches (case-
+// insensitive), or nil if none. Unlike SearchByEmail it does no substring
+// matching, so it cannot be used to enumerate the user directory (TM-003).
+func (s *UserStore) FindActiveByEmail(ctx context.Context, email string) (*models.User, error) {
+	u := &models.User{}
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, keycloak_sub, email, COALESCE(display_name, '') AS display_name, avatar_url, status, created_at, last_login_at
+		FROM users
+		WHERE lower(email) = lower($1) AND status = 'active'
+	`, email).Scan(&u.ID, &u.Subject, &u.Email, &u.DisplayName, &u.AvatarURL, &u.Status, &u.CreatedAt, &u.LastLoginAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find user by email: %w", err)
+	}
+	return u, nil
 }
 
 // SearchByEmail searches for users by email (ILIKE substring match)
