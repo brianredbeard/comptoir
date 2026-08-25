@@ -1,7 +1,7 @@
 # Authorization Hardening: Platform-Admin ReBAC + Step-Up + Pre-Handler Authz Enforcement (TM-004, TM-027)
 
 Created: 2026-08-24
-Status: Draft (revision 6 — addresses review rounds 1–5)
+Status: Draft (revision 7 — addresses review rounds 1–6)
 Author: Claude (Opus 4.8) with Brian 'redbeard' Harrington
 Scope: Threat-model remediation bucket 1 — authorization hardening
 
@@ -127,12 +127,15 @@ TM-027 failure.
 Because the full set of `Authenticated` routes is large and lives in code, this is
 enforced by a **code-owned registry assertion**, not a hand-maintained spec table
 (resolves round-5 #2; the only table in this doc is the platform-admin table):
-each `Authenticated` route must be listed in an explicit in-repo allowlist
-(`routeauthz` package) carrying a one-line justification and the name of an
-**isolation test** proving the handler neither reads nor mutates another
-principal's data. The manifest test (Component D) fails if a route is declared
-`Authenticated` without a matching allowlist entry, so new `Authenticated` routes
-force a conscious, tested decision.
+each `Authenticated` route is an entry in a **table-driven test registry** in the
+`routeauthz` package: a slice of `{Method, Pattern, Justification string; Test
+func(t *testing.T)}` where the `Test` field is an **executable isolation test
+func** (a real function value, not a string name) proving the handler neither
+reads nor mutates another principal's data. A test iterates the slice and runs
+each `Test` as a subtest, so a missing or renamed test is a compile error, not a
+dangling string (resolves round-6 #2). The manifest test (Component D) fails if a
+route is declared `Authenticated` without a matching registry entry, so new
+`Authenticated` routes force a conscious, tested decision.
 
 ### Production middleware topology (resolves round-3 #1, #2, #6; round-2 #2)
 
@@ -310,10 +313,12 @@ moderation resolution, and admin profile edits. Read-only admin endpoints are
   freshness change occurs. **Memory** store does the same steps under its mutex.
   A new migration adds `step_up_states(state PK, session_id, expected_sub,
   return_to, expires_at, created_at)` with an `expires_at` index. Expired rows are
-  reaped (resolves round-5 #4) both **opportunistically** (`Begin` issues a
-  `DELETE FROM step_up_states WHERE expires_at < now()` — cheap via the index) and
-  by the existing periodic session-cleanup ticker, so abandoned step-ups don't
-  accumulate. A test round-trips a refreshed session back through `json.Unmarshal`
+  reaped **opportunistically** on each `Begin` (`DELETE FROM step_up_states WHERE
+  expires_at < now()` — cheap via the index), which is the **sole** cleanup
+  mechanism (resolves round-5 #4 and round-6 #1: there is no existing periodic
+  session-cleanup worker — the postgres session store only deletes on logout —
+  so this doc does not rely on one; step-up initiation happens often enough that
+  opportunistic cleanup keeps the table bounded). A test round-trips a refreshed session back through `json.Unmarshal`
   to confirm `AuthTime` (RFC3339Nano / timezone) survives (round-4 #5).
 
   `SessionStoreInterface` is unchanged for the general path; `StepUpStore` is a
@@ -479,7 +484,7 @@ enumerated in the manifest with their `Permission` policy or listed as
 | 2 | `RequireScope` is a no-op for session/OIDC | `Scopes` is a separate credential-constraint axis; it never satisfies the `Authz` axis (Component C). |
 | 3 | Step-up flow incomplete | Full flow: initiation endpoint with correlated single-use TTL state, validated same-origin `return_to`, callback distinguishes login/step-up and updates the session; session data plumbed to context (Component E). |
 | 4 | Admin principals vs step-up | Sensitive mutations restricted to session-authenticated humans; other principals get `403 STEP_UP_UNSUPPORTED` (Component E). |
-| 5 | `AdminOnly` can't get a checker | `RequireAdmin(checker)` factory; all call sites/constructors enumerated; no package global (Component B). |
+| 5 | `AdminOnly` can't get a checker | ~~`RequireAdmin(checker)` factory~~ **SUPERSEDED by round-4 #3**: no `RequireAdmin` middleware; the registry `PlatformAdmin` policy is the sole admin gate and `RequirePlatformAdmin` is the shared primitive (Component B). |
 | 6 | Break-glass not reversible / IdP claim | Bootstrap reconciles the dedicated `bootstrap_admin` relation; IdP-independence claim narrowed to authorization-not-authentication (Component A). |
 | 7 | Manifest ≠ enforcement; router not testable | Single registry drives enforcement AND the manifest; router assembly extracted to `buildRouter` for CI across capability combos (Components C, D). |
 | 8 | Writer wrapper interface contract | Wrapper demoted to diagnostic; if retained, forwards `Flusher`/`Hijacker`/`Pusher`/`ReaderFrom` via `ResponseController` (Component C). |
