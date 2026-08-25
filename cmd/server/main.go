@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -123,9 +124,37 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("loading config: %w", err)
 	}
 
-	// Fail closed on insecure configuration in non-dev modes (TM-002).
+	// Vault client (nil if CHATPLATFORM_VAULT_ADDR is unset). Created before the
+	// security validation so the encryption key and gateway HMAC secret can be
+	// sourced from Vault, with the env vars as a fallback (TM-008).
+	vaultClient, err := vault.NewClient(cfg.Vault.Addr, cfg.Vault.Token)
+	if err != nil && cfg.Vault.Addr != "" {
+		slog.Error("vault configured but unreachable (will use env/DB fallback)", "error", err, "addr", cfg.Vault.Addr)
+	}
+	if vaultClient != nil {
+		defer vaultClient.Close()
+	}
+
+	secretsPath := os.Getenv("CHATPLATFORM_VAULT_SECRETS_PATH")
+	if secretsPath == "" {
+		secretsPath = "secret/data/chatplatform/keys"
+	}
+	if encKeyHex, src := vault.ResolveSecret(vaultClient, secretsPath, "encryption_key", "CHATPLATFORM_ENCRYPTION_KEY"); encKeyHex != "" {
+		cfg.EncryptionKey = encKeyHex
+		slog.Info("encryption key resolved", "source", src)
+	}
+	hmacSecret, hmacSrc := vault.ResolveSecret(vaultClient, secretsPath, "gateway_hmac_secret", "GATEWAY_KEY_HMAC_SECRET")
+
+	// Fail closed on insecure configuration in non-dev modes (TM-002/008).
 	if err := cfg.ValidateSecurity(); err != nil {
 		return fmt.Errorf("insecure configuration: %w", err)
+	}
+
+	// Install the validated encryption key for credential-at-rest crypto (TM-008).
+	// In dev the key may be empty (validation is skipped); crypto then falls back
+	// to the env var.
+	if key, derr := hex.DecodeString(cfg.EncryptionKey); derr == nil && len(key) == 32 {
+		vault.SetEncryptionKey(key)
 	}
 
 	// Force Secure cookies / unconditional HSTS outside dev mode (TM-026).
@@ -298,22 +327,13 @@ func run(logger *slog.Logger) error {
 		patHandler = auth.NewPATHandler(patStore)
 	}
 
-	// STANDARD/SCALED-only services (require Postgres)
-	var vaultClient *vault.Client
+	// STANDARD/SCALED-only services (require Postgres). The Vault client is set up
+	// earlier during secret resolution (TM-008).
 	var auditStoreGlobal *audit.Store
 	var auditLogger *audit.Logger
 	var providerRegistry *llm.ProviderRegistry
 
 	if rt.DB.Pool != nil {
-		// Set up Vault client (optional)
-		vaultClient, err = vault.NewClient(cfg.Vault.Addr, cfg.Vault.Token)
-		if err != nil && cfg.Vault.Addr != "" {
-			slog.Error("vault configured but unreachable (will use encrypted DB fallback)", "error", err, "addr", cfg.Vault.Addr)
-		}
-		if vaultClient != nil {
-			defer vaultClient.Close()
-		}
-
 		// Set up audit logger
 		auditStoreGlobal = audit.NewStore(rt.DB.Pool.Pool)
 		auditLogger = audit.NewLogger(auditStoreGlobal, 1000)
@@ -333,9 +353,9 @@ func run(logger *slog.Logger) error {
 	// gk_ bearer tokens fall through to the OIDC path (401).
 	var gatewayKeyStore *auth.GatewayKeyStore
 	if rt.DB.Pool != nil {
-		if secret := os.Getenv("GATEWAY_KEY_HMAC_SECRET"); secret != "" {
-			gatewayKeyStore = auth.NewGatewayKeyStore(rt.DB.Pool.Pool, vaultClient, []byte(secret))
-			slog.Info("gateway key (gk_) auth enabled")
+		if hmacSecret != "" {
+			gatewayKeyStore = auth.NewGatewayKeyStore(rt.DB.Pool.Pool, vaultClient, []byte(hmacSecret))
+			slog.Info("gateway key (gk_) auth enabled", "secret_source", hmacSrc)
 		} else {
 			slog.Warn("GATEWAY_KEY_HMAC_SECRET not set — gateway key (gk_) auth disabled")
 		}

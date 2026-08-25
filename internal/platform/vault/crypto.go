@@ -8,21 +8,52 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync"
 )
 
-// Encrypt encrypts data with AES-256-GCM using the key from CHATPLATFORM_ENCRYPTION_KEY
-func Encrypt(plaintext []byte) ([]byte, error) {
+var (
+	encKeyMu sync.RWMutex
+	encKey   []byte
+)
+
+// SetEncryptionKey installs the resolved 32-byte AES-256 key used by Encrypt and
+// Decrypt. Called once at startup after secret resolution (Vault-preferred, env
+// fallback). Callers that never set it fall back to CHATPLATFORM_ENCRYPTION_KEY
+// (dev/tests). TM-008.
+func SetEncryptionKey(key []byte) {
+	encKeyMu.Lock()
+	encKey = key
+	encKeyMu.Unlock()
+}
+
+// resolveKey returns the installed key, or decodes CHATPLATFORM_ENCRYPTION_KEY
+// as a fallback. It enforces the 32-byte length in both paths.
+func resolveKey() ([]byte, error) {
+	encKeyMu.RLock()
+	k := encKey
+	encKeyMu.RUnlock()
+	if len(k) == 32 {
+		return k, nil
+	}
 	keyHex := os.Getenv("CHATPLATFORM_ENCRYPTION_KEY")
 	if keyHex == "" {
 		return nil, fmt.Errorf("CHATPLATFORM_ENCRYPTION_KEY not set")
 	}
-
 	key, err := hex.DecodeString(keyHex)
 	if err != nil {
 		return nil, fmt.Errorf("invalid encryption key: %w", err)
 	}
 	if len(key) != 32 {
 		return nil, fmt.Errorf("encryption key must be 32 bytes (64 hex chars)")
+	}
+	return key, nil
+}
+
+// Encrypt encrypts data with AES-256-GCM using the key from CHATPLATFORM_ENCRYPTION_KEY
+func Encrypt(plaintext []byte) ([]byte, error) {
+	key, err := resolveKey()
+	if err != nil {
+		return nil, err
 	}
 
 	block, err := aes.NewCipher(key)
@@ -46,14 +77,9 @@ func Encrypt(plaintext []byte) ([]byte, error) {
 
 // Decrypt decrypts data encrypted with Encrypt
 func Decrypt(ciphertext []byte) ([]byte, error) {
-	keyHex := os.Getenv("CHATPLATFORM_ENCRYPTION_KEY")
-	if keyHex == "" {
-		return nil, fmt.Errorf("CHATPLATFORM_ENCRYPTION_KEY not set")
-	}
-
-	key, err := hex.DecodeString(keyHex)
+	key, err := resolveKey()
 	if err != nil {
-		return nil, fmt.Errorf("invalid encryption key: %w", err)
+		return nil, err
 	}
 
 	block, err := aes.NewCipher(key)
