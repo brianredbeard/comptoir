@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	appAudit "github.com/redhat/chatplatform/internal/audit"
 	"github.com/redhat/chatplatform/internal/auth"
 	"github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/pkg/api"
@@ -151,6 +152,13 @@ func (h *Handler) HandleCreateShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Audit share-link creation with its visibility (TM-017).
+	actorType, actorID := auth.ActorInfo(r.Context())
+	appAudit.LogEventWithDetail(r.Context(), actorID, actorType, "share.create", "conversation", conversationID.String(), map[string]any{
+		"share_id":   link.ID.String(),
+		"visibility": link.Visibility,
+	})
+
 	api.WriteJSON(w, http.StatusCreated, map[string]interface{}{"link": link})
 }
 
@@ -232,6 +240,12 @@ func (h *Handler) HandleRevokeShare(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to revoke share link")
 		return
 	}
+
+	// Audit share-link revocation (TM-017).
+	actorType, actorID := auth.ActorInfo(r.Context())
+	appAudit.LogEventWithDetail(r.Context(), actorID, actorType, "share.revoke", "conversation", link.ConversationID.String(), map[string]any{
+		"share_id": linkID.String(),
+	})
 
 	w.WriteHeader(http.StatusNoContent)
 }

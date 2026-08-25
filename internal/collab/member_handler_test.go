@@ -2,6 +2,7 @@ package collab
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -131,6 +132,28 @@ func TestHandleRemoveMember(t *testing.T) {
 		h.HandleRemoveMember(w, req)
 
 		assert.Equal(t, http.StatusForbidden, w.Code)
+	})
+
+	// TM-024: a failed SpiceDB delete must not report success (the member could
+	// silently retain access).
+	t.Run("does not report success when the relationship delete fails", func(t *testing.T) {
+		checker := &mockChecker{checkResult: true, writeErr: errors.New("spicedb unavailable")}
+		h := NewHandler(nil, checker, nil)
+
+		wsID := uuid.New()
+		userID := uuid.New()
+		req := httptest.NewRequest("DELETE", "/workspaces/"+wsID.String()+"/members/"+userID.String(), nil)
+		req = req.WithContext(userContext())
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", wsID.String())
+		rctx.URLParams.Add("userId", userID.String())
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		w := httptest.NewRecorder()
+
+		h.HandleRemoveMember(w, req)
+
+		assert.Equal(t, http.StatusServiceUnavailable, w.Code)
+		assert.NotEqual(t, http.StatusNoContent, w.Code)
 	})
 }
 

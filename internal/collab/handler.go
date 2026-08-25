@@ -302,8 +302,22 @@ func (h *Handler) HandleAddMember(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		h.checker.WriteRelationships(r.Context(), []rebac.RelationshipUpdate{
+		// Surface the SpiceDB write result: a silently-dropped grant would leave
+		// the UI showing a member who has no access (and vice-versa for TM-024).
+		if err := h.checker.WriteRelationships(r.Context(), []rebac.RelationshipUpdate{
 			{Operation: rebac.RelationshipCreate, ResourceType: "workspace", ResourceID: wsID.String(), Relation: req.Role, SubjectType: subjectType, SubjectID: req.UserID},
+		}); err != nil {
+			slog.Error("grant workspace membership failed", "error", err, "workspace_id", wsID, "subject", req.UserID, "role", req.Role)
+			api.WriteError(w, http.StatusServiceUnavailable, "SPICEDB_UNAVAILABLE", "failed to grant membership")
+			return
+		}
+
+		// Audit the privilege grant so it can be attributed after the fact (TM-017).
+		actorType, actorID := auth.ActorInfo(r.Context())
+		appAudit.LogEventWithDetail(r.Context(), actorID, actorType, "workspace.member.add", "workspace", wsID.String(), map[string]any{
+			"subject_type": subjectType,
+			"subject_id":   req.UserID,
+			"role":         req.Role,
 		})
 	}
 

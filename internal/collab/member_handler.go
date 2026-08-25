@@ -8,6 +8,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/redhat/chatplatform/internal/admin"
+	appAudit "github.com/redhat/chatplatform/internal/audit"
 	"github.com/redhat/chatplatform/internal/auth"
 	"github.com/redhat/chatplatform/internal/authz"
 	"github.com/redhat/chatplatform/internal/rebac"
@@ -220,9 +221,12 @@ func (h *Handler) HandleRemoveMember(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		// Remove all roles for this subject (user or service account)
+		// Remove all roles for this subject (user or service account). If ANY
+		// delete fails we must not report success — the member could silently
+		// retain access while the UI shows them removed (TM-024).
+		var writeErr error
 		for _, role := range []string{"admin", "editor", "viewer"} {
-			h.checker.WriteRelationships(r.Context(), []rebac.RelationshipUpdate{
+			if err := h.checker.WriteRelationships(r.Context(), []rebac.RelationshipUpdate{
 				{
 					Operation:    rebac.RelationshipDelete,
 					ResourceType: "workspace",
@@ -231,8 +235,22 @@ func (h *Handler) HandleRemoveMember(w http.ResponseWriter, r *http.Request) {
 					SubjectType:  subjectType,
 					SubjectID:    userID,
 				},
-			})
+			}); err != nil {
+				slog.Error("remove workspace membership failed", "error", err, "workspace_id", wsID, "subject", userID, "role", role)
+				writeErr = err
+			}
 		}
+		if writeErr != nil {
+			api.WriteError(w, http.StatusServiceUnavailable, "SPICEDB_UNAVAILABLE", "failed to remove member; access may persist — retry")
+			return
+		}
+
+		// Audit the revocation (TM-017).
+		actorType, actorID := auth.ActorInfo(r.Context())
+		appAudit.LogEventWithDetail(r.Context(), actorID, actorType, "workspace.member.remove", "workspace", wsID, map[string]any{
+			"subject_type": subjectType,
+			"subject_id":   userID,
+		})
 	}
 
 	w.WriteHeader(http.StatusNoContent)
