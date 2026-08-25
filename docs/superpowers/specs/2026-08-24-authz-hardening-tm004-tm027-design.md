@@ -1,7 +1,7 @@
 # Authorization Hardening: Platform-Admin ReBAC + Step-Up + Pre-Handler Authz Enforcement (TM-004, TM-027)
 
 Created: 2026-08-24
-Status: Draft (revision 5 — addresses review rounds 1–4)
+Status: Draft (revision 6 — addresses review rounds 1–5)
 Author: Claude (Opus 4.8) with Brian 'redbeard' Harrington
 Scope: Threat-model remediation bucket 1 — authorization hardening
 
@@ -119,12 +119,20 @@ it never satisfies the `Authz` axis.
 
 `Authenticated` semantics are **narrow** (resolves round-2 #4): it is permitted
 **only** for routes that operate solely on the authenticated principal's own data
-or on non-sensitive global reads (e.g. `/api/v1/me`, capability listing). It must
-never carry a resource ID that implies a per-resource decision — such routes use
-`Permission` or `HandlerEnforced`. Every `Authenticated` route appears in the
-policy table (below) with a one-line justification and a test asserting it
-neither reads nor mutates another principal's data. Misusing `Authenticated` for a
-resource route is exactly the TM-027 failure, so the table + tests gate it.
+or on non-sensitive global reads (e.g. `/api/v1/me`). It must never carry a
+resource ID that implies a per-resource decision — such routes use `Permission`
+or `HandlerEnforced`. Misusing `Authenticated` for a resource route is exactly the
+TM-027 failure.
+
+Because the full set of `Authenticated` routes is large and lives in code, this is
+enforced by a **code-owned registry assertion**, not a hand-maintained spec table
+(resolves round-5 #2; the only table in this doc is the platform-admin table):
+each `Authenticated` route must be listed in an explicit in-repo allowlist
+(`routeauthz` package) carrying a one-line justification and the name of an
+**isolation test** proving the handler neither reads nor mutates another
+principal's data. The manifest test (Component D) fails if a route is declared
+`Authenticated` without a matching allowlist entry, so new `Authenticated` routes
+force a conscious, tested decision.
 
 ### Production middleware topology (resolves round-3 #1, #2, #6; round-2 #2)
 
@@ -163,6 +171,14 @@ serverHandler =
      `auth.Middleware` around an authorization continuation, so the principal is
      populated *before* policy evaluation. The duplicate `r.Use(authMiddleware)` on
      the protected groups is **removed** (auth happens here, once).
+     `auth.Middleware` writes its own authentication failures directly
+     (`api.WriteError`, `internal/auth/middleware.go:272`) and returns without
+     re-entering the dispatcher, so for `Policy.ErrorStyle == "openai"` the
+     dispatcher wraps the `auth.Middleware` invocation with
+     `openaicompat.OpenAIErrorRewriterMiddleware` (the existing tested pattern) so
+     **authentication** denials — missing credentials, invalid token, unknown
+     user, invalid gateway key — are OpenAI-formatted too, not only post-auth
+     authorization denials (resolves round-5 #1).
   5. The continuation evaluates the policy using the principal (from the auth'd
      request) and the **matched param map from `matchCtx`** (not `chi.URLParam` on
      the request). **Every registered policy always fails closed** on deny /
@@ -198,7 +214,11 @@ serverHandler =
   OpenAI-formatted; (e) nested-mount / wildcard / `HEAD` / 405 resolve correctly;
   (f) **a non-admin on a `PlatformAdmin` route is denied even in `log` mode**
   (round-4 #1); (g) handler-observed route pattern + repeated/nested URL params
-  equal normal chi dispatch (round-4 #2).
+  equal normal chi dispatch (round-4 #2); (h) on `/openai/v1`, **authentication**
+  failures (missing credentials, invalid token, unknown user, invalid gateway key)
+  are OpenAI-formatted, not just post-auth authorization denials (round-5 #1).
+- `Authenticated` allowlist (round-5 #2): the manifest test fails a route declared
+  `Authenticated` with no allowlist entry; each entry names an isolation test.
 
 ### Response-writer wrapper → diagnostic only (resolves #8)
 
@@ -289,9 +309,12 @@ moderation resolution, and admin profile edits. Read-only admin endpoints are
   does (resolves round-3 #4); on any failure the state is **not** consumed and no
   freshness change occurs. **Memory** store does the same steps under its mutex.
   A new migration adds `step_up_states(state PK, session_id, expected_sub,
-  return_to, expires_at, created_at)` with an `expires_at` index. A test
-  round-trips a refreshed session back through `json.Unmarshal` to confirm
-  `AuthTime` (RFC3339Nano / timezone) survives (round-4 #5).
+  return_to, expires_at, created_at)` with an `expires_at` index. Expired rows are
+  reaped (resolves round-5 #4) both **opportunistically** (`Begin` issues a
+  `DELETE FROM step_up_states WHERE expires_at < now()` — cheap via the index) and
+  by the existing periodic session-cleanup ticker, so abandoned step-ups don't
+  accumulate. A test round-trips a refreshed session back through `json.Unmarshal`
+  to confirm `AuthTime` (RFC3339Nano / timezone) survives (round-4 #5).
 
   `SessionStoreInterface` is unchanged for the general path; `StepUpStore` is a
   separate, small interface so `SessionData`/the OAuth token are never exposed.
@@ -308,16 +331,21 @@ moderation resolution, and admin profile edits. Read-only admin endpoints are
   `401 STEP_UP_REQUIRED` with `{ "step_up_url": ".../auth/step-up?return_to=..." }`
   when `now - AuthTime > maxAge` (default 5 min, `CHATPLATFORM_ADMIN_STEPUP_MAX_AGE`)
   or `AuthTime` is zero (fail-closed).
-- **Callback** distinguishes step-up from login by looking the incoming `state` up
-  as a step-up record (vs the login state cookie). For step-up it verifies the
-  fresh ID token, then requires `auth_time` recent and **not unreasonably in the
-  future** (small skew allowance), and calls `StepUpStore.Complete(state,
-  freshSub, authTime, acr)`, which (per Component E's store section) **atomically**:
-  consumes the single-use state, rejects unless `expected_sub == freshSub ==
-  session.UserSub`, and refreshes the session's `AuthTime`/`Acr` — all in one
-  transaction, so a different or non-admin identity cannot refresh an admin
-  session (round-2 #1). On success it redirects to the validated `return_to`; on
-  any failure the state is not consumed and the session is unchanged.
+- **Callback dispatch** is deterministic and needs **no non-consuming lookup**
+  operation on `StepUpStore` (resolves round-5 #3):
+  1. If the incoming `state` equals the login `oauth_state` cookie → the existing
+     **login** flow (unchanged).
+  2. Otherwise treat it as **step-up**: exchange the code, verify the fresh ID
+     token, require `auth_time` recent and **not unreasonably in the future**
+     (small skew), then call `StepUpStore.Complete(state, freshSub, authTime,
+     acr)`, which (per the store section) **atomically** consumes the single-use
+     state, rejects unless `expected_sub == freshSub == session.UserSub`, and
+     refreshes the session's `AuthTime`/`Acr` in one transaction — so a different
+     or non-admin identity cannot refresh an admin session (round-2 #1). On success
+     redirect to the validated `return_to`.
+  3. An unknown/expired state → `Complete` returns an error → `INVALID_STATE`; the
+     state is not consumed and the session is unchanged.
+  `StepUpStore` therefore exposes only `Begin` and `Complete` (no public lookup).
 - Test: "a different user completes step-up → denied, original session unchanged."
 
 ## Route policy table (resolves round-2 #5)
@@ -411,9 +439,12 @@ enumerated in the manifest with their `Permission` policy or listed as
   request ID + security headers; an `/openai/v1` auth/authz denial is
   OpenAI-formatted; a gateway-key principal is rejected on a non-`/openai/v1`
   route.
-- Step-up store (round-3 #3, #4): `Complete` on the postgres store updates via
-  `data->>'UserSub'` and requires `RowsAffected==1`; concurrent `Complete` on the
-  same state → exactly one succeeds; refresh-failure leaves state unconsumed.
+- Step-up store (round-3 #3/#4, round-4 #5): `Complete` on the postgres store
+  refreshes the session via `SELECT ... FOR UPDATE` → `json.Unmarshal` →
+  set `AuthTime`/`Acr` → `json.Marshal` → `UPDATE`, all in the state-consuming
+  transaction; concurrent `Complete` on the same state → exactly one succeeds;
+  refresh-failure leaves state unconsumed; a refreshed session round-trips through
+  `json.Unmarshal` with `AuthTime` intact.
 - Routing edge cases (round-3 #6): nested mount, wildcard, `HEAD`, and
   method-not-allowed resolve to the correct policy / 404 / 405.
 - Manifest completeness (round-3 #5): the walked `PlatformAdmin` route set equals
@@ -484,3 +515,13 @@ enumerated in the manifest with their `Permission` policy or listed as
 | 3 | `RequireAdmin` vs registry = two sources of truth | Registry `PlatformAdmin` is the **sole** route-level admin gate; `AdminOnly`/inline group checks removed from registered routes; only `RequirePlatformAdmin` remains as the shared primitive; no `RequireAdmin` middleware (Component B). |
 | 4 | Table lists an unmounted route | `/admin/messages/deleted` is not mounted in `main.go`; excluded from the authoritative table with a note (Component table). |
 | 5 | JSON time round-trip fragility | Session refresh is a read-modify-write via `json.Unmarshal`/`Marshal` (not hand-built `jsonb_set`); a test round-trips `AuthTime` (RFC3339Nano/timezone) (Component E). |
+
+### Round 5
+
+| # | Finding | Resolution |
+|---|---|---|
+| 1 | OpenAI auth errors can't use `Policy.ErrorStyle` | For `ErrorStyle=="openai"` the dispatcher wraps the `auth.Middleware` invocation in `openaicompat.OpenAIErrorRewriterMiddleware`, so authentication failures (missing creds, invalid token, unknown user, invalid gateway key) are OpenAI-formatted; tests cover each (Component C). |
+| 2 | `Authenticated` inventory absent | Requirement changed to a code-owned allowlist in `routeauthz` (justification + isolation-test name per route), enforced by the manifest test — not a hand-maintained spec table (Component C). |
+| 3 | Callback classification lacks an interface op | Deterministic dispatch: login-cookie match → login; else exchange+verify then `StepUpStore.Complete`; unknown/expired → `INVALID_STATE`. No non-consuming lookup; `StepUpStore` stays `Begin`/`Complete` (Component E). |
+| 4 | Expired step-up records never cleaned | Opportunistic `DELETE ... WHERE expires_at < now()` on `Begin` + the existing periodic session-cleanup ticker, via the `expires_at` index (Component E). |
+| 5 | Stale test description | Testing section updated to the read-modify-write (`SELECT ... FOR UPDATE`) design (Testing). |
