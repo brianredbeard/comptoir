@@ -4,9 +4,9 @@ import (
 	"os"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/redhat/chatplatform/internal/platform/config"
 	"github.com/redhat/chatplatform/internal/platform/runtime"
+	"github.com/stretchr/testify/assert"
 )
 
 func TestCapabilityGating(t *testing.T) {

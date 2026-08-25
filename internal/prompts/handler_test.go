@@ -121,12 +121,12 @@ func serviceAccountCtx() context.Context {
 	saID := uuid.New()
 	clientID := "service-account-client-id"
 	principal := &auth.PrincipalContext{
-		PrincipalType:     auth.PrincipalServiceAccount,
-		PrincipalID:       "sa|" + saID.String(),
-		AuthMethod:        auth.AuthMethodClientCredential,
-		ServiceAccountID:  &saID,
-		KeycloakSubject:   "sa|" + saID.String(),
-		KeycloakClientID:  &clientID,
+		PrincipalType:    auth.PrincipalServiceAccount,
+		PrincipalID:      "sa|" + saID.String(),
+		AuthMethod:       auth.AuthMethodClientCredential,
+		ServiceAccountID: &saID,
+		KeycloakSubject:  "sa|" + saID.String(),
+		KeycloakClientID: &clientID,
 	}
 	return auth.WithPrincipal(context.Background(), principal)
 }

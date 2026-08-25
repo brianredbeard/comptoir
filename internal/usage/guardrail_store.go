@@ -141,10 +141,10 @@ func (s *GuardrailStore) Get(ctx context.Context, guardrailID uuid.UUID) (*Guard
 
 // ValidRuleTypes are the allowed guardrail rule types.
 var ValidRuleTypes = map[string]bool{
-	"content_filter":       true,
-	"topic_restriction":    true,
-	"token_limit":          true,
-	"injection_detection":  true,
+	"content_filter":      true,
+	"topic_restriction":   true,
+	"token_limit":         true,
+	"injection_detection": true,
 }
 
 // ValidActions are the allowed guardrail actions.

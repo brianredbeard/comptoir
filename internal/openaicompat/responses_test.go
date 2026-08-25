@@ -14,9 +14,9 @@ import (
 	"github.com/mozilla-ai/any-llm-go/providers"
 	"github.com/redhat/chatplatform/internal/auth"
 	"github.com/redhat/chatplatform/pkg/aigateway/core"
+	oaiproto "github.com/redhat/chatplatform/pkg/aigateway/protocol/openai"
 	"github.com/redhat/chatplatform/pkg/aigateway/runtime"
 	"github.com/redhat/chatplatform/pkg/models"
-	oaiproto "github.com/redhat/chatplatform/pkg/aigateway/protocol/openai"
 )
 
 // Mock ResponseStore for testing

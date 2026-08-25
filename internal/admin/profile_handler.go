@@ -94,4 +94,3 @@ func (h *ProfileHandler) HandleAdminUpdateProfile(w http.ResponseWriter, r *http
 
 	api.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
-

@@ -14,10 +14,10 @@ import (
 	"github.com/redhat/chatplatform/internal/auth"
 	"github.com/redhat/chatplatform/pkg/aigateway/core"
 	"github.com/redhat/chatplatform/pkg/aigateway/policy"
+	oaiproto "github.com/redhat/chatplatform/pkg/aigateway/protocol/openai"
 	"github.com/redhat/chatplatform/pkg/aigateway/runtime"
 	"github.com/redhat/chatplatform/pkg/aigateway/tools"
 	"github.com/redhat/chatplatform/pkg/api"
-	oaiproto "github.com/redhat/chatplatform/pkg/aigateway/protocol/openai"
 )
 
 // maxCompletionBodyBytes bounds request bodies on the OpenAI-compatible
@@ -29,7 +29,7 @@ type Handler struct {
 	runtime        *runtime.Runtime
 	responseStore  ResponseStore
 	gatewayPolicy  policy.Evaluator // preflight policy for endpoints that bypass runtime.Execute
-	headersEnabled bool              // Phase 8B: feature flag for X-Gateway-* headers
+	headersEnabled bool             // Phase 8B: feature flag for X-Gateway-* headers
 }
 
 // HandlerOption configures a Handler.
@@ -281,9 +281,9 @@ func (h *Handler) writeRuntimeError(w http.ResponseWriter, err error) {
 			w.WriteHeader(http.StatusUnprocessableEntity)
 			resp := map[string]interface{}{
 				"error": map[string]interface{}{
-					"message": fmt.Sprintf("model alias %q is ambiguous", ambigErr.Alias),
-					"type":    "invalid_request_error",
-					"code":    "MODEL_ALIAS_AMBIGUOUS",
+					"message":    fmt.Sprintf("model alias %q is ambiguous", ambigErr.Alias),
+					"type":       "invalid_request_error",
+					"code":       "MODEL_ALIAS_AMBIGUOUS",
 					"candidates": ambigErr.Candidates,
 				},
 			}
@@ -440,4 +440,3 @@ func (h *Handler) HandleGetModel(w http.ResponseWriter, r *http.Request) {
 
 	oaiproto.WriteJSON(w, http.StatusOK, resp)
 }
-

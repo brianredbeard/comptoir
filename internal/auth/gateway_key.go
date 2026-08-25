@@ -32,18 +32,18 @@ var ValidGatewayKeyScopes = map[string]bool{
 
 // GatewayKey represents a gateway API key (metadata only — no plaintext).
 type GatewayKey struct {
-	ID          uuid.UUID  `json:"id"`
-	WorkspaceID uuid.UUID  `json:"workspace_id"`
-	Name        string     `json:"name"`
-	Description string     `json:"description,omitempty"`
+	ID          uuid.UUID `json:"id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	Name        string    `json:"name"`
+	Description string    `json:"description,omitempty"`
 	// Exactly one owner is set: a user or a service account.
 	OwnerUserID           *uuid.UUID `json:"owner_user_id,omitempty"`
 	OwnerServiceAccountID *uuid.UUID `json:"owner_service_account_id,omitempty"`
 	Scopes                []string   `json:"scopes"`
-	Enabled     bool       `json:"enabled"`
-	CreatedAt   time.Time  `json:"created_at"`
-	LastUsedAt  *time.Time `json:"last_used_at,omitempty"`
-	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
+	Enabled               bool       `json:"enabled"`
+	CreatedAt             time.Time  `json:"created_at"`
+	LastUsedAt            *time.Time `json:"last_used_at,omitempty"`
+	ExpiresAt             *time.Time `json:"expires_at,omitempty"`
 }
 
 // GatewayKeyWithToken includes the plaintext key (returned only on create).

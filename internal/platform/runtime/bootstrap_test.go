@@ -4,9 +4,9 @@ import (
 	"context"
 	"testing"
 
+	"github.com/redhat/chatplatform/internal/platform/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/redhat/chatplatform/internal/platform/config"
 )
 
 func TestBootstrap(t *testing.T) {

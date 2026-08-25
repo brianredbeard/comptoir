@@ -47,7 +47,7 @@ func TestEngine_StartStop(t *testing.T) {
 
 	// Expect orphaned run recovery on startup
 	mock.ExpectExec("UPDATE agent_runs SET status = 'failed'").
-		WithArgs(pgxmock.AnyArg()). // olderThan duration
+		WithArgs(pgxmock.AnyArg()).                      // olderThan duration
 		WillReturnResult(pgxmock.NewResult("UPDATE", 0)) // No orphaned runs
 
 	// Expect polling cycles: startup immediate + one ticker poll at 100ms

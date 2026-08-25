@@ -247,9 +247,9 @@ func (h *Handler) HandleUpdate(w http.ResponseWriter, r *http.Request) {
 }
 
 type AddMemberRequest struct {
-	UserID      string `json:"user_id"`       // UUID for users, client ID for service accounts
-	Role        string `json:"role"`          // viewer, editor, admin
-	SubjectType string `json:"subject_type"`  // "user" or "service_account" (defaults to "user")
+	UserID      string `json:"user_id"`      // UUID for users, client ID for service accounts
+	Role        string `json:"role"`         // viewer, editor, admin
+	SubjectType string `json:"subject_type"` // "user" or "service_account" (defaults to "user")
 }
 
 func (h *Handler) HandleAddMember(w http.ResponseWriter, r *http.Request) {

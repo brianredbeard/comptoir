@@ -134,9 +134,9 @@ func TestHandler_Update(t *testing.T) {
 	queryID := uuid.New()
 	userID := uuid.New()
 	store.queries[queryID] = &models.SavedQuery{
-		ID:      queryID,
-		UserID:  userID,
-		Name:    "Old Name",
+		ID:       queryID,
+		UserID:   userID,
+		Name:     "Old Name",
 		IsPinned: false,
 	}
 

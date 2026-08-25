@@ -22,7 +22,7 @@ type ProxyConfig struct {
 func DefaultProxyConfig() ProxyConfig {
 	return ProxyConfig{
 		MaxRequestBodySize:  1 * 1024 * 1024,  // 1MB
-		MaxResponseBodySize: 10 * 1024 * 1024,  // 10MB
+		MaxResponseBodySize: 10 * 1024 * 1024, // 10MB
 		RequestTimeout:      30 * time.Second,
 	}
 }

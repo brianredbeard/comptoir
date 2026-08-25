@@ -237,7 +237,9 @@ func (c *capturingRecorder) Record(ctx context.Context, userID uuid.UUID, worksp
 	c.model = modelID
 	return c.err
 }
-func (c *capturingRecorder) ValidatePricing(ctx context.Context, fullModelID string) error { return nil }
+func (c *capturingRecorder) ValidatePricing(ctx context.Context, fullModelID string) error {
+	return nil
+}
 func (c *capturingRecorder) GetUserBudget(ctx context.Context, userID uuid.UUID) (*float64, int, float64, error) {
 	return nil, 0, 0, nil
 }

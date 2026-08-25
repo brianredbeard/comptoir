@@ -127,7 +127,6 @@ func CalculateBudgetPeriodTyped(now time.Time, periodType string, resetDay int) 
 	}
 }
 
-
 // CheckBudget determines budget status and usage percentage
 func CheckBudget(spent float64, budget *float64) (status BudgetStatus, threshold float64) {
 	if budget == nil || *budget <= 0 {

@@ -119,4 +119,3 @@ func TestLLMExecutor_CountToolIterations(t *testing.T) {
 	count := countToolIterations(events)
 	assert.Equal(t, 2, count, "Should count only tool_call events")
 }
-

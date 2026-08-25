@@ -109,10 +109,10 @@ type OIDCClaims struct {
 	Name        string   `json:"name"`
 	DisplayName string   `json:"preferred_username"`
 	Groups      []string `json:"groups"`
-	ClientID    string   `json:"client_id"`    // Present in client credentials tokens
-	Azp         string   `json:"azp"`          // Authorized party - present in client credentials
-	TokenUse    string   `json:"token_use"`    // "access" for access tokens
-	GrantType   string   `json:"grant_type"`   // May indicate client_credentials
+	ClientID    string   `json:"client_id"`  // Present in client credentials tokens
+	Azp         string   `json:"azp"`        // Authorized party - present in client credentials
+	TokenUse    string   `json:"token_use"`  // "access" for access tokens
+	GrantType   string   `json:"grant_type"` // May indicate client_credentials
 }
 
 // OIDCAuthProvider implements the Provider interface using OIDC/Keycloak
@@ -205,12 +205,12 @@ type ExtendedValidator interface {
 
 // BearerIdentity extends UserInfo with service account detection
 type BearerIdentity struct {
-	SubjectType     PrincipalType
-	Subject         string
-	Email           string
-	DisplayName     string
-	ClientID        string
-	Groups          []string
+	SubjectType      PrincipalType
+	Subject          string
+	Email            string
+	DisplayName      string
+	ClientID         string
+	Groups           []string
 	IsServiceAccount bool
 }
 
@@ -309,4 +309,3 @@ func (p *OIDCAuthProvider) ValidateBearerTokenExtended(ctx context.Context, toke
 		IsServiceAccount: isServiceAccount,
 	}, nil
 }
-

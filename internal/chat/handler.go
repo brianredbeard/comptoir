@@ -391,9 +391,9 @@ func (h *Handler) HandleForkConversation(w http.ResponseWriter, r *http.Request)
 
 	audit.LogEvent(r.Context(), user.ID.String(), "user", "conversation.fork", "conversation", forkedConv.ID.String())
 	api.WriteJSON(w, http.StatusCreated, map[string]interface{}{
-		"conversation":   forkedConv,
-		"message_count":  messageCount,
-		"source_id":      id.String(),
+		"conversation":  forkedConv,
+		"message_count": messageCount,
+		"source_id":     id.String(),
 	})
 }
 

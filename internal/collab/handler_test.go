@@ -465,8 +465,8 @@ func TestHandleAddMember(t *testing.T) {
 func TestAddMember_ServiceAccountAssignment(t *testing.T) {
 	store := &mockWorkspaceStore{}
 	checker := &mockChecker{
-		checkResult:  true,
-		writeErr:     nil,
+		checkResult: true,
+		writeErr:    nil,
 	}
 	h := NewHandler(store, checker, nil)
 

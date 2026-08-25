@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/redhat/chatplatform/pkg/models"
+	"github.com/stretchr/testify/assert"
 )
 
 func TestContextLimitError_Error(t *testing.T) {

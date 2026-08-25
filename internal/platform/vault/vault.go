@@ -10,8 +10,8 @@ import (
 
 // Client wraps the Vault API client
 type Client struct {
-	client *vaultapi.Client
-	renewCtx context.Context
+	client      *vaultapi.Client
+	renewCtx    context.Context
 	renewCancel context.CancelFunc
 }
 

@@ -10,9 +10,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
-	appAudit "github.com/redhat/chatplatform/internal/audit"
 	"github.com/jackc/pgx/v5"
 	"github.com/redhat/chatplatform/internal/audit"
+	appAudit "github.com/redhat/chatplatform/internal/audit"
 	"github.com/redhat/chatplatform/internal/auth"
 	"github.com/redhat/chatplatform/pkg/api"
 	"github.com/redhat/chatplatform/pkg/models"
@@ -64,11 +64,11 @@ type AuditStoreInterface interface {
 }
 
 type Handler struct {
-	providers   ProviderStoreInterface
-	models      ModelStoreInterface
-	users       UserStoreInterface
-	auditStore  AuditStoreInterface
-	configStore ConfigStoreInterface
+	providers     ProviderStoreInterface
+	models        ModelStoreInterface
+	users         UserStoreInterface
+	auditStore    AuditStoreInterface
+	configStore   ConfigStoreInterface
 	wizard        *WizardHandler
 	vaultClient   VaultClient
 	gatewaySeeder GatewaySeeder // optional: re-seed gateway ReBAC tuples on provider/model create

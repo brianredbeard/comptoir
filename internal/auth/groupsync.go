@@ -21,8 +21,8 @@ type GroupSyncPoolInterface interface {
 
 // GroupSyncer synchronizes Keycloak groups to teams table and SpiceDB relationships
 type GroupSyncer struct {
-	pool   GroupSyncPoolInterface
-	rebac  rebac.Checker
+	pool  GroupSyncPoolInterface
+	rebac rebac.Checker
 }
 
 // NewGroupSyncer creates a new group syncer

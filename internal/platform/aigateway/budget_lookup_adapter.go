@@ -14,11 +14,11 @@ import (
 // Caches both budget config AND spend with 30s TTL per plan's performance contract.
 // Task 22: Reverted to caching full state (config + spend) to match plan requirement.
 type BudgetLookupAdapter struct {
-	store       *usage.Store
-	cacheTTL    time.Duration
-	mu          sync.RWMutex
-	stateCache  map[string]*cachedBudgetState
-	lastPurge   time.Time
+	store      *usage.Store
+	cacheTTL   time.Duration
+	mu         sync.RWMutex
+	stateCache map[string]*cachedBudgetState
+	lastPurge  time.Time
 }
 
 type cachedBudgetState struct {

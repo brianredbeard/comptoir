@@ -87,7 +87,7 @@ func TestRecordUsage_PersistsActorAndBillingMetadata(t *testing.T) {
 			(*uuid.UUID)(nil), (*uuid.UUID)(nil), // offering/family IDs (nil for legacy tests)
 			pgxmock.AnyArg(),                     // Phase 8B: route_metadata
 			(*uuid.UUID)(nil), (*uuid.UUID)(nil), // Phase 8: deployment_id, integration_key_id
-			pgxmock.AnyArg(),                     // Phase 8: chargeback_tags
+			pgxmock.AnyArg(), // Phase 8: chargeback_tags
 		).
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
@@ -397,7 +397,7 @@ func TestUsageStore_Record_SnapshotsWorkspaceMetadata(t *testing.T) {
 			(*uuid.UUID)(nil), (*uuid.UUID)(nil), // offering/family IDs
 			pgxmock.AnyArg(),                     // Phase 8B: route_metadata
 			(*uuid.UUID)(nil), (*uuid.UUID)(nil), // Phase 8: deployment_id, integration_key_id
-			pgxmock.AnyArg(),                     // Phase 8: chargeback_tags
+			pgxmock.AnyArg(), // Phase 8: chargeback_tags
 		).
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
@@ -448,7 +448,7 @@ func TestUsageStore_Record_UsesUserDefaultCostCenterForPersonalChats(t *testing.
 			(*uuid.UUID)(nil), (*uuid.UUID)(nil), // offering/family IDs
 			pgxmock.AnyArg(),                     // Phase 8B: route_metadata
 			(*uuid.UUID)(nil), (*uuid.UUID)(nil), // Phase 8: deployment_id, integration_key_id
-			pgxmock.AnyArg(),                     // Phase 8: chargeback_tags
+			pgxmock.AnyArg(), // Phase 8: chargeback_tags
 		).
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
@@ -509,9 +509,9 @@ func TestRecordWithActor_DualWrite(t *testing.T) {
 			pgxmock.AnyArg(), pgxmock.AnyArg(), 100, 200, expectedCost, &costCenter,
 			"user", userID.String(), "session",
 			&offeringID, &familyID, // UUID fields
-			pgxmock.AnyArg(),       // Phase 8B: route_metadata JSONB (nil in this test)
+			pgxmock.AnyArg(),                     // Phase 8B: route_metadata JSONB (nil in this test)
 			(*uuid.UUID)(nil), (*uuid.UUID)(nil), // Phase 8: deployment_id, integration_key_id
-			pgxmock.AnyArg(),                     // Phase 8: chargeback_tags
+			pgxmock.AnyArg(), // Phase 8: chargeback_tags
 		).
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
@@ -558,7 +558,7 @@ func TestRecordWithActor_PassthroughNilIDs(t *testing.T) {
 			(*uuid.UUID)(nil), (*uuid.UUID)(nil), // nil UUID fields for passthrough
 			pgxmock.AnyArg(),                     // Phase 8B: route_metadata (nil in this test)
 			(*uuid.UUID)(nil), (*uuid.UUID)(nil), // Phase 8: deployment_id, integration_key_id
-			pgxmock.AnyArg(),                     // Phase 8: chargeback_tags
+			pgxmock.AnyArg(), // Phase 8: chargeback_tags
 		).
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
@@ -572,4 +572,3 @@ func TestRecordWithActor_PassthroughNilIDs(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
-

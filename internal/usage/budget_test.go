@@ -63,52 +63,52 @@ func TestCalculateBudgetPeriod(t *testing.T) {
 
 func TestCheckBudget(t *testing.T) {
 	tests := []struct {
-		name         string
-		spent        float64
-		budget       *float64
-		wantStatus   BudgetStatus
+		name          string
+		spent         float64
+		budget        *float64
+		wantStatus    BudgetStatus
 		wantThreshold float64
 	}{
 		{
-			name:         "No budget set - always OK",
-			spent:        100.0,
-			budget:       nil,
-			wantStatus:   BudgetOK,
+			name:          "No budget set - always OK",
+			spent:         100.0,
+			budget:        nil,
+			wantStatus:    BudgetOK,
 			wantThreshold: 0,
 		},
 		{
-			name:         "Under 80% - OK",
-			spent:        7.5,
-			budget:       floatPtr(10.0),
-			wantStatus:   BudgetOK,
+			name:          "Under 80% - OK",
+			spent:         7.5,
+			budget:        floatPtr(10.0),
+			wantStatus:    BudgetOK,
 			wantThreshold: 0.75,
 		},
 		{
-			name:         "At 80% - WARNING",
-			spent:        8.0,
-			budget:       floatPtr(10.0),
-			wantStatus:   BudgetWarning,
+			name:          "At 80% - WARNING",
+			spent:         8.0,
+			budget:        floatPtr(10.0),
+			wantStatus:    BudgetWarning,
 			wantThreshold: 0.80,
 		},
 		{
-			name:         "At 95% - WARNING",
-			spent:        9.5,
-			budget:       floatPtr(10.0),
-			wantStatus:   BudgetWarning,
+			name:          "At 95% - WARNING",
+			spent:         9.5,
+			budget:        floatPtr(10.0),
+			wantStatus:    BudgetWarning,
 			wantThreshold: 0.95,
 		},
 		{
-			name:         "At 100% - EXCEEDED",
-			spent:        10.0,
-			budget:       floatPtr(10.0),
-			wantStatus:   BudgetExceeded,
+			name:          "At 100% - EXCEEDED",
+			spent:         10.0,
+			budget:        floatPtr(10.0),
+			wantStatus:    BudgetExceeded,
 			wantThreshold: 1.0,
 		},
 		{
-			name:         "Over 100% - EXCEEDED",
-			spent:        12.0,
-			budget:       floatPtr(10.0),
-			wantStatus:   BudgetExceeded,
+			name:          "Over 100% - EXCEEDED",
+			spent:         12.0,
+			budget:        floatPtr(10.0),
+			wantStatus:    BudgetExceeded,
 			wantThreshold: 1.2,
 		},
 	}

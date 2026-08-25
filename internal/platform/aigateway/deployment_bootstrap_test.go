@@ -64,9 +64,9 @@ func TestEncodeSpiceDBID_Reversible(t *testing.T) {
 func TestEncodeSpiceDBID_NoAliasing(t *testing.T) {
 	// These three distinct IDs must produce distinct encoded values
 	ids := []string{
-		"gemini/models/gemini-2.5-flash",  // dot
-		"gemini/models/gemini-2:5-flash",  // colon
-		"gemini/models/gemini-2_5-flash",  // underscore (literal)
+		"gemini/models/gemini-2.5-flash", // dot
+		"gemini/models/gemini-2:5-flash", // colon
+		"gemini/models/gemini-2_5-flash", // underscore (literal)
 	}
 	seen := make(map[string]string)
 	for _, id := range ids {
@@ -79,10 +79,10 @@ func TestEncodeSpiceDBID_NoAliasing(t *testing.T) {
 }
 
 type mockCheckerForBootstrap struct {
-	writtenUpdates     []rebac.RelationshipUpdate
-	writeErr           error
-	existingRelations  []rebac.Relationship // returned by ReadRelationships
-	readRelationshipsErr error              // error from ReadRelationships
+	writtenUpdates       []rebac.RelationshipUpdate
+	writeErr             error
+	existingRelations    []rebac.Relationship // returned by ReadRelationships
+	readRelationshipsErr error                // error from ReadRelationships
 }
 
 func (m *mockCheckerForBootstrap) Check(_ context.Context, _ rebac.CheckRequest) (bool, error) {

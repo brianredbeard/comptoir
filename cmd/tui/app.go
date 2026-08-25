@@ -14,12 +14,12 @@ import (
 )
 
 var (
-	titleStyle   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("205"))
-	infoStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("241"))
-	errorStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("196"))
+	titleStyle    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("205"))
+	infoStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("241"))
+	errorStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("196"))
 	selectedStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("42"))
-	userStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("39"))
-	aiStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("42"))
+	userStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("39"))
+	aiStyle       = lipgloss.NewStyle().Foreground(lipgloss.Color("42"))
 )
 
 type viewState int

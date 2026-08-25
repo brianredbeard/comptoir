@@ -168,13 +168,13 @@ func TestStreamWithToolLoop_NoToolCalls(t *testing.T) {
 	sse := &mockSSEWriter{}
 
 	params := StreamWithToolLoopParams{
-		Provider:       provider,
-		Params:         providers.CompletionParams{Model: "test-model", Messages: []providers.Message{}},
-		SSE:            sse,
-		MaxIterations:  10,
-		MaxToolTokens:  4000,
-		UserID:         uuid.New(),
-		AuditLog:       nil, // No audit for simple test
+		Provider:      provider,
+		Params:        providers.CompletionParams{Model: "test-model", Messages: []providers.Message{}},
+		SSE:           sse,
+		MaxIterations: 10,
+		MaxToolTokens: 4000,
+		UserID:        uuid.New(),
+		AuditLog:      nil, // No audit for simple test
 	}
 
 	content, model, usage, err := StreamWithToolLoop(ctx, params)
@@ -254,18 +254,18 @@ func TestStreamWithToolLoop_SingleToolCall(t *testing.T) {
 	mockAudit := &mockAuditLogger{}
 
 	params := StreamWithToolLoopParams{
-		Provider:         provider,
-		Params:           providers.CompletionParams{Model: "test-model", Messages: []providers.Message{}},
-		SSE:              sse,
-		SessionFactory:   mockFactory,
-		ToolRouting:      routing,
-		ServerDefs:       serverDefs,
-		UserAccessToken:  "test-token",
-		MaxIterations:    10,
-		MaxToolTokens:    4000,
-		Checker:          checker,
-		UserID:           uuid.New(),
-		AuditLog:         mockAudit,
+		Provider:        provider,
+		Params:          providers.CompletionParams{Model: "test-model", Messages: []providers.Message{}},
+		SSE:             sse,
+		SessionFactory:  mockFactory,
+		ToolRouting:     routing,
+		ServerDefs:      serverDefs,
+		UserAccessToken: "test-token",
+		MaxIterations:   10,
+		MaxToolTokens:   4000,
+		Checker:         checker,
+		UserID:          uuid.New(),
+		AuditLog:        mockAudit,
 	}
 
 	content, model, _, err := StreamWithToolLoop(ctx, params)
@@ -428,16 +428,16 @@ func TestStreamWithToolLoop_FragmentedToolCallName(t *testing.T) {
 	checker := &mockCheckerTool{allowed: true}
 
 	params := StreamWithToolLoopParams{
-		Provider:        provider,
-		Params:          providers.CompletionParams{Model: "test-model", Messages: []providers.Message{}},
-		SSE:             sse,
-		SessionFactory:  mockFactory,
-		ToolRouting:     routing,
-		ServerDefs:      serverDefs,
-		MaxIterations:   10,
-		MaxToolTokens:   4000,
-		Checker:         checker,
-		UserID:          uuid.New(),
+		Provider:       provider,
+		Params:         providers.CompletionParams{Model: "test-model", Messages: []providers.Message{}},
+		SSE:            sse,
+		SessionFactory: mockFactory,
+		ToolRouting:    routing,
+		ServerDefs:     serverDefs,
+		MaxIterations:  10,
+		MaxToolTokens:  4000,
+		Checker:        checker,
+		UserID:         uuid.New(),
 	}
 
 	content, _, _, err := StreamWithToolLoop(ctx, params)
@@ -567,16 +567,16 @@ func TestStreamWithToolLoop_FragmentedArguments(t *testing.T) {
 	checker := &mockCheckerTool{allowed: true}
 
 	params := StreamWithToolLoopParams{
-		Provider:        provider,
-		Params:          providers.CompletionParams{Model: "test-model", Messages: []providers.Message{}},
-		SSE:             sse,
-		SessionFactory:  mockFactory,
-		ToolRouting:     routing,
-		ServerDefs:      serverDefs,
-		MaxIterations:   10,
-		MaxToolTokens:   4000,
-		Checker:         checker,
-		UserID:          uuid.New(),
+		Provider:       provider,
+		Params:         providers.CompletionParams{Model: "test-model", Messages: []providers.Message{}},
+		SSE:            sse,
+		SessionFactory: mockFactory,
+		ToolRouting:    routing,
+		ServerDefs:     serverDefs,
+		MaxIterations:  10,
+		MaxToolTokens:  4000,
+		Checker:        checker,
+		UserID:         uuid.New(),
 	}
 
 	_, _, _, err := StreamWithToolLoop(ctx, params)
@@ -695,16 +695,16 @@ func TestStreamWithToolLoop_InterleavedToolCalls(t *testing.T) {
 	checker := &mockCheckerTool{allowed: true}
 
 	params := StreamWithToolLoopParams{
-		Provider:        provider,
-		Params:          providers.CompletionParams{Model: "test-model", Messages: []providers.Message{}},
-		SSE:             sse,
-		SessionFactory:  mockFactory,
-		ToolRouting:     routing,
-		ServerDefs:      serverDefs,
-		MaxIterations:   10,
-		MaxToolTokens:   4000,
-		Checker:         checker,
-		UserID:          uuid.New(),
+		Provider:       provider,
+		Params:         providers.CompletionParams{Model: "test-model", Messages: []providers.Message{}},
+		SSE:            sse,
+		SessionFactory: mockFactory,
+		ToolRouting:    routing,
+		ServerDefs:     serverDefs,
+		MaxIterations:  10,
+		MaxToolTokens:  4000,
+		Checker:        checker,
+		UserID:         uuid.New(),
 	}
 
 	_, _, _, err := StreamWithToolLoop(ctx, params)
@@ -888,16 +888,16 @@ func TestStreamWithToolLoop_ContinuationWithoutID(t *testing.T) {
 	checker := &mockCheckerTool{allowed: true}
 
 	params := StreamWithToolLoopParams{
-		Provider:        provider,
-		Params:          providers.CompletionParams{Model: "test-model", Messages: []providers.Message{}},
-		SSE:             sse,
-		SessionFactory:  mockFactory,
-		ToolRouting:     routing,
-		ServerDefs:      serverDefs,
-		MaxIterations:   10,
-		MaxToolTokens:   4000,
-		Checker:         checker,
-		UserID:          uuid.New(),
+		Provider:       provider,
+		Params:         providers.CompletionParams{Model: "test-model", Messages: []providers.Message{}},
+		SSE:            sse,
+		SessionFactory: mockFactory,
+		ToolRouting:    routing,
+		ServerDefs:     serverDefs,
+		MaxIterations:  10,
+		MaxToolTokens:  4000,
+		Checker:        checker,
+		UserID:         uuid.New(),
 	}
 
 	_, _, _, err := StreamWithToolLoop(ctx, params)
@@ -969,19 +969,19 @@ func TestStreamWithToolLoop_PermissionDeniedAudit(t *testing.T) {
 	userID := uuid.New()
 
 	params := StreamWithToolLoopParams{
-		Provider:        provider,
-		Params:          providers.CompletionParams{Model: "test-model", Messages: []providers.Message{}},
-		SSE:             sse,
-		SessionFactory:  mockFactory,
-		ToolRouting:     routing,
-		ServerDefs:      serverDefs,
-		MaxIterations:   10,
-		MaxToolTokens:   4000,
-		Checker:         checker,
-		UserID:          userID,
-		AuditLog:        mockAudit,
-		SubjectType:     "user",
-		SubjectID:       userID.String(),
+		Provider:       provider,
+		Params:         providers.CompletionParams{Model: "test-model", Messages: []providers.Message{}},
+		SSE:            sse,
+		SessionFactory: mockFactory,
+		ToolRouting:    routing,
+		ServerDefs:     serverDefs,
+		MaxIterations:  10,
+		MaxToolTokens:  4000,
+		Checker:        checker,
+		UserID:         userID,
+		AuditLog:       mockAudit,
+		SubjectType:    "user",
+		SubjectID:      userID.String(),
 	}
 
 	content, _, _, err := StreamWithToolLoop(ctx, params)
@@ -1086,18 +1086,18 @@ func TestStreamWithToolLoop_UsesPrincipalSubjectType(t *testing.T) {
 	mockAudit := &mockAuditLogger{}
 
 	params := StreamWithToolLoopParams{
-		Provider:         provider,
-		Params:           providers.CompletionParams{Model: "test-model", Messages: []providers.Message{}},
-		SSE:              sse,
-		SessionFactory:   mockFactory,
-		ToolRouting:      routing,
-		ServerDefs:       serverDefs,
-		UserAccessToken:  "test-token",
-		MaxIterations:    10,
-		MaxToolTokens:    4000,
-		Checker:          checker,
-		UserID:           saID, // Service account ID
-		AuditLog:         mockAudit,
+		Provider:        provider,
+		Params:          providers.CompletionParams{Model: "test-model", Messages: []providers.Message{}},
+		SSE:             sse,
+		SessionFactory:  mockFactory,
+		ToolRouting:     routing,
+		ServerDefs:      serverDefs,
+		UserAccessToken: "test-token",
+		MaxIterations:   10,
+		MaxToolTokens:   4000,
+		Checker:         checker,
+		UserID:          saID, // Service account ID
+		AuditLog:        mockAudit,
 	}
 
 	_, _, _, err := StreamWithToolLoop(ctx, params)
@@ -1173,20 +1173,20 @@ func TestStreamWithToolLoop_SubjectTypeOverride(t *testing.T) {
 	wsID := uuid.New()
 
 	params := StreamWithToolLoopParams{
-		Provider:         provider,
-		Params:           providers.CompletionParams{Model: "test-model", Messages: []providers.Message{}},
-		SSE:              sse,
-		SessionFactory:   mockFactory,
-		ToolRouting:      routing,
-		ServerDefs:       serverDefs,
-		UserAccessToken:  "",
-		MaxIterations:    10,
-		MaxToolTokens:    4000,
-		Checker:          checker,
-		UserID:           uuid.Nil,
-		AuditLog:         nil,
-		SubjectType:      "workspace", // Override for automated run
-		SubjectID:        wsID.String(),
+		Provider:        provider,
+		Params:          providers.CompletionParams{Model: "test-model", Messages: []providers.Message{}},
+		SSE:             sse,
+		SessionFactory:  mockFactory,
+		ToolRouting:     routing,
+		ServerDefs:      serverDefs,
+		UserAccessToken: "",
+		MaxIterations:   10,
+		MaxToolTokens:   4000,
+		Checker:         checker,
+		UserID:          uuid.Nil,
+		AuditLog:        nil,
+		SubjectType:     "workspace", // Override for automated run
+		SubjectID:       wsID.String(),
 	}
 
 	_, _, _, err := StreamWithToolLoop(ctx, params)

@@ -184,8 +184,12 @@ type countingRecorder struct {
 	completion atomic.Int32
 }
 
-func (c *countingRecorder) AnnotateRouting(_ context.Context, _ *core.RouteOutcome)  { c.annotate.Add(1) }
-func (c *countingRecorder) RecordCompletion(_ context.Context, _ *core.RouteOutcome) { c.completion.Add(1) }
+func (c *countingRecorder) AnnotateRouting(_ context.Context, _ *core.RouteOutcome) {
+	c.annotate.Add(1)
+}
+func (c *countingRecorder) RecordCompletion(_ context.Context, _ *core.RouteOutcome) {
+	c.completion.Add(1)
+}
 
 // --- request drivers ---------------------------------------------------------
 

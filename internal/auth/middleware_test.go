@@ -309,10 +309,10 @@ func TestMiddlewareChain_OIDCUserPath(t *testing.T) {
 	authProvider := &mockAuthProvider{
 		bearerIdentities: map[string]*BearerIdentity{
 			bearerToken: {
-				Subject:         "oidc|user456",
-				Email:           "oidc@example.com",
-				DisplayName:     "OIDC User",
-				Groups:          []string{"engineering"},
+				Subject:          "oidc|user456",
+				Email:            "oidc@example.com",
+				DisplayName:      "OIDC User",
+				Groups:           []string{"engineering"},
 				IsServiceAccount: false,
 			},
 		},
@@ -488,7 +488,7 @@ func TestMiddlewareChain_InvalidBearer(t *testing.T) {
 // Test: Service account with valid UUID subject sets ServiceAccountID
 func TestMiddleware_ServiceAccountUUIDSubject(t *testing.T) {
 	users := &mockUserStore{}
-	
+
 	bearerToken := "test-sa-token-uuid"
 	subjectUUID := uuid.New()
 	clientID := "automation-service"
@@ -530,7 +530,7 @@ func TestMiddleware_ServiceAccountUUIDSubject(t *testing.T) {
 // Test: Service account with non-UUID subject returns 401
 func TestMiddleware_ServiceAccountNonUUIDSubjectRejects(t *testing.T) {
 	users := &mockUserStore{}
-	
+
 	bearerToken := "test-sa-token-invalid"
 	clientID := "broken-service"
 	authProvider := &mockAuthProvider{

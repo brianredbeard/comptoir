@@ -15,11 +15,11 @@ import (
 )
 
 type mockMsgStore struct {
-	msgs           []*models.Message
-	deletedMsgs    []DeletedMessageResult
-	createErr      error
-	usage          int
-	deletedTotal   int
+	msgs         []*models.Message
+	deletedMsgs  []DeletedMessageResult
+	createErr    error
+	usage        int
+	deletedTotal int
 }
 
 func (m *mockMsgStore) Create(ctx context.Context, msg *models.Message) error {

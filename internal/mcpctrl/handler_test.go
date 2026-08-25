@@ -132,12 +132,12 @@ func (m *mockMCPStore) GetCachedTools(ctx context.Context, serverID uuid.UUID) (
 }
 
 type mockChecker struct {
-	checkResult          bool
-	checkErr             error
+	checkResult           bool
+	checkErr              error
 	writeRelationshipsErr error
-	writtenRelationships []rebac.RelationshipUpdate
-	lookupIDs            []string
-	lookupErr            error
+	writtenRelationships  []rebac.RelationshipUpdate
+	lookupIDs             []string
+	lookupErr             error
 }
 
 func (m *mockChecker) Check(ctx context.Context, req rebac.CheckRequest) (bool, error) {
@@ -234,12 +234,12 @@ func serviceAccountCtx() context.Context {
 	saID := uuid.New()
 	clientID := "service-account-client-id"
 	principal := &auth.PrincipalContext{
-		PrincipalType:     auth.PrincipalServiceAccount,
-		PrincipalID:       "sa|principal-id",
-		AuthMethod:        auth.AuthMethodClientCredential,
-		ServiceAccountID:  &saID,
-		KeycloakSubject:   "sa|keycloak-subject",
-		KeycloakClientID:  &clientID,
+		PrincipalType:    auth.PrincipalServiceAccount,
+		PrincipalID:      "sa|principal-id",
+		AuthMethod:       auth.AuthMethodClientCredential,
+		ServiceAccountID: &saID,
+		KeycloakSubject:  "sa|keycloak-subject",
+		KeycloakClientID: &clientID,
 	}
 	return auth.WithPrincipal(context.Background(), principal)
 }

@@ -46,15 +46,15 @@ func TestCalculateBudgetPeriodMulti(t *testing.T) {
 			name:       "weekly - Monday reset (day 1)",
 			now:        time.Date(2026, 4, 15, 12, 0, 0, 0, time.UTC), // Wednesday
 			periodType: "weekly",
-			resetDay:   1, // Monday
-			wantStart:  time.Date(2026, 4, 13, 0, 0, 0, 0, time.UTC),  // Previous Monday
-			wantEnd:    time.Date(2026, 4, 20, 0, 0, 0, 0, time.UTC),  // Next Monday
+			resetDay:   1,                                            // Monday
+			wantStart:  time.Date(2026, 4, 13, 0, 0, 0, 0, time.UTC), // Previous Monday
+			wantEnd:    time.Date(2026, 4, 20, 0, 0, 0, 0, time.UTC), // Next Monday
 		},
 		{
 			name:       "weekly - Friday reset (day 5)",
 			now:        time.Date(2026, 4, 15, 12, 0, 0, 0, time.UTC), // Wednesday
 			periodType: "weekly",
-			resetDay:   5, // Friday
+			resetDay:   5,                                            // Friday
 			wantStart:  time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC), // Previous Friday
 			wantEnd:    time.Date(2026, 4, 17, 0, 0, 0, 0, time.UTC), // Next Friday
 		},
@@ -62,9 +62,9 @@ func TestCalculateBudgetPeriodMulti(t *testing.T) {
 			name:       "weekly - Sunday reset (day 7)",
 			now:        time.Date(2026, 4, 19, 12, 0, 0, 0, time.UTC), // Sunday
 			periodType: "weekly",
-			resetDay:   7, // Sunday
-			wantStart:  time.Date(2026, 4, 19, 0, 0, 0, 0, time.UTC),  // Today (Sunday)
-			wantEnd:    time.Date(2026, 4, 26, 0, 0, 0, 0, time.UTC),  // Next Sunday
+			resetDay:   7,                                            // Sunday
+			wantStart:  time.Date(2026, 4, 19, 0, 0, 0, 0, time.UTC), // Today (Sunday)
+			wantEnd:    time.Date(2026, 4, 26, 0, 0, 0, 0, time.UTC), // Next Sunday
 		},
 		{
 			name:       "daily - any time",
@@ -177,4 +177,3 @@ func TestGetScopeSpend(t *testing.T) {
 		})
 	}
 }
-

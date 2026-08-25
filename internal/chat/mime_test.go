@@ -23,8 +23,8 @@ func TestDetectCategory(t *testing.T) {
 		{"text/plain", "notes.txt", "text"},
 		{"text/markdown", "readme.md", "text"},
 		{"application/pdf", "document.pdf", "pdf"},
-		{"text/x-python-script", "script.py", "code"},      // Browser variant
-		{"application/octet-stream", "script.py", "code"},   // Fallback to extension
+		{"text/x-python-script", "script.py", "code"},     // Browser variant
+		{"application/octet-stream", "script.py", "code"}, // Fallback to extension
 		{"application/octet-stream", "app.ts", "code"},
 		{"application/octet-stream", "unknown.bin", "file"},
 	}

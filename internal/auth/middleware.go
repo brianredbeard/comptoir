@@ -276,7 +276,7 @@ func Middleware(sessions SessionStoreInterface, users UserStoreInterface, authPr
 
 func userFromSession(session *SessionData) *models.User {
 	return &models.User{
-		Subject: session.UserSub,
+		Subject:     session.UserSub,
 		Email:       session.Email,
 		DisplayName: session.DisplayName,
 		Groups:      session.Groups,

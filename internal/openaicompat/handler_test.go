@@ -15,9 +15,9 @@ import (
 	"github.com/redhat/chatplatform/internal/auth"
 	"github.com/redhat/chatplatform/pkg/aigateway/core"
 	"github.com/redhat/chatplatform/pkg/aigateway/policy"
+	oaiproto "github.com/redhat/chatplatform/pkg/aigateway/protocol/openai"
 	"github.com/redhat/chatplatform/pkg/aigateway/runtime"
 	"github.com/redhat/chatplatform/pkg/models"
-	oaiproto "github.com/redhat/chatplatform/pkg/aigateway/protocol/openai"
 )
 
 func TestExtractPrincipal(t *testing.T) {
@@ -415,7 +415,7 @@ func TestHandleChatCompletions_Unauthenticated(t *testing.T) {
 
 	r := chi.NewRouter()
 	r.Use(oaiproto.ErrorRewriterMiddleware) // FIRST - wraps auth errors
-	r.Use(fakeAuth)                          // THEN - auth
+	r.Use(fakeAuth)                         // THEN - auth
 	h.RegisterRoutes(r)
 
 	body := `{"model":"test/model","messages":[{"role":"user","content":"Hi"}]}`
@@ -938,7 +938,7 @@ func TestHandleListModels_Unauthenticated(t *testing.T) {
 
 	r := chi.NewRouter()
 	r.Use(oaiproto.ErrorRewriterMiddleware) // FIRST - wraps auth errors
-	r.Use(fakeAuth)                          // THEN - auth
+	r.Use(fakeAuth)                         // THEN - auth
 	h.RegisterRoutes(r)
 
 	req := httptest.NewRequest(http.MethodGet, "/openai/v1/models", nil)

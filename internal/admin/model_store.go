@@ -15,15 +15,15 @@ import (
 
 // ProviderModel represents a model in the provider_models table
 type ProviderModel struct {
-	ID                  uuid.UUID `json:"id"`
-	ProviderID          uuid.UUID `json:"provider_id"`
-	ModelID             string    `json:"model_id"`
-	DisplayName         string    `json:"display_name"`
-	IsEnabled           bool      `json:"is_enabled"`
-	MaxContextTokens    *int      `json:"max_context_tokens,omitempty"`
-	CostPerInputToken   *float64  `json:"cost_per_input_token,omitempty"`
-	CostPerOutputToken  *float64  `json:"cost_per_output_token,omitempty"`
-	CreatedAt           time.Time `json:"created_at"`
+	ID                 uuid.UUID `json:"id"`
+	ProviderID         uuid.UUID `json:"provider_id"`
+	ModelID            string    `json:"model_id"`
+	DisplayName        string    `json:"display_name"`
+	IsEnabled          bool      `json:"is_enabled"`
+	MaxContextTokens   *int      `json:"max_context_tokens,omitempty"`
+	CostPerInputToken  *float64  `json:"cost_per_input_token,omitempty"`
+	CostPerOutputToken *float64  `json:"cost_per_output_token,omitempty"`
+	CreatedAt          time.Time `json:"created_at"`
 }
 
 // ModelConfig represents model configuration from wizard Step 4
@@ -243,7 +243,9 @@ func (s *ModelStore) UpdateModel(ctx context.Context, providerID uuid.UUID, mode
 // StoreCredentials saves provider credentials to Vault (preferred) or encrypted DB fallback.
 // Returns the vault path if stored in Vault, or empty string if stored in DB.
 // VaultClient parameter must implement both SetSecret and GetSecret (defined in handler.go).
-func StoreCredentials(ctx context.Context, vaultClient interface{ SetSecret(string, map[string]interface{}) error }, providerName string, credentials map[string]string) (vaultPath string, encrypted []byte, err error) {
+func StoreCredentials(ctx context.Context, vaultClient interface {
+	SetSecret(string, map[string]interface{}) error
+}, providerName string, credentials map[string]string) (vaultPath string, encrypted []byte, err error) {
 	credJSON, err := json.Marshal(credentials)
 	if err != nil {
 		return "", nil, fmt.Errorf("marshal credentials: %w", err)

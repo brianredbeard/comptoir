@@ -29,7 +29,9 @@ func (f *fakeSAResolver) GetByClientID(_ context.Context, _ string) (*auth.Servi
 }
 
 // memVault is an in-memory VaultClient for gateway-key creation.
-type memVault struct{ m map[string]map[string]interface{} }
+type memVault struct {
+	m map[string]map[string]interface{}
+}
 
 func (v *memVault) GetSecret(p string) (map[string]interface{}, error) { return v.m[p], nil }
 func (v *memVault) SetSecret(p string, d map[string]interface{}) error {
@@ -90,8 +92,8 @@ func TestSeedGatewayKeyTuples_UserOwner(t *testing.T) {
 func TestHandleCreateGatewayKey_SAKeysDisabled(t *testing.T) {
 	h := &Handler{} // no serviceAccounts resolver
 	body, _ := json.Marshal(map[string]interface{}{
-		"workspace_id":            uuid.New().String(),
-		"name":                    "sa-key",
+		"workspace_id":              uuid.New().String(),
+		"name":                      "sa-key",
 		"service_account_client_id": "svc-agent",
 	})
 	req := httptest.NewRequest(http.MethodPost, "/admin/gateway-keys", bytes.NewReader(body))

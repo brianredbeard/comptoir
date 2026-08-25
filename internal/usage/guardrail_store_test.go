@@ -106,14 +106,14 @@ func TestGuardrailStore_Update(t *testing.T) {
 		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 
 	err = store.Update(context.Background(), &Guardrail{
-		ID:       id,
-		Name:     "n",
+		ID:          id,
+		Name:        "n",
 		Description: "d",
-		RuleType: "token_limit",
-		Config:   cfg,
-		Action:   "warn",
-		Priority: 5,
-		Enabled:  false,
+		RuleType:    "token_limit",
+		Config:      cfg,
+		Action:      "warn",
+		Priority:    5,
+		Enabled:     false,
 	})
 	require.NoError(t, err)
 	require.NoError(t, mock.ExpectationsWereMet())

@@ -142,9 +142,9 @@ func (m *mockUserStoreI) SearchByEmail(ctx context.Context, q string, l int) ([]
 }
 
 type mockConfigStoreI struct {
-	configs  map[string]*SystemConfig
-	setErr   error
-	getErr   error
+	configs map[string]*SystemConfig
+	setErr  error
+	getErr  error
 }
 
 func (m *mockConfigStoreI) Get(ctx context.Context, key string) (*SystemConfig, error) {
@@ -485,11 +485,11 @@ func TestHandleRefreshModels(t *testing.T) {
 func TestHandleUpdateModel(t *testing.T) {
 	providerID := uuid.New()
 	existingModel := &ProviderModel{
-		ID:         uuid.New(),
-		ProviderID: providerID,
-		ModelID:    "gpt-4o",
+		ID:          uuid.New(),
+		ProviderID:  providerID,
+		ModelID:     "gpt-4o",
 		DisplayName: "GPT-4o",
-		IsEnabled:  true,
+		IsEnabled:   true,
 	}
 
 	t.Run("updates model with costs", func(t *testing.T) {
@@ -497,8 +497,8 @@ func TestHandleUpdateModel(t *testing.T) {
 		costIn := "0.00000300"
 		costOut := "0.00001500"
 		body, _ := json.Marshal(map[string]any{
-			"display_name":         "GPT-4o Updated",
-			"is_enabled":           true,
+			"display_name":          "GPT-4o Updated",
+			"is_enabled":            true,
 			"cost_per_input_token":  costIn,
 			"cost_per_output_token": costOut,
 		})
@@ -533,8 +533,8 @@ func TestHandleUpdateModel(t *testing.T) {
 	t.Run("rejects negative cost", func(t *testing.T) {
 		h := NewHandler(&mockProviderStoreI{}, &mockModelStoreI{models: []*ProviderModel{existingModel}}, &mockUserStoreI{}, &mockAuditStoreI{}, &mockConfigStoreI{}, nil, nil)
 		body, _ := json.Marshal(map[string]any{
-			"display_name":        "GPT-4o",
-			"is_enabled":          true,
+			"display_name":         "GPT-4o",
+			"is_enabled":           true,
 			"cost_per_input_token": "-0.001",
 		})
 		req := httptest.NewRequest("PUT", "/admin/providers/"+providerID.String()+"/models/gpt-4o", bytes.NewReader(body))
@@ -550,8 +550,8 @@ func TestHandleUpdateModel(t *testing.T) {
 	t.Run("rejects non-numeric cost", func(t *testing.T) {
 		h := NewHandler(&mockProviderStoreI{}, &mockModelStoreI{models: []*ProviderModel{existingModel}}, &mockUserStoreI{}, &mockAuditStoreI{}, &mockConfigStoreI{}, nil, nil)
 		body, _ := json.Marshal(map[string]any{
-			"display_name":         "GPT-4o",
-			"is_enabled":           true,
+			"display_name":          "GPT-4o",
+			"is_enabled":            true,
 			"cost_per_output_token": "not-a-number",
 		})
 		req := httptest.NewRequest("PUT", "/admin/providers/"+providerID.String()+"/models/gpt-4o", bytes.NewReader(body))

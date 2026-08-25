@@ -223,8 +223,8 @@ func TestCatalogAdapter_ListAliases_Success(t *testing.T) {
 	defer mock.Close()
 
 	rows := pgxmock.NewRows([]string{"name", "offering_id", "family_id", "workspace_id"}).
-		AddRow("gpt-4o", "off-1", nil, nil).            // alias → offering, global
-		AddRow("fast-model", nil, "fam-1", nil)         // alias → family, global
+		AddRow("gpt-4o", "off-1", nil, nil).    // alias → offering, global
+		AddRow("fast-model", nil, "fam-1", nil) // alias → family, global
 
 	mock.ExpectQuery(`SELECT name, offering_id, family_id, workspace_id FROM model_aliases`).
 		WillReturnRows(rows)

@@ -591,20 +591,20 @@ func ensureBudgetTuples(ctx context.Context, checker rebac.Checker, pool DBQueri
 			// Fail-closed: if we can't read old tuples, we can't verify they're cleaned up
 			return fmt.Errorf("failed to read old consumer tuples for %s: %w", budgetID, readErr)
 		}
-			var deletions []rebac.RelationshipUpdate
-			for _, tuple := range oldConsumerTuples {
-				if tuple.SubjectID == "*" {
-					// Wildcard consumer tuple — delete it
-					deletions = append(deletions, rebac.RelationshipUpdate{
-						Operation:    rebac.RelationshipDelete,
-						ResourceType: "budget",
-						ResourceID:   budgetID,
-						Relation:     "consumer",
-						SubjectType:  tuple.SubjectType,
-						SubjectID:    "*",
-					})
-				}
+		var deletions []rebac.RelationshipUpdate
+		for _, tuple := range oldConsumerTuples {
+			if tuple.SubjectID == "*" {
+				// Wildcard consumer tuple — delete it
+				deletions = append(deletions, rebac.RelationshipUpdate{
+					Operation:    rebac.RelationshipDelete,
+					ResourceType: "budget",
+					ResourceID:   budgetID,
+					Relation:     "consumer",
+					SubjectType:  tuple.SubjectType,
+					SubjectID:    "*",
+				})
 			}
+		}
 		if len(deletions) > 0 {
 			if err := checker.WriteRelationships(ctx, deletions); err != nil {
 				// Fail-closed: old wildcard grants are a security hole — don't continue if cleanup fails

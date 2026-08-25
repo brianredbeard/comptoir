@@ -28,10 +28,10 @@ type ServiceAccountResolver interface {
 // Handler handles usage analytics API endpoints
 type Handler struct {
 	store           *Store
-	checker         rebac.Checker                  // Phase 8: for SpiceDB budget tuple seeding (nil OK for backward compat)
-	gatewayKeyStore *auth.GatewayKeyStore          // Phase 9: gateway key CRUD (nil = disabled)
-	guardrailStore  *GuardrailStore                 // Phase 9: guardrail CRUD (nil = disabled)
-	serviceAccounts ServiceAccountResolver          // resolve SA by clientID for SA-owned gateway keys (nil = disabled)
+	checker         rebac.Checker          // Phase 8: for SpiceDB budget tuple seeding (nil OK for backward compat)
+	gatewayKeyStore *auth.GatewayKeyStore  // Phase 9: gateway key CRUD (nil = disabled)
+	guardrailStore  *GuardrailStore        // Phase 9: guardrail CRUD (nil = disabled)
+	serviceAccounts ServiceAccountResolver // resolve SA by clientID for SA-owned gateway keys (nil = disabled)
 }
 
 // NewHandler creates a new usage handler
@@ -76,11 +76,11 @@ func (h *Handler) WithServiceAccountStore(r ServiceAccountResolver) *Handler {
 
 // UsageData represents aggregated usage data
 type UsageData struct {
-	Label         string  `json:"label"`
-	InputTokens   int     `json:"input_tokens"`
-	OutputTokens  int     `json:"output_tokens"`
-	TotalCostUSD  float64 `json:"total_cost_usd"`
-	RequestCount  int     `json:"request_count"`
+	Label        string  `json:"label"`
+	InputTokens  int     `json:"input_tokens"`
+	OutputTokens int     `json:"output_tokens"`
+	TotalCostUSD float64 `json:"total_cost_usd"`
+	RequestCount int     `json:"request_count"`
 }
 
 // HandleQueryByUser returns usage aggregated by user

@@ -301,7 +301,7 @@ func (c *Client) WriteRelationships(ctx context.Context, updates []RelationshipU
 func (c *Client) ReadRelationships(ctx context.Context, req ReadRelationshipsRequest) ([]Relationship, error) {
 	readReq := &v1.ReadRelationshipsRequest{
 		RelationshipFilter: &v1.RelationshipFilter{
-			ResourceType: req.ResourceType,
+			ResourceType:       req.ResourceType,
 			OptionalResourceId: req.ResourceID,
 		},
 		Consistency: &v1.Consistency{

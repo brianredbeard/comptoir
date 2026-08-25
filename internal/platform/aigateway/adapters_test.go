@@ -88,7 +88,6 @@ func TestCatalogAdapter_ListModels(t *testing.T) {
 	t.Skip("CatalogAdapter now pool-based — see catalog_test.go for comprehensive tests")
 }
 
-
 // Mock usage store for usage adapter tests
 type mockUsageStore struct {
 	budget         *float64

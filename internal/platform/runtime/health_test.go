@@ -3,8 +3,8 @@ package runtime
 import (
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/redhat/chatplatform/internal/platform/config"
+	"github.com/stretchr/testify/assert"
 )
 
 func TestHealthReport(t *testing.T) {

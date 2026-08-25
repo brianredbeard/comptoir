@@ -12,8 +12,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/mozilla-ai/any-llm-go/providers"
 	"github.com/redhat/chatplatform/pkg/aigateway/core"
-	"github.com/redhat/chatplatform/pkg/aigateway/tools"
 	oaiproto "github.com/redhat/chatplatform/pkg/aigateway/protocol/openai"
+	"github.com/redhat/chatplatform/pkg/aigateway/tools"
 )
 
 // HandleResponses handles POST /openai/v1/responses
@@ -112,11 +112,11 @@ func (h *Handler) HandleResponses(w http.ResponseWriter, r *http.Request) {
 
 	// Check if first message is system
 	if len(params.Messages) > 0 && params.Messages[0].Role == providers.RoleSystem {
-		finalMessages = append(finalMessages, params.Messages[0]) // System message
-		finalMessages = append(finalMessages, history...)          // History
+		finalMessages = append(finalMessages, params.Messages[0])     // System message
+		finalMessages = append(finalMessages, history...)             // History
 		finalMessages = append(finalMessages, params.Messages[1:]...) // Current input (without system)
 	} else {
-		finalMessages = append(finalMessages, history...)       // History
+		finalMessages = append(finalMessages, history...)         // History
 		finalMessages = append(finalMessages, params.Messages...) // Current input
 	}
 
@@ -241,8 +241,8 @@ func (h *Handler) handleResponsesStreaming(w http.ResponseWriter, ctx context.Co
 
 	// Track accumulated state
 	var accumulatedText string
-	var toolCalls []*providers.ToolCall              // Assemble tool calls in order
-	toolCallIndex := make(map[string]int)            // Map tool call ID to index for O(1) lookup
+	var toolCalls []*providers.ToolCall   // Assemble tool calls in order
+	toolCallIndex := make(map[string]int) // Map tool call ID to index for O(1) lookup
 	var accumulatedUsage *providers.Usage
 	messageItemEmitted := false
 	messageItemID := "msg_" + uuid.New().String() // Generate once, reuse for added/done

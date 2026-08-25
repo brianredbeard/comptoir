@@ -110,4 +110,3 @@ func TestReadImageAsDataURL_JPEG(t *testing.T) {
 
 	assert.True(t, strings.HasPrefix(dataURL, "data:image/jpeg;base64,"))
 }
-

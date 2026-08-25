@@ -134,9 +134,9 @@ func (s *Store) Record(ctx context.Context, userID uuid.UUID, workspaceID *uuid.
 // RouteMetadata holds Phase 8B routing metadata for usage records (optional, stored in JSONB column).
 type RouteMetadata struct {
 	DeploymentID string `json:"deployment_id,omitempty"`
-	FallbackUsed bool   `json:"fallback_used"`          // explicit true/false for analytics
-	RetryCount   int    `json:"retry_count"`             // explicit 0 for analytics
-	Degraded     bool   `json:"degraded"`                // explicit true/false for analytics
+	FallbackUsed bool   `json:"fallback_used"` // explicit true/false for analytics
+	RetryCount   int    `json:"retry_count"`   // explicit 0 for analytics
+	Degraded     bool   `json:"degraded"`      // explicit true/false for analytics
 }
 
 // RecordWithActor inserts a usage record with actor principal metadata.

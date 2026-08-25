@@ -94,8 +94,8 @@ func TestWorkspaceInvokeStage_Allowed(t *testing.T) {
 			ID:          userID,
 			SubjectType: core.SubjectTypeUser,
 		},
-		Model:       "test-model",
-		WorkspaceID: &workspaceID,
+		Model:          "test-model",
+		WorkspaceID:    &workspaceID,
 		GatewayContext: core.GatewayContext{},
 		ToolIDs:        nil,
 	}
@@ -133,8 +133,8 @@ func TestWorkspaceInvokeStage_Denied(t *testing.T) {
 			ID:          uuid.New(),
 			SubjectType: core.SubjectTypeUser,
 		},
-		Model:       "test-model",
-		WorkspaceID: &workspaceID,
+		Model:          "test-model",
+		WorkspaceID:    &workspaceID,
 		GatewayContext: core.GatewayContext{},
 		ToolIDs:        nil,
 	}
@@ -157,8 +157,8 @@ func TestWorkspaceInvokeStage_NilWorkspaceSkipped(t *testing.T) {
 			ID:          uuid.New(),
 			SubjectType: core.SubjectTypeUser,
 		},
-		Model:       "test-model",
-		WorkspaceID: nil, // No workspace context
+		Model:          "test-model",
+		WorkspaceID:    nil, // No workspace context
 		GatewayContext: core.GatewayContext{},
 		ToolIDs:        nil,
 	}
@@ -180,8 +180,8 @@ func TestWorkspaceInvokeStage_CheckerError(t *testing.T) {
 			ID:          uuid.New(),
 			SubjectType: core.SubjectTypeUser,
 		},
-		Model:       "test-model",
-		WorkspaceID: &workspaceID,
+		Model:          "test-model",
+		WorkspaceID:    &workspaceID,
 		GatewayContext: core.GatewayContext{},
 		ToolIDs:        nil,
 	}
@@ -207,8 +207,8 @@ func TestWorkspaceInvokeStage_ServiceAccountSubject(t *testing.T) {
 			ID:          saID,
 			SubjectType: core.SubjectTypeServiceAccount,
 		},
-		Model:       "test-model",
-		WorkspaceID: &workspaceID,
+		Model:          "test-model",
+		WorkspaceID:    &workspaceID,
 		GatewayContext: core.GatewayContext{},
 		ToolIDs:        nil,
 	}
@@ -234,8 +234,8 @@ func TestModelUseStage_Allowed(t *testing.T) {
 			ID:          userID,
 			SubjectType: core.SubjectTypeUser,
 		},
-		Model:       "gemini/models/gemini-2.5-flash",
-		WorkspaceID: nil,
+		Model:          "gemini/models/gemini-2.5-flash",
+		WorkspaceID:    nil,
 		GatewayContext: core.GatewayContext{},
 		ToolIDs:        nil,
 	}
@@ -266,8 +266,8 @@ func TestModelUseStage_Denied(t *testing.T) {
 			ID:          uuid.New(),
 			SubjectType: core.SubjectTypeUser,
 		},
-		Model:       "restricted-model",
-		WorkspaceID: nil,
+		Model:          "restricted-model",
+		WorkspaceID:    nil,
 		GatewayContext: core.GatewayContext{},
 		ToolIDs:        nil,
 	}
@@ -291,8 +291,8 @@ func TestModelUseStage_CheckerError(t *testing.T) {
 			ID:          uuid.New(),
 			SubjectType: core.SubjectTypeUser,
 		},
-		Model:       "test-model",
-		WorkspaceID: nil,
+		Model:          "test-model",
+		WorkspaceID:    nil,
 		GatewayContext: core.GatewayContext{},
 		ToolIDs:        nil,
 	}
@@ -316,8 +316,8 @@ func TestProviderUseStage_Allowed(t *testing.T) {
 			ID:          userID,
 			SubjectType: core.SubjectTypeUser,
 		},
-		Model:       "test-model",
-		WorkspaceID: nil,
+		Model:          "test-model",
+		WorkspaceID:    nil,
 		GatewayContext: core.GatewayContext{},
 		ToolIDs:        nil,
 	}
@@ -353,8 +353,8 @@ func TestProviderUseStage_Denied(t *testing.T) {
 			ID:          uuid.New(),
 			SubjectType: core.SubjectTypeUser,
 		},
-		Model:       "test-model",
-		WorkspaceID: nil,
+		Model:          "test-model",
+		WorkspaceID:    nil,
 		GatewayContext: core.GatewayContext{},
 		ToolIDs:        nil,
 	}
@@ -383,8 +383,8 @@ func TestProviderUseStage_CheckerError(t *testing.T) {
 			ID:          uuid.New(),
 			SubjectType: core.SubjectTypeUser,
 		},
-		Model:       "test-model",
-		WorkspaceID: nil,
+		Model:          "test-model",
+		WorkspaceID:    nil,
 		GatewayContext: core.GatewayContext{},
 		ToolIDs:        nil,
 	}
@@ -669,8 +669,8 @@ func TestWorkspaceInvokeStage_EnforceModeWithWorkspace(t *testing.T) {
 // mockCheckerWithBulk extends mockChecker to capture bulk check requests
 type mockCheckerWithBulk struct {
 	mockChecker
-	bulkResults     []bool
-	bulkErr         error
+	bulkResults      []bool
+	bulkErr          error
 	capturedBulkReqs []rebac.CheckRequest
 }
 
@@ -683,7 +683,7 @@ func (m *mockCheckerWithBulk) CheckBulk(_ context.Context, reqs []rebac.CheckReq
 
 func TestToolUseStage_AllToolsAllowed(t *testing.T) {
 	checker := &mockCheckerWithBulk{
-		bulkResults:     []bool{true, true, true},
+		bulkResults:      []bool{true, true, true},
 		capturedBulkReqs: []rebac.CheckRequest{},
 	}
 	stage := NewToolUseStage(checker)
@@ -951,8 +951,8 @@ func TestBudgetAuthzStage_WorkspaceScopedAllowed(t *testing.T) {
 			ID:          uuid.New(),
 			SubjectType: core.SubjectTypeUser,
 		},
-		Model:          "test-model",
-		WorkspaceID:    &workspaceID,
+		Model:       "test-model",
+		WorkspaceID: &workspaceID,
 		GatewayContext: core.GatewayContext{
 			RequestMode: core.ModeWorkspaceScoped,
 			WorkspaceID: &workspaceID,
@@ -997,8 +997,8 @@ func TestBudgetAuthzStage_UserPersonalSkipped(t *testing.T) {
 			ID:          userID,
 			SubjectType: core.SubjectTypeUser,
 		},
-		Model:          "test-model",
-		WorkspaceID:    nil,
+		Model:       "test-model",
+		WorkspaceID: nil,
 		GatewayContext: core.GatewayContext{
 			RequestMode: core.ModeUserPersonal,
 		},
@@ -1026,8 +1026,8 @@ func TestBudgetAuthzStage_Denied(t *testing.T) {
 			ID:          uuid.New(),
 			SubjectType: core.SubjectTypeUser,
 		},
-		Model:          "test-model",
-		WorkspaceID:    &workspaceID,
+		Model:       "test-model",
+		WorkspaceID: &workspaceID,
 		GatewayContext: core.GatewayContext{
 			RequestMode: core.ModeWorkspaceScoped,
 			WorkspaceID: &workspaceID,
@@ -1054,7 +1054,7 @@ func TestBudgetAuthzStage_ServiceAccountBypass(t *testing.T) {
 			ID:          uuid.New(),
 			SubjectType: core.SubjectTypeServiceAccount,
 		},
-		Model:          "test-model",
+		Model: "test-model",
 		GatewayContext: core.GatewayContext{
 			RequestMode: core.ModeServiceAccount,
 		},

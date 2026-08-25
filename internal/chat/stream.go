@@ -37,10 +37,10 @@ type TokenEvent struct {
 
 // DoneEvent represents the final streaming event
 type DoneEvent struct {
-	Model          string `json:"model"`
-	PromptTokens   int    `json:"prompt_tokens"`
-	CompletionTokens int  `json:"completion_tokens"`
-	TotalTokens    int    `json:"total_tokens"`
+	Model            string `json:"model"`
+	PromptTokens     int    `json:"prompt_tokens"`
+	CompletionTokens int    `json:"completion_tokens"`
+	TotalTokens      int    `json:"total_tokens"`
 }
 
 // ErrorEvent represents a streaming error event
