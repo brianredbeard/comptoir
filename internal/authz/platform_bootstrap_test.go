@@ -85,5 +85,44 @@ func TestEnsurePlatformAdmins(t *testing.T) {
 				t.Fatalf("kept admin should not be rewritten: %+v", u)
 			}
 		}
+
+		// lock the never-delete-admin invariant
+		for _, u := range w {
+			if u.Operation == rebac.RelationshipDelete && u.Relation != "bootstrap_admin" {
+				t.Fatalf("reconciliation must never delete a %q tuple: %+v", u.Relation, u)
+			}
+		}
+	})
+
+	t.Run("empty config no-op", func(t *testing.T) {
+		mock := newPool(t)
+		defer mock.Close()
+
+		rc := &recordingChecker{existing: []rebac.Relationship{
+			{Relation: "bootstrap_admin", SubjectType: "user", SubjectID: keep},
+			{Relation: "admin", SubjectType: "team", SubjectID: teamID.String()},
+		}}
+
+		err := EnsurePlatformAdmins(context.Background(), rc, mock, nil)
+		require.NoError(t, err)
+		require.NoError(t, mock.ExpectationsWereMet())
+
+		w := flatWrites(rc.writes)
+		// team admin tuple IS still touched (create/touch with member relation)
+		assert.Contains(t, w, rebac.RelationshipUpdate{
+			Operation: rebac.RelationshipCreate, ResourceType: "platform", ResourceID: "system",
+			Relation: "admin", SubjectType: "team", SubjectID: teamID.String(), SubjectRelation: "member",
+		})
+		// present bootstrap_admin@user tuple IS deleted
+		assert.Contains(t, w, rebac.RelationshipUpdate{
+			Operation: rebac.RelationshipDelete, ResourceType: "platform", ResourceID: "system",
+			Relation: "bootstrap_admin", SubjectType: "user", SubjectID: keep,
+		})
+		// assert NO delete targets the admin relation
+		for _, u := range w {
+			if u.Operation == rebac.RelationshipDelete && u.Relation != "bootstrap_admin" {
+				t.Fatalf("reconciliation must never delete a %q tuple: %+v", u.Relation, u)
+			}
+		}
 	})
 }

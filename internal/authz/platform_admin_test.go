@@ -17,11 +17,9 @@ type fakeChecker struct {
 	allow  bool
 	err    error
 	gotReq rebac.CheckRequest
-	called bool
 }
 
 func (f *fakeChecker) Check(_ context.Context, req rebac.CheckRequest) (bool, error) {
-	f.called = true
 	f.gotReq = req
 	return f.allow, f.err
 }
