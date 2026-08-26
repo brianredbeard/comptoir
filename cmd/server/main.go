@@ -24,6 +24,7 @@ import (
 	"github.com/redhat/chatplatform/internal/assets"
 	"github.com/redhat/chatplatform/internal/audit"
 	"github.com/redhat/chatplatform/internal/auth"
+	"github.com/redhat/chatplatform/internal/authz"
 	"github.com/redhat/chatplatform/internal/chat"
 	"github.com/redhat/chatplatform/internal/collab"
 	"github.com/redhat/chatplatform/internal/documents"
@@ -534,6 +535,14 @@ func run(logger *slog.Logger) error {
 		if rt.AuthzChecker != nil && rt.DB.Pool != nil {
 			if err := aigateway.EnsureGatewayTuples(ctx, rt.AuthzChecker, rt.DB.Pool.Pool, cfg.KnownTools); err != nil {
 				slog.Error("failed to bootstrap gateway tuples — ReBAC authorization will fail or fail-open", "error", err)
+			}
+		}
+
+		// Reconcile platform-admin ReBAC tuples (group-derived + break-glass) so
+		// admin authority has an authoritative ReBAC source (TM-004).
+		if rt.AuthzChecker != nil && rt.DB.Pool != nil {
+			if err := authz.EnsurePlatformAdmins(ctx, rt.AuthzChecker, rt.DB.Pool.Pool, cfg.BootstrapAdmins); err != nil {
+				slog.Error("failed to reconcile platform admins — platform-admin authz may be incomplete", "error", err)
 			}
 		}
 
