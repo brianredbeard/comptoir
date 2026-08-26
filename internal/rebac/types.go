@@ -2,11 +2,12 @@ package rebac
 
 // CheckRequest represents a permission check against SpiceDB
 type CheckRequest struct {
-	ResourceType string
-	ResourceID   string
-	Permission   string
-	SubjectType  string
-	SubjectID    string
+	ResourceType    string
+	ResourceID      string
+	Permission      string
+	SubjectType     string
+	SubjectID       string
+	SubjectRelation string // optional subject relation (e.g. "member" for team#member); "" = none
 }
 
 // LookupRequest represents a resource or subject lookup
@@ -27,12 +28,13 @@ type LookupResult struct {
 
 // RelationshipUpdate represents a tuple write or delete
 type RelationshipUpdate struct {
-	Operation    RelationshipOp
-	ResourceType string
-	ResourceID   string
-	Relation     string
-	SubjectType  string
-	SubjectID    string
+	Operation       RelationshipOp
+	ResourceType    string
+	ResourceID      string
+	Relation        string
+	SubjectType     string
+	SubjectID       string
+	SubjectRelation string // optional subject relation (e.g. "member" for team#member); "" = none
 }
 
 // RelationshipOp is the operation type for relationship updates

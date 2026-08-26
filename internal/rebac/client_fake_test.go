@@ -426,3 +426,65 @@ func TestReadRelationships_MidStreamError(t *testing.T) {
 	assert.Nil(t, rels)
 	assert.Contains(t, err.Error(), "stream error")
 }
+
+// --- SubjectRelation support ---
+
+func TestCheck_SetsSubjectRelation(t *testing.T) {
+	f := &fakePerms{checkResp: &v1.CheckPermissionResponse{
+		Permissionship: v1.CheckPermissionResponse_PERMISSIONSHIP_HAS_PERMISSION,
+	}}
+	c := newFakeClient(f)
+
+	_, err := c.Check(context.Background(), CheckRequest{
+		ResourceType: "platform", ResourceID: "system", Permission: "administer",
+		SubjectType: "team", SubjectID: "team-1", SubjectRelation: "member",
+	})
+	require.NoError(t, err)
+	require.NotNil(t, f.lastCheck)
+	assert.Equal(t, "member", f.lastCheck.Subject.OptionalRelation)
+	assert.Equal(t, "team", f.lastCheck.Subject.Object.ObjectType)
+	assert.Equal(t, "team-1", f.lastCheck.Subject.Object.ObjectId)
+}
+
+func TestCheck_EmptySubjectRelationByDefault(t *testing.T) {
+	f := &fakePerms{checkResp: &v1.CheckPermissionResponse{
+		Permissionship: v1.CheckPermissionResponse_PERMISSIONSHIP_NO_PERMISSION,
+	}}
+	c := newFakeClient(f)
+
+	_, err := c.Check(context.Background(), CheckRequest{
+		ResourceType: "workspace", ResourceID: "w1", Permission: "view",
+		SubjectType: "user", SubjectID: "u1",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "", f.lastCheck.Subject.OptionalRelation)
+}
+
+func TestWriteRelationships_SetsSubjectRelation(t *testing.T) {
+	f := &fakePerms{writeResp: &v1.WriteRelationshipsResponse{}}
+	c := newFakeClient(f)
+
+	err := c.WriteRelationships(context.Background(), []RelationshipUpdate{{
+		Operation: RelationshipCreate, ResourceType: "platform", ResourceID: "system",
+		Relation: "admin", SubjectType: "team", SubjectID: "team-1", SubjectRelation: "member",
+	}})
+	require.NoError(t, err)
+	require.NotNil(t, f.lastWrite)
+	require.Len(t, f.lastWrite.Updates, 1)
+	subj := f.lastWrite.Updates[0].Relationship.Subject
+	assert.Equal(t, "member", subj.OptionalRelation)
+	assert.Equal(t, "team", subj.Object.ObjectType)
+	assert.Equal(t, "team-1", subj.Object.ObjectId)
+}
+
+func TestWriteRelationships_EmptySubjectRelationByDefault(t *testing.T) {
+	f := &fakePerms{writeResp: &v1.WriteRelationshipsResponse{}}
+	c := newFakeClient(f)
+
+	err := c.WriteRelationships(context.Background(), []RelationshipUpdate{{
+		Operation: RelationshipCreate, ResourceType: "workspace", ResourceID: "w1",
+		Relation: "admin", SubjectType: "user", SubjectID: "u1",
+	}})
+	require.NoError(t, err)
+	assert.Equal(t, "", f.lastWrite.Updates[0].Relationship.Subject.OptionalRelation)
+}

@@ -93,6 +93,7 @@ func (c *Client) Check(ctx context.Context, req CheckRequest) (bool, error) {
 				ObjectType: req.SubjectType,
 				ObjectId:   req.SubjectID,
 			},
+			OptionalRelation: req.SubjectRelation,
 		},
 		Consistency: &v1.Consistency{
 			Requirement: &v1.Consistency_FullyConsistent{FullyConsistent: true},
@@ -139,6 +140,7 @@ func (c *Client) CheckBulk(ctx context.Context, reqs []CheckRequest) ([]bool, er
 					ObjectType: req.SubjectType,
 					ObjectId:   req.SubjectID,
 				},
+				OptionalRelation: req.SubjectRelation,
 			},
 		}
 	}
@@ -282,6 +284,7 @@ func (c *Client) WriteRelationships(ctx context.Context, updates []RelationshipU
 						ObjectType: u.SubjectType,
 						ObjectId:   u.SubjectID,
 					},
+					OptionalRelation: u.SubjectRelation,
 				},
 			},
 		})
