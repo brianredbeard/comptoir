@@ -1,0 +1,106 @@
+package authz
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/redhat/chatplatform/internal/rebac"
+)
+
+// RowQuerier is the minimal DB surface EnsurePlatformAdmins needs (satisfied by
+// *pgxpool.Pool and pgxmock).
+type RowQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+const platformAdminsGroup = "platform-admins"
+
+// EnsurePlatformAdmins reconciles platform-admin ReBAC tuples at startup (TM-004):
+//   - ensures the platform-admins team exists and touches
+//     platform:system#admin@team:<id>#member (group-derived admin);
+//   - reconciles break-glass platform:system#bootstrap_admin@user:<uuid> tuples to
+//     exactly the CHATPLATFORM_BOOTSTRAP_ADMINS set (create missing, delete removed).
+//
+// Invalid (non-UUID) config entries are logged and skipped. Reconciliation touches
+// ONLY the bootstrap_admin relation; admin grants from other workflows are left
+// alone.
+func EnsurePlatformAdmins(ctx context.Context, checker rebac.Checker, pool RowQuerier, bootstrapAdmins []string) error {
+	if checker == nil || pool == nil {
+		return fmt.Errorf("platform-admin bootstrap requires checker and pool")
+	}
+
+	// 1. Group-derived admin via the platform-admins team.
+	var teamID uuid.UUID
+	err := pool.QueryRow(ctx, `
+		INSERT INTO teams (name, keycloak_group)
+		VALUES ($1, $1)
+		ON CONFLICT (keycloak_group) DO UPDATE SET name = EXCLUDED.name
+		RETURNING id
+	`, platformAdminsGroup).Scan(&teamID)
+	if err != nil {
+		return fmt.Errorf("ensure platform-admins team: %w", err)
+	}
+	if err := checker.WriteRelationships(ctx, []rebac.RelationshipUpdate{{
+		Operation:       rebac.RelationshipCreate,
+		ResourceType:    PlatformResourceType,
+		ResourceID:      PlatformSystemID,
+		Relation:        "admin",
+		SubjectType:     "team",
+		SubjectID:       teamID.String(),
+		SubjectRelation: "member",
+	}}); err != nil {
+		return fmt.Errorf("touch platform admin team tuple: %w", err)
+	}
+
+	// 2. Reconcile break-glass bootstrap_admin@user tuples.
+	desired := make(map[string]bool)
+	for _, raw := range bootstrapAdmins {
+		if _, perr := uuid.Parse(raw); perr != nil {
+			slog.Warn("ignoring invalid CHATPLATFORM_BOOTSTRAP_ADMINS entry (not a UUID)", "value", raw)
+			continue
+		}
+		desired[raw] = true
+	}
+
+	existing, err := checker.ReadRelationships(ctx, rebac.ReadRelationshipsRequest{
+		ResourceType: PlatformResourceType,
+		ResourceID:   PlatformSystemID,
+	})
+	if err != nil {
+		return fmt.Errorf("read platform relationships: %w", err)
+	}
+
+	present := make(map[string]bool)
+	var updates []rebac.RelationshipUpdate
+	for _, rel := range existing {
+		if rel.Relation != "bootstrap_admin" || rel.SubjectType != "user" {
+			continue
+		}
+		present[rel.SubjectID] = true
+		if !desired[rel.SubjectID] {
+			updates = append(updates, rebac.RelationshipUpdate{
+				Operation: rebac.RelationshipDelete, ResourceType: PlatformResourceType,
+				ResourceID: PlatformSystemID, Relation: "bootstrap_admin",
+				SubjectType: "user", SubjectID: rel.SubjectID,
+			})
+		}
+	}
+	for id := range desired {
+		if !present[id] {
+			updates = append(updates, rebac.RelationshipUpdate{
+				Operation: rebac.RelationshipCreate, ResourceType: PlatformResourceType,
+				ResourceID: PlatformSystemID, Relation: "bootstrap_admin",
+				SubjectType: "user", SubjectID: id,
+			})
+		}
+	}
+	if len(updates) > 0 {
+		if err := checker.WriteRelationships(ctx, updates); err != nil {
+			return fmt.Errorf("reconcile bootstrap admins: %w", err)
+		}
+	}
+	return nil
+}
