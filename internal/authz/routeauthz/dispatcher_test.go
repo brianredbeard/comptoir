@@ -1,0 +1,136 @@
+package routeauthz
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/redhat/chatplatform/internal/auth"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// jsonRenderer is the default test renderer.
+func jsonRenderer(w http.ResponseWriter, status int, code, msg string) {
+	w.WriteHeader(status)
+	_, _ = io.WriteString(w, code+":"+msg)
+}
+
+// principalInjector fakes auth middleware by putting a fixed principal in ctx.
+func principalInjector(p *auth.PrincipalContext) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if p != nil {
+				r = r.WithContext(auth.WithPrincipal(r.Context(), p))
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+func newMux(seen *string, gotID *string) *chi.Mux {
+	mux := chi.NewRouter()
+	mux.Get("/api/v1/ping", func(w http.ResponseWriter, r *http.Request) {
+		*seen = "ping"
+		w.WriteHeader(200)
+	})
+	mux.Get("/api/v1/ws/{id}", func(w http.ResponseWriter, r *http.Request) {
+		*gotID = chi.URLParam(r, "id")
+		w.WriteHeader(200)
+	})
+	return mux
+}
+
+func newDispatcher(mux *chi.Mux, reg *Registry, principal *auth.PrincipalContext, enforce bool) http.Handler {
+	return New(Config{
+		Mux:                 mux,
+		Matcher:             mux,
+		Registry:            reg,
+		AuthMiddleware:      principalInjector(principal),
+		Checker:             stubChecker{allow: true},
+		EnforceUnregistered: enforce,
+		Renderers:           map[string]ErrorRenderer{"": jsonRenderer},
+	})
+}
+
+func do(h http.Handler, method, path string) *httptest.ResponseRecorder {
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, httptest.NewRequest(method, path, nil))
+	return rr
+}
+
+func TestDispatcher_UnregisteredRoute(t *testing.T) {
+	var seen string
+	mux := newMux(&seen, new(string))
+	reg := NewRegistry() // no policy for /api/v1/ping
+
+	// enforce mode → 403, handler never runs
+	rr := do(newDispatcher(mux, reg, userPrincipal(), true), "GET", "/api/v1/ping")
+	assert.Equal(t, 403, rr.Code)
+	assert.Empty(t, seen, "handler must not run when unregistered route denied")
+
+	// log mode → allowed through
+	seen = ""
+	rr = do(newDispatcher(mux, reg, userPrincipal(), false), "GET", "/api/v1/ping")
+	assert.Equal(t, 200, rr.Code)
+	assert.Equal(t, "ping", seen)
+}
+
+func TestDispatcher_PublicAndAuthenticated(t *testing.T) {
+	var seen string
+	mux := newMux(&seen, new(string))
+	reg := NewRegistry()
+	reg.Set("GET", "/api/v1/ping", Policy{Authz: Public})
+
+	rr := do(newDispatcher(mux, reg, nil, true), "GET", "/api/v1/ping")
+	assert.Equal(t, 200, rr.Code)
+
+	// Authenticated with no principal → 401, handler skipped
+	seen = ""
+	reg.Set("GET", "/api/v1/ping", Policy{Authz: Authenticated})
+	rr = do(newDispatcher(mux, reg, nil, true), "GET", "/api/v1/ping")
+	assert.Equal(t, 401, rr.Code)
+	assert.Empty(t, seen)
+}
+
+func TestDispatcher_PermissionUsesURLParam_And_CleanDispatchContext(t *testing.T) {
+	var seen, gotID string
+	mux := newMux(&seen, &gotID)
+	reg := NewRegistry()
+	reg.Set("GET", "/api/v1/ws/{id}", Policy{Authz: Permission, ResourceType: "workspace", Perm: "view", IDParam: "id"})
+
+	rr := do(newDispatcher(mux, reg, userPrincipal(), true), "GET", "/api/v1/ws/ws-42")
+	require.Equal(t, 200, rr.Code)
+	// The handler, dispatched through the mux's OWN routing context, still resolves the param.
+	assert.Equal(t, "ws-42", gotID)
+}
+
+func TestDispatcher_OpenAIErrorStyle(t *testing.T) {
+	mux := newMux(new(string), new(string))
+	reg := NewRegistry()
+	reg.Set("GET", "/api/v1/ping", Policy{Authz: Authenticated, ErrorStyle: "openai"})
+
+	var openaiCalled bool
+	h := New(Config{
+		Mux: mux, Matcher: mux, Registry: reg,
+		AuthMiddleware: principalInjector(nil), // no principal → 401
+		Checker:        stubChecker{},
+		Renderers: map[string]ErrorRenderer{
+			"":       jsonRenderer,
+			"openai": func(w http.ResponseWriter, status int, code, msg string) { openaiCalled = true; w.WriteHeader(status) },
+		},
+		EnforceUnregistered: true,
+	})
+	rr := do(h, "GET", "/api/v1/ping")
+	assert.Equal(t, 401, rr.Code)
+	assert.True(t, openaiCalled, "openai ErrorStyle must use the injected openai renderer")
+}
+
+func TestDispatcher_NotFoundPassesToMux(t *testing.T) {
+	mux := newMux(new(string), new(string))
+	reg := NewRegistry()
+	rr := do(newDispatcher(mux, reg, userPrincipal(), true), "GET", "/api/v1/does-not-exist")
+	assert.Equal(t, 404, rr.Code, "unmatched path → chi 404, not a policy 403")
+}
