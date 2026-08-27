@@ -189,6 +189,38 @@ func TestHandler_RevokeShare(t *testing.T) {
 	assert.Len(t, store.links, 0)
 }
 
+func TestHandler_RevokeShare_Denied(t *testing.T) {
+	store := &mockShareStore{}
+	// Checker denies: caller is not authorized to revoke this share link.
+	handler := NewHandler(store, &mockChecker{denyAll: true})
+
+	linkID := uuid.New()
+	conversationID := uuid.New()
+	differentUserID := uuid.New()
+
+	store.links = map[uuid.UUID]*models.SharedLink{
+		linkID: {
+			ID:             linkID,
+			ConversationID: conversationID,
+			Token:          "to-revoke",
+			CreatedBy:      differentUserID,
+		},
+	}
+
+	req := httptest.NewRequest(http.MethodDelete, "/shares/"+linkID.String(), nil)
+	req = req.WithContext(authContext())
+
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", linkID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	rr := httptest.NewRecorder()
+	handler.HandleRevokeShare(rr, req)
+
+	assert.Equal(t, http.StatusForbidden, rr.Code, "revoke must deny non-owners without edit permission")
+	assert.Len(t, store.links, 1, "link must not be deleted when revoke is denied")
+}
+
 type mockConversationStore struct {
 	conversations map[uuid.UUID]*models.Conversation
 }

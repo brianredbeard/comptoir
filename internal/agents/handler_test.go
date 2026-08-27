@@ -282,6 +282,42 @@ func (m *mockChecker) CheckBulk(ctx context.Context, reqs []rebac.CheckRequest) 
 	return results, nil
 }
 
+// mockStoreCatalog extends mockStore to return specific catalog interfaces
+type mockStoreCatalog struct {
+	mockStore
+	interfaces []*models.WorkspaceInterface
+}
+
+func (m *mockStoreCatalog) ListCatalogInterfaces(ctx context.Context, userWorkspaceIDs []uuid.UUID) ([]*models.WorkspaceInterface, error) {
+	// Filter interfaces to only those in the allowed workspace IDs
+	if len(userWorkspaceIDs) == 0 {
+		return []*models.WorkspaceInterface{}, nil
+	}
+
+	allowedMap := make(map[uuid.UUID]bool)
+	for _, id := range userWorkspaceIDs {
+		allowedMap[id] = true
+	}
+
+	var filtered []*models.WorkspaceInterface
+	for _, iface := range m.interfaces {
+		if allowedMap[iface.WorkspaceID] {
+			filtered = append(filtered, iface)
+		}
+	}
+	return filtered, nil
+}
+
+// mockCheckerWithLookup extends mockChecker to return specific resource IDs from LookupResources
+type mockCheckerWithLookup struct {
+	mockChecker
+	lookupResourceIDs []string
+}
+
+func (m *mockCheckerWithLookup) LookupResources(ctx context.Context, req rebac.LookupRequest) (*rebac.LookupResult, error) {
+	return &rebac.LookupResult{ResourceIDs: m.lookupResourceIDs}, nil
+}
+
 func TestHandler_CreateBlueprint_Unauthenticated(t *testing.T) {
 	handler := NewHandler(&mockStore{}, &mockChecker{})
 
@@ -1452,6 +1488,64 @@ func TestHandler_Catalog_Success(t *testing.T) {
 	w := httptest.NewRecorder()
 	handler.HandleCatalog(w, req)
 	assert.Equal(t, http.StatusOK, w.Code)
+}
+
+func TestHandler_Catalog_FiltersByWorkspaceView(t *testing.T) {
+	// Create two workspace IDs
+	wsA := uuid.New()
+	wsB := uuid.New()
+
+	// Create a custom mock store that returns catalog interfaces from both workspaces
+	storeWithCatalog := &mockStoreCatalog{
+		interfaces: []*models.WorkspaceInterface{
+			{
+				ID:             uuid.New(),
+				WorkspaceID:    wsA,
+				Slug:           "interface-a",
+				Name:           "Interface A",
+				Status:         "active",
+				ExposurePolicy: "workspace",
+			},
+			{
+				ID:             uuid.New(),
+				WorkspaceID:    wsB,
+				Slug:           "interface-b",
+				Name:           "Interface B",
+				Status:         "active",
+				ExposurePolicy: "workspace",
+			},
+		},
+	}
+
+	// Create a custom mock checker that returns only wsA for LookupResources
+	checkerWithLookup := &mockCheckerWithLookup{
+		lookupResourceIDs: []string{wsA.String()},
+	}
+
+	handler := NewHandler(storeWithCatalog, checkerWithLookup)
+	req := httptest.NewRequest("GET", "/catalog/agents", nil)
+	req = req.WithContext(userContext())
+	w := httptest.NewRecorder()
+	handler.HandleCatalog(w, req)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+
+	// Parse response
+	var result map[string]interface{}
+	err := json.NewDecoder(w.Body).Decode(&result)
+	assert.NoError(t, err)
+
+	interfacesList, ok := result["interfaces"].([]interface{})
+	assert.True(t, ok, "response should have interfaces array")
+
+	// Should only contain 1 interface (from wsA)
+	assert.Equal(t, 1, len(interfacesList))
+
+	// Verify the returned interface belongs to wsA
+	iface := interfacesList[0].(map[string]interface{})
+	returnedWSID := iface["workspace_id"].(string)
+	assert.Equal(t, wsA.String(), returnedWSID)
+	assert.Equal(t, "interface-a", iface["slug"])
 }
 
 // ========== Run Handler Tests ==========

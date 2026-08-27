@@ -535,6 +535,62 @@ func TestUploadDocument_ServiceAccount_SucceedsWithNilUploadedBy(t *testing.T) {
 	assert.Equal(t, http.StatusCreated, w.Code, "Service account should be able to upload documents")
 }
 
+func TestHandleList_ForbiddenWithoutWorkspaceView(t *testing.T) {
+	store := &mockDocStore{}
+	checker := &mockChecker{checkResult: false} // Authorization denied
+	h := NewHandler(store, checker, nil)
+
+	wsID := uuid.New()
+	req := httptest.NewRequest("GET", "/documents?workspace_id="+wsID.String(), nil)
+	req = req.WithContext(userCtx())
+	w := httptest.NewRecorder()
+
+	h.HandleList(w, req)
+
+	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
+func TestHandleGet_ForbiddenWithoutWorkspaceView(t *testing.T) {
+	id := uuid.New()
+	wsID := uuid.New()
+	doc := &models.Document{ID: id, Filename: "test.pdf", WorkspaceID: wsID}
+	store := &mockDocStore{docs: map[uuid.UUID]*models.Document{id: doc}}
+	checker := &mockChecker{checkResult: false} // Authorization denied
+	h := NewHandler(store, checker, nil)
+
+	req := httptest.NewRequest("GET", "/documents/"+id.String(), nil)
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", id.String())
+	ctx := context.WithValue(userCtx(), chi.RouteCtxKey, rctx)
+	req = req.WithContext(ctx)
+	w := httptest.NewRecorder()
+
+	h.HandleGet(w, req)
+
+	// Note: HandleGet returns 404 NOT_FOUND when permission denied (see handler.go line 199)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+}
+
+func TestHandleDelete_ForbiddenWithoutWorkspaceEdit(t *testing.T) {
+	id := uuid.New()
+	wsID := uuid.New()
+	doc := &models.Document{ID: id, WorkspaceID: wsID}
+	store := &mockDocStore{docs: map[uuid.UUID]*models.Document{id: doc}}
+	checker := &mockChecker{checkResult: false} // Authorization denied
+	h := NewHandler(store, checker, nil)
+
+	req := httptest.NewRequest("DELETE", "/documents/"+id.String(), nil)
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", id.String())
+	ctx := context.WithValue(userCtx(), chi.RouteCtxKey, rctx)
+	req = req.WithContext(ctx)
+	w := httptest.NewRecorder()
+
+	h.HandleDelete(w, req)
+
+	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
 func TestRegisterRoutes(t *testing.T) {
 	h := NewHandler(&mockDocStore{}, nil, nil)
 	r := chi.NewRouter()

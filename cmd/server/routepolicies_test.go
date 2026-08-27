@@ -71,9 +71,6 @@ func maximalRouterDeps(t *testing.T) RouterDeps {
 // it must exactly cover the routes buildRouter mounts, with no orphans, no
 // duplicates, and internally consistent per-entry policies.
 func TestRoutePolicies_Manifest(t *testing.T) {
-	if len(routePolicies) == 0 {
-		t.Skip("routePolicies not yet populated — completeness oracle activates in Task 2")
-	}
 	r := chi.NewRouter()
 	mux := buildRouter(r, maximalRouterDeps(t))
 
@@ -92,8 +89,8 @@ func TestRoutePolicies_Manifest(t *testing.T) {
 	}
 
 	for k := range mounted {
-		if infraPublicPatterns[k.Pattern] {
-			continue // method-agnostic public infra, added by buildRegistry
+		if isInfraPattern(k.Pattern) {
+			continue // method-agnostic infra, validated via infraRoutes below
 		}
 		if _, ok := table[k]; !ok {
 			t.Errorf("mounted route has NO policy entry: %s %s", k.Method, k.Pattern)
@@ -104,14 +101,30 @@ func TestRoutePolicies_Manifest(t *testing.T) {
 			t.Errorf("policy entry maps to NO mounted route: %s %s", k.Method, k.Pattern)
 		}
 	}
-	for k, e := range table {
+
+	// Per-entry consistency for both the route table and the infra table.
+	checkEntry := func(label string, e RoutePolicyEntry) {
 		switch e.Policy.Authz {
 		case routeauthz.Permission:
-			assert.NotEmpty(t, e.Policy.ResourceType, "%s %s: Permission needs ResourceType", k.Method, k.Pattern)
-			assert.NotEmpty(t, e.Policy.Perm, "%s %s: Permission needs Perm", k.Method, k.Pattern)
-			assert.NotEmpty(t, e.Policy.IDParam, "%s %s: Permission needs IDParam", k.Method, k.Pattern)
-		case routeauthz.Authenticated, routeauthz.HandlerEnforced:
-			assert.NotEmpty(t, e.Justify, "%s %s: Authenticated/HandlerEnforced needs a justification", k.Method, k.Pattern)
+			assert.NotEmpty(t, e.Policy.ResourceType, "%s %s %s: Permission needs ResourceType", label, e.Method, e.Pattern)
+			assert.NotEmpty(t, e.Policy.Perm, "%s %s %s: Permission needs Perm", label, e.Method, e.Pattern)
+			assert.NotEmpty(t, e.Policy.IDParam, "%s %s %s: Permission needs IDParam", label, e.Method, e.Pattern)
+		case routeauthz.Authenticated:
+			// Any authenticated principal; no handler-enforced resource boundary,
+			// so a justification (why authenticated-only is safe) suffices.
+			assert.NotEmpty(t, e.Justify, "%s %s %s: Authenticated needs a justification", label, e.Method, e.Pattern)
+		case routeauthz.HandlerEnforced:
+			// The handler enforces a resource boundary the dispatcher cannot; that
+			// boundary MUST be pinned by a named isolation/security test, else
+			// HandlerEnforced is an unverified escape hatch.
+			assert.NotEmpty(t, e.Justify, "%s %s %s: HandlerEnforced needs a justification", label, e.Method, e.Pattern)
+			assert.NotEmpty(t, e.Test, "%s %s %s: HandlerEnforced needs an enforcement test name", label, e.Method, e.Pattern)
 		}
+	}
+	for _, e := range routePolicies {
+		checkEntry("route", e)
+	}
+	for _, e := range infraRoutes {
+		checkEntry("infra", e)
 	}
 }
