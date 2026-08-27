@@ -21,7 +21,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/redhat/chatplatform/internal/admin"
 	"github.com/redhat/chatplatform/internal/agents"
-	"github.com/redhat/chatplatform/internal/assets"
 	"github.com/redhat/chatplatform/internal/audit"
 	"github.com/redhat/chatplatform/internal/auth"
 	"github.com/redhat/chatplatform/internal/authz"
@@ -31,12 +30,10 @@ import (
 	"github.com/redhat/chatplatform/internal/feedback"
 	"github.com/redhat/chatplatform/internal/mcp"
 	"github.com/redhat/chatplatform/internal/mcpctrl"
-	"github.com/redhat/chatplatform/internal/openaicompat"
 	"github.com/redhat/chatplatform/internal/platform/aigateway"
 	"github.com/redhat/chatplatform/internal/platform/config"
 	"github.com/redhat/chatplatform/internal/platform/db"
 	"github.com/redhat/chatplatform/internal/platform/llm"
-	"github.com/redhat/chatplatform/internal/platform/openapi"
 	appOtel "github.com/redhat/chatplatform/internal/platform/otel"
 	"github.com/redhat/chatplatform/internal/platform/provider"
 	"github.com/redhat/chatplatform/internal/platform/runtime"
@@ -628,99 +625,32 @@ func run(logger *slog.Logger) error {
 		profileHandler = admin.NewProfileHandler(adminUserStore)
 	}
 
-	// API routes
-	r.Route("/api/v1", func(r chi.Router) {
-		// Audit middleware — injects logger into context for all API routes (STANDARD/SCALED only)
-		if auditLogger != nil {
-			r.Use(audit.Middleware(auditLogger))
-		}
-
-		// OpenAPI spec
-		r.Get("/openapi.json", openapi.Handler())
-
-		// Capabilities endpoint (public - frontend needs this before login)
-		r.Get("/capabilities", runtime.NewCapabilitiesHandler(cfg.Mode, capabilities))
-
-		// Public auth routes
-		authHandler.RegisterRoutes(r)
-
-		// Protected routes (non-OpenAI)
-		r.Group(func(r chi.Router) {
-			r.Use(authMiddleware)
-			r.Use(auth.RejectGatewayKey) // gk_ keys are confined to /openai/v1
-			chatHandler.RegisterRoutes(r)
-			msgHandler.RegisterMessageRoutes(r)
-			attHandler.RegisterAttachmentRoutes(r)
-			if patHandler != nil {
-				patHandler.RegisterPATRoutes(r)
-			}
-		})
-
-		// OpenAI-compatible routes with error rewriter BEFORE auth so auth errors
-		// are rewritten to OpenAI format. The handler + shared runtime are built in
-		// run() (see buildAIGatewayHandler); sharedGatewayRuntime (a run() local) is
-		// used by the agents engine below to route user-initiated runs through
-		// governance (N3).
-		r.Group(func(r chi.Router) {
-			r.Use(openaicompat.OpenAIErrorRewriterMiddleware)
-			r.Use(authMiddleware)
-			openaiHandler.RegisterRoutes(r)
-		})
-
-		// Protected non-OpenAI resource routes (gateway keys confined to /openai/v1).
-		// Handlers are pre-built in run(); each mounts only when non-nil.
-		r.Group(func(r chi.Router) {
-			r.Use(authMiddleware)
-			r.Use(auth.RejectGatewayKey) // gk_ keys are confined to /openai/v1
-			if mcpHandler != nil {
-				mcpHandler.RegisterRoutes(r)
-			}
-			if docHandler != nil {
-				docHandler.RegisterRoutes(r)
-			}
-			if collabHandler != nil {
-				collabHandler.RegisterRoutes(r, adminUserStore)
-			}
-			if agentHandler != nil {
-				agentHandler.RegisterRoutes(r)
-			}
-			if promptHandler != nil {
-				promptHandler.RegisterRoutes(r)
-			}
-			if feedbackHandler != nil {
-				feedbackHandler.RegisterVoteRoutes(r)
-			}
-			if adminHandler != nil {
-				adminHandler.RegisterRoutes(r)
-				profileHandler.RegisterRoutes(r)
-				usageHandler.RegisterRoutes(r)
-				feedbackHandler.RegisterAdminRoutes(r)
-			}
-			if sharingHandler != nil {
-				sharingHandler.RegisterRoutes(r)
-				sharingHandler.RegisterAuthenticatedShareRoutes(r)
-			}
-			if savedHandler != nil {
-				savedHandler.RegisterRoutes(r)
-			}
-		})
+	// Assemble all API/public/SPA routes onto r (TM-027: single testable router).
+	buildRouter(r, RouterDeps{
+		Cfg:            cfg,
+		Capabilities:   capabilities,
+		AuditLogger:    auditLogger,
+		AuthMiddleware: authMiddleware,
+		Auth:           authHandler,
+		Chat:           chatHandler,
+		Message:        msgHandler,
+		Attach:         attHandler,
+		PAT:            patHandler,
+		OpenAI:         openaiHandler,
+		MCP:            mcpHandler,
+		Docs:           docHandler,
+		Collab:         collabHandler,
+		AdminUserStore: adminUserStore,
+		Agent:          agentHandler,
+		Prompt:         promptHandler,
+		Feedback:       feedbackHandler,
+		Admin:          adminHandler,
+		Profile:        profileHandler,
+		Usage:          usageHandler,
+		Sharing:        sharingHandler,
+		Saved:          savedHandler,
+		AgentDiscovery: agentDiscoveryStore,
 	})
-
-	// Public sharing routes BEFORE the SPA wildcard catch-all
-	if sharingHandler != nil {
-		r.Get("/public/conversations/{token}", sharingHandler.HandlePublicView)
-	}
-
-	// Serve uploaded files BEFORE the SPA wildcard catch-all
-	r.Handle("/public/uploads/*", http.StripPrefix("/public/uploads", uploads.Handler(cfg.Upload.Dir)))
-
-	// A2A Agent Card discovery (public, no auth required) - BEFORE SPA catch-all
-	if agentDiscoveryStore != nil {
-		r.Get("/.well-known/agent-card.json", agents.HandleAgentCardDiscovery(agentDiscoveryStore))
-	}
-
-	// Serve embedded React frontend for non-API paths
-	r.Handle("/*", assets.Handler())
 
 	// Start server
 	srv := &http.Server{
