@@ -27,7 +27,13 @@ type Config struct {
 	Checker             rebac.Checker                   // ReBAC checks
 	EnforceUnregistered bool                            // true=deny unregistered routes, false=log+allow
 	Renderers           map[string]ErrorRenderer        // by Policy.ErrorStyle; "" is the default
-	Logger              *slog.Logger                    // nil → slog.Default()
+	// AuthErrorWrappers wraps the AuthMiddleware invocation per Policy.ErrorStyle so
+	// that authentication failures the middleware writes itself (missing/invalid
+	// credentials — it writes and returns without calling next) are re-shaped to the
+	// route's error surface. Required for /openai/v1, whose ErrorStyle="openai" must
+	// keep the OpenAI error shape even for auth failures (TM-027 / spec round-5 #1).
+	AuthErrorWrappers map[string]func(http.Handler) http.Handler
+	Logger            *slog.Logger // nil → slog.Default()
 }
 
 type dispatcher struct {
@@ -99,5 +105,14 @@ func (d *dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// builds its own routing context (no double-population).
 		d.cfg.Mux.ServeHTTP(w2, r2)
 	})
-	d.cfg.AuthMiddleware(cont).ServeHTTP(w, r)
+	// Authentication runs around the continuation. For an ErrorStyle with a
+	// registered auth-error wrapper (e.g. "openai"), wrap the whole auth+eval
+	// chain so failures the auth middleware writes itself are re-shaped to the
+	// route's surface — the dispatcher's own render() only covers post-auth
+	// (authorization) denials.
+	authHandler := d.cfg.AuthMiddleware(cont)
+	if wrap := d.cfg.AuthErrorWrappers[policy.ErrorStyle]; wrap != nil {
+		authHandler = wrap(authHandler)
+	}
+	authHandler.ServeHTTP(w, r)
 }
