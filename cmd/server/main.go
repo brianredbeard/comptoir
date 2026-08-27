@@ -503,6 +503,21 @@ func run(logger *slog.Logger) error {
 	// (TM-027 prep); sharedGatewayRuntime is used by the agents engine below.
 	openaiHandler, sharedGatewayRuntime := buildAIGatewayHandler(ctx, logger, cfg, rt, providerRegistry, usageStore, guardrailStore)
 
+	// Bootstrap gateway resource tuples + reconcile platform-admin tuples BEFORE
+	// starting the agent workers below, so a worker cannot claim queued work
+	// before the required ReBAC relationships exist (which caused transient authz
+	// failures on the first deploy after a schema change).
+	if rt.AuthzChecker != nil && rt.DB.Pool != nil {
+		if err := aigateway.EnsureGatewayTuples(ctx, rt.AuthzChecker, rt.DB.Pool.Pool, cfg.KnownTools); err != nil {
+			slog.Error("failed to bootstrap gateway tuples — ReBAC authorization will fail or fail-open", "error", err)
+		}
+		// Reconcile platform-admin ReBAC tuples (group-derived + break-glass) so
+		// admin authority has an authoritative ReBAC source (TM-004).
+		if err := authz.EnsurePlatformAdmins(ctx, rt.AuthzChecker, rt.DB.Pool.Pool, cfg.BootstrapAdmins); err != nil {
+			slog.Error("failed to reconcile platform admins — platform-admin authz may be incomplete", "error", err)
+		}
+	}
+
 	// Agent execution engine + scheduler. Constructed here (not in the route
 	// closure) so their Stop() defers bind run()'s lifetime. chi.Group runs the
 	// route closure synchronously, so a defer inside it previously fired during
@@ -566,21 +581,6 @@ func run(logger *slog.Logger) error {
 				patHandler.RegisterPATRoutes(r)
 			}
 		})
-
-		// Bootstrap gateway resource tuples (model, provider, model_deployment) for ReBAC authorization
-		if rt.AuthzChecker != nil && rt.DB.Pool != nil {
-			if err := aigateway.EnsureGatewayTuples(ctx, rt.AuthzChecker, rt.DB.Pool.Pool, cfg.KnownTools); err != nil {
-				slog.Error("failed to bootstrap gateway tuples — ReBAC authorization will fail or fail-open", "error", err)
-			}
-		}
-
-		// Reconcile platform-admin ReBAC tuples (group-derived + break-glass) so
-		// admin authority has an authoritative ReBAC source (TM-004).
-		if rt.AuthzChecker != nil && rt.DB.Pool != nil {
-			if err := authz.EnsurePlatformAdmins(ctx, rt.AuthzChecker, rt.DB.Pool.Pool, cfg.BootstrapAdmins); err != nil {
-				slog.Error("failed to reconcile platform admins — platform-admin authz may be incomplete", "error", err)
-			}
-		}
 
 		// OpenAI-compatible routes with error rewriter BEFORE auth so auth errors
 		// are rewritten to OpenAI format. The handler + shared runtime are built in
