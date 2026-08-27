@@ -554,6 +554,80 @@ func run(logger *slog.Logger) error {
 		agentHandler = agents.NewHandler(agentStore, rt.AuthzChecker).WithCancelNotifier(agentEngine)
 	}
 
+	// Remaining API handlers, constructed here so the route block only registers
+	// routes (TM-027 buildRouter prep). Each stays nil when its capability/DB
+	// precondition is unmet; the route block mounts it only when non-nil.
+	var (
+		mcpHandler          *mcpctrl.Handler
+		docHandler          *documents.Handler
+		adminUserStore      *admin.UserStore
+		collabHandler       *collab.Handler
+		promptHandler       *prompts.Handler
+		feedbackHandler     *feedback.Handler
+		adminHandler        *admin.Handler
+		usageHandler        *usage.Handler
+		profileHandler      *admin.ProfileHandler
+		savedHandler        *saved.Handler
+		agentDiscoveryStore *agents.Store
+	)
+	if rt.DB.Pool != nil {
+		adminUserStore = admin.NewUserStore(rt.DB.Pool.Pool)
+		agentDiscoveryStore = agents.NewStore(rt.DB.Pool.Pool)
+
+		promptStore := prompts.NewStore(rt.DB.Pool.Pool)
+		promptHandler = prompts.NewHandler(promptStore).WithChecker(rt.AuthzChecker)
+
+		savedHandler = saved.NewHandler(saved.NewStore(rt.DB.Pool.Pool))
+
+		voteStore := feedback.NewVoteStore(rt.DB.Pool.Pool)
+		flagStore := feedback.NewFlagStore(rt.DB.Pool.Pool)
+		feedbackHandler = feedback.NewHandler(voteStore).WithFlagStore(flagStore)
+	}
+	if capabilities.MCPGovernance && rt.DB.Pool != nil {
+		mcpStore := mcpctrl.NewStore(rt.DB.Pool.Pool)
+		mcpConfigStore := admin.NewConfigStore(rt.DB.Pool.Pool)
+		mcpHandler = mcpctrl.NewHandler(mcpStore, rt.AuthzChecker).
+			WithAllowedHosts(cfg.MCPAllowedHosts).
+			WithConfigStore(mcpConfigStore)
+	}
+	if capabilities.Documents && rt.DB.Pool != nil {
+		docStore := documents.NewStore(rt.DB.Pool.Pool)
+		docHandler = documents.NewHandler(docStore, rt.AuthzChecker, ragClient)
+	}
+	if capabilities.Collaboration && rt.DB.Pool != nil {
+		collabStore := collab.NewStore(rt.DB.Pool.Pool)
+		collabHandler = collab.NewHandler(collabStore, rt.AuthzChecker, adminUserStore)
+	}
+	if rt.DB.Pool != nil && capabilities.Admin {
+		providerStore := admin.NewProviderStore(rt.DB.Pool.Pool)
+		modelStore := admin.NewModelStore(rt.DB.Pool.Pool)
+		configStore := admin.NewConfigStore(rt.DB.Pool.Pool)
+		wizardHandler := admin.NewWizardHandler(providerRegistry)
+		adminHandler = admin.NewHandler(providerStore, modelStore, adminUserStore, auditStoreGlobal, configStore, wizardHandler, vaultClient)
+		// Seed gateway ReBAC tuples on provider/model create so a runtime-added
+		// provider is servable without a server restart.
+		if rt.AuthzChecker != nil {
+			adminHandler = adminHandler.WithGatewaySeeder(admin.GatewaySeederFunc(func(ctx context.Context) error {
+				return aigateway.EnsureGatewayTuples(ctx, rt.AuthzChecker, rt.DB.Pool.Pool, cfg.KnownTools)
+			}))
+		}
+		// Phase 8: Wire usage handler with ReBAC checker for scoped budget tuple seeding
+		if rt.AuthzChecker != nil {
+			usageHandler = usage.NewHandlerWithChecker(usageStore, rt.AuthzChecker)
+		} else {
+			usageHandler = usage.NewHandler(usageStore)
+		}
+		if guardrailStore != nil {
+			usageHandler = usageHandler.WithGuardrailStore(guardrailStore)
+		}
+		if gatewayKeyStore != nil {
+			usageHandler = usageHandler.WithGatewayKeyStore(gatewayKeyStore)
+		}
+		usageHandler = usageHandler.WithServiceAccountStore(auth.NewServiceAccountStore(rt.DB.Pool.Pool))
+
+		profileHandler = admin.NewProfileHandler(adminUserStore)
+	}
+
 	// API routes
 	r.Route("/api/v1", func(r chi.Router) {
 		// Audit middleware — injects logger into context for all API routes (STANDARD/SCALED only)
@@ -593,113 +667,40 @@ func run(logger *slog.Logger) error {
 			openaiHandler.RegisterRoutes(r)
 		})
 
-		// MCP server management (STANDARD/SCALED only) - protected routes
+		// Protected non-OpenAI resource routes (gateway keys confined to /openai/v1).
+		// Handlers are pre-built in run(); each mounts only when non-nil.
 		r.Group(func(r chi.Router) {
 			r.Use(authMiddleware)
 			r.Use(auth.RejectGatewayKey) // gk_ keys are confined to /openai/v1
-			if capabilities.MCPGovernance && rt.DB.Pool != nil {
-				mcpStore := mcpctrl.NewStore(rt.DB.Pool.Pool)
-				mcpConfigStore := admin.NewConfigStore(rt.DB.Pool.Pool)
-				mcpHandler := mcpctrl.NewHandler(mcpStore, rt.AuthzChecker).
-					WithAllowedHosts(cfg.MCPAllowedHosts).
-					WithConfigStore(mcpConfigStore)
+			if mcpHandler != nil {
 				mcpHandler.RegisterRoutes(r)
 			}
-
-			// Documents (STANDARD/SCALED only)
-			if capabilities.Documents && rt.DB.Pool != nil {
-				docStore := documents.NewStore(rt.DB.Pool.Pool)
-				docHandler := documents.NewHandler(docStore, rt.AuthzChecker, ragClient)
+			if docHandler != nil {
 				docHandler.RegisterRoutes(r)
 			}
-
-			// User store (needed by workspace member search and admin) - STANDARD/SCALED only
-			var adminUserStore *admin.UserStore
-			if rt.DB.Pool != nil {
-				adminUserStore = admin.NewUserStore(rt.DB.Pool.Pool)
-			}
-
-			// Workspaces/Collaboration (STANDARD/SCALED only)
-			if capabilities.Collaboration && rt.DB.Pool != nil {
-				collabStore := collab.NewStore(rt.DB.Pool.Pool)
-				collabHandler := collab.NewHandler(collabStore, rt.AuthzChecker, adminUserStore)
+			if collabHandler != nil {
 				collabHandler.RegisterRoutes(r, adminUserStore)
 			}
-
-			// Agents (blueprints + installs) — the engine + scheduler are started in
-			// run() (see the agentHandler construction there); here we only mount routes.
 			if agentHandler != nil {
 				agentHandler.RegisterRoutes(r)
 			}
-
-			// Prompts (available in all modes)
-			if rt.DB.Pool != nil {
-				promptStore := prompts.NewStore(rt.DB.Pool.Pool)
-				promptHandler := prompts.NewHandler(promptStore).WithChecker(rt.AuthzChecker)
+			if promptHandler != nil {
 				promptHandler.RegisterRoutes(r)
 			}
-
-			// Feedback endpoints (votes and flags) - STANDARD/SCALED only
-			if rt.DB.Pool != nil {
-				voteStore := feedback.NewVoteStore(rt.DB.Pool.Pool)
-				flagStore := feedback.NewFlagStore(rt.DB.Pool.Pool)
-				feedbackHandler := feedback.NewHandler(voteStore).WithFlagStore(flagStore)
+			if feedbackHandler != nil {
 				feedbackHandler.RegisterVoteRoutes(r)
-
-				// Full admin (STANDARD/SCALED only)
-				if capabilities.Admin {
-					providerStore := admin.NewProviderStore(rt.DB.Pool.Pool)
-					modelStore := admin.NewModelStore(rt.DB.Pool.Pool)
-					configStore := admin.NewConfigStore(rt.DB.Pool.Pool)
-					wizardHandler := admin.NewWizardHandler(providerRegistry)
-					adminHandler := admin.NewHandler(providerStore, modelStore, adminUserStore, auditStoreGlobal, configStore, wizardHandler, vaultClient)
-					// Seed gateway ReBAC tuples on provider/model create so a
-					// runtime-added provider is servable without a server restart.
-					if rt.AuthzChecker != nil && rt.DB.Pool != nil {
-						adminHandler = adminHandler.WithGatewaySeeder(admin.GatewaySeederFunc(func(ctx context.Context) error {
-							return aigateway.EnsureGatewayTuples(ctx, rt.AuthzChecker, rt.DB.Pool.Pool, cfg.KnownTools)
-						}))
-					}
-					// Phase 8: Wire usage handler with ReBAC checker for scoped budget tuple seeding
-					var usageHandler *usage.Handler
-					if rt.AuthzChecker != nil {
-						usageHandler = usage.NewHandlerWithChecker(usageStore, rt.AuthzChecker)
-					} else {
-						usageHandler = usage.NewHandler(usageStore)
-					}
-					// Enable guardrail CRUD (routes are unmounted while the store is nil).
-					if guardrailStore != nil {
-						usageHandler = usageHandler.WithGuardrailStore(guardrailStore)
-					}
-					// Enable gateway-key CRUD (routes are unmounted while the store is nil).
-					if gatewayKeyStore != nil {
-						usageHandler = usageHandler.WithGatewayKeyStore(gatewayKeyStore)
-					}
-					// Enable service-account-owned gateway keys (mint by clientID via the registry).
-					if rt.DB.Pool != nil {
-						usageHandler = usageHandler.WithServiceAccountStore(auth.NewServiceAccountStore(rt.DB.Pool.Pool))
-					}
-
-					adminHandler.RegisterRoutes(r)
-
-					profileHandler := admin.NewProfileHandler(adminUserStore)
-					profileHandler.RegisterRoutes(r)
-
-					usageHandler.RegisterRoutes(r)
-					feedbackHandler.RegisterAdminRoutes(r)
-				}
 			}
-
-			// Sharing endpoints
+			if adminHandler != nil {
+				adminHandler.RegisterRoutes(r)
+				profileHandler.RegisterRoutes(r)
+				usageHandler.RegisterRoutes(r)
+				feedbackHandler.RegisterAdminRoutes(r)
+			}
 			if sharingHandler != nil {
 				sharingHandler.RegisterRoutes(r)
 				sharingHandler.RegisterAuthenticatedShareRoutes(r)
 			}
-
-			// Saved queries endpoints (STANDARD/SCALED only)
-			if rt.DB.Pool != nil {
-				savedStore := saved.NewStore(rt.DB.Pool.Pool)
-				savedHandler := saved.NewHandler(savedStore)
+			if savedHandler != nil {
 				savedHandler.RegisterRoutes(r)
 			}
 		})
@@ -714,9 +715,8 @@ func run(logger *slog.Logger) error {
 	r.Handle("/public/uploads/*", http.StripPrefix("/public/uploads", uploads.Handler(cfg.Upload.Dir)))
 
 	// A2A Agent Card discovery (public, no auth required) - BEFORE SPA catch-all
-	if rt.DB.Pool != nil {
-		agentStoreForDiscovery := agents.NewStore(rt.DB.Pool.Pool)
-		r.Get("/.well-known/agent-card.json", agents.HandleAgentCardDiscovery(agentStoreForDiscovery))
+	if agentDiscoveryStore != nil {
+		r.Get("/.well-known/agent-card.json", agents.HandleAgentCardDiscovery(agentDiscoveryStore))
 	}
 
 	// Serve embedded React frontend for non-API paths
