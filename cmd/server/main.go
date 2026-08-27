@@ -47,11 +47,6 @@ import (
 	"github.com/redhat/chatplatform/internal/sharing"
 	"github.com/redhat/chatplatform/internal/uploads"
 	"github.com/redhat/chatplatform/internal/usage"
-	"github.com/redhat/chatplatform/pkg/aigateway/policy"
-	oaiproto "github.com/redhat/chatplatform/pkg/aigateway/protocol/openai"
-	gwRouter "github.com/redhat/chatplatform/pkg/aigateway/router"
-	gwRuntime "github.com/redhat/chatplatform/pkg/aigateway/runtime"
-	"github.com/redhat/chatplatform/pkg/aigateway/telemetry"
 	"github.com/redhat/chatplatform/pkg/api"
 	"github.com/redhat/chatplatform/pkg/models"
 )
@@ -503,6 +498,47 @@ func run(logger *slog.Logger) error {
 		sharingHandler = sharing.NewHandler(sharingStore, rt.AuthzChecker).WithStores(chatStore, msgStore)
 	}
 
+	// Build the AI-gateway handler + shared runtime up front. Construction is
+	// hoisted out of the route closure so it can move into buildRouter later
+	// (TM-027 prep); sharedGatewayRuntime is used by the agents engine below.
+	openaiHandler, sharedGatewayRuntime := buildAIGatewayHandler(ctx, logger, cfg, rt, providerRegistry, usageStore, guardrailStore)
+
+	// Agent execution engine + scheduler. Constructed here (not in the route
+	// closure) so their Stop() defers bind run()'s lifetime. chi.Group runs the
+	// route closure synchronously, so a defer inside it previously fired during
+	// setup and stopped the engine immediately — background agent execution never
+	// ran. Hoisting fixes that latent bug and lets the agents route block move
+	// into buildRouter (TM-027).
+	var agentHandler *agents.Handler
+	if rt.DB.Pool != nil {
+		agentStore := agents.NewStore(rt.DB.Pool.Pool)
+		mcpStoreForEngine := mcpctrl.NewStore(rt.DB.Pool.Pool)
+		mcpSessionFactory := mcp.NewSessionFactory(vaultClient, cfg.MCPAllowedHosts)
+		modelStore := admin.NewModelStore(rt.DB.Pool.Pool)
+
+		agentEngine := agents.NewEngine(agents.EngineConfig{
+			Store:            agentStore,
+			MCPStore:         mcpStoreForEngine,
+			ProviderRegistry: providerRegistry,
+			SessionFactory:   mcpSessionFactory,
+			ModelStore:       modelStore,
+			Checker:          rt.AuthzChecker,
+			AuditLogger:      auditLogger,
+			GatewayRuntime:   sharedGatewayRuntime, // route user-initiated agent runs through governance (N3)
+			MaxWorkers:       5,
+			PollInterval:     10 * time.Second,
+			ClaimBatchSize:   5,
+		})
+		agentEngine.Start(ctx)
+		defer agentEngine.Stop()
+
+		agentScheduler := agents.NewScheduler(agentStore, 60*time.Second)
+		agentScheduler.Start(ctx)
+		defer agentScheduler.Stop()
+
+		agentHandler = agents.NewHandler(agentStore, rt.AuthzChecker).WithCancelNotifier(agentEngine)
+	}
+
 	// API routes
 	r.Route("/api/v1", func(r chi.Router) {
 		// Audit middleware — injects logger into context for all API routes (STANDARD/SCALED only)
@@ -546,182 +582,15 @@ func run(logger *slog.Logger) error {
 			}
 		}
 
-		// Shared with the agents engine group below so user-initiated agent runs
-		// route through the same governed gateway (N3). Assigned inside the
-		// OpenAI group, which chi executes synchronously before the agents group.
-		var sharedGatewayRuntime *gwRuntime.Runtime
-
-		// OpenAI-compatible routes with error rewriter BEFORE auth
-		// This ensures auth errors are rewritten to OpenAI format
+		// OpenAI-compatible routes with error rewriter BEFORE auth so auth errors
+		// are rewritten to OpenAI format. The handler + shared runtime are built in
+		// run() (see buildAIGatewayHandler); sharedGatewayRuntime (a run() local) is
+		// used by the agents engine below to route user-initiated runs through
+		// governance (N3).
 		r.Group(func(r chi.Router) {
 			r.Use(openaicompat.OpenAIErrorRewriterMiddleware)
 			r.Use(authMiddleware)
-			if rt.DB.Pool != nil {
-				// Phase 8: Read multi-scope budget feature flag (default: OFF)
-				multiScopeBudgetEnabled := os.Getenv("BUDGET_MULTI_SCOPE_ENABLED") == "true"
-
-				// Create runtime adapters
-				var modelRouter gwRuntime.Router
-				var gwBudgetChecker gwRuntime.BudgetChecker
-				var gwUsageRecorder gwRuntime.UsageRecorder
-				var gwCatalog gwRuntime.Catalog
-				var healthTracker *gwRouter.HealthTracker
-				if providerRegistry != nil && rt.DB.Pool != nil {
-					deploymentSource := aigateway.NewDBDeploymentSource(rt.DB.Pool.Pool)
-					executorFactory := aigateway.NewRegistryExecutorFactory(providerRegistry)
-					var authFilter gwRouter.AuthorizationFilter
-					if rt.AuthzChecker != nil {
-						authFilter = aigateway.NewReBACSAuthFilter(rt.AuthzChecker, true) // strict: fail-closed on authz errors
-					}
-					// Create health tracker for operational routing
-					healthTracker = gwRouter.NewHealthTracker(gwRouter.HealthConfig{
-						DegradedThreshold:  2,
-						UnhealthyThreshold: 5,
-						CooldownDuration:   30 * time.Second,
-						RecoveryThreshold:  2,
-					})
-					healthFilter := gwRouter.NewHealthFilter(healthTracker, true)
-
-					// Collect router options
-					routerOpts := []gwRouter.Option{
-						gwRouter.WithDeploymentSource(deploymentSource),
-						gwRouter.WithAuthorizationFilter(authFilter),
-						gwRouter.WithExecutorFactory(executorFactory),
-						gwRouter.WithHealthTracker(healthTracker),
-						gwRouter.WithFilters(healthFilter),
-						gwRouter.WithPreferenceResolver(gwRouter.NewStaticPreferenceResolver(gwRouter.PreferHealthFirst)),
-					}
-
-					// Phase 8: Add budget lookup for provider/deployment budget filtering (when enabled)
-					if multiScopeBudgetEnabled && usageStore != nil {
-						budgetLookup := aigateway.NewBudgetLookupAdapter(usageStore)
-						routerOpts = append(routerOpts, gwRouter.WithBudgetLookup(budgetLookup))
-					}
-
-					modelRouter = gwRouter.New(routerOpts...)
-				}
-				// UsageAdapter is already set above in router construction block
-				// This fallback handles cases where router construction is skipped
-				if usageStore != nil && gwBudgetChecker == nil {
-					adapter := aigateway.NewUsageAdapterWithOptions(
-						usageStore,
-						aigateway.WithMultiScopeBudgets(multiScopeBudgetEnabled),
-					)
-					gwBudgetChecker = adapter
-					gwUsageRecorder = adapter
-				}
-				// Catalog adapter queries DB directly (pool-based)
-				gwCatalog = aigateway.NewCatalogAdapter(rt.DB.Pool.Pool)
-
-				// Build model resolver from catalog (optional — fallback to SplitModelID if unavailable)
-				var resolverMgr gwRuntime.ModelResolver
-				catalogAdapter := gwCatalog.(*aigateway.CatalogAdapter)
-				resolverMgr, err := aigateway.NewResolverManager(ctx, catalogAdapter)
-				if err != nil {
-					slog.Warn("resolver initialization failed — using SplitModelID fallback", "error", err)
-					resolverMgr = nil
-				} else {
-					// Start periodic resolver refresh (60s interval)
-					go func() {
-						ticker := time.NewTicker(60 * time.Second)
-						defer ticker.Stop()
-						for range ticker.C {
-							if err := resolverMgr.(*aigateway.ResolverManager).Refresh(ctx); err != nil {
-								slog.Warn("resolver refresh failed", "error", err)
-							}
-						}
-					}()
-				}
-
-				// Create policy pipeline with ReBAC stages
-				var gwPolicy policy.Evaluator
-				if rt.AuthzChecker != nil {
-					// Parse enforcement modes from config
-					workspaceMode := aigateway.ParseEnforcementMode(cfg.WorkspaceEnforcementMode)
-					toolMode := aigateway.ParseEnforcementMode(cfg.ToolEnforcementMode)
-
-					// Full preflight pipeline. Authorization gates run first (cheap,
-					// and their denials should win); the guardrail content stage runs
-					// last so it only evaluates requests that are otherwise permitted.
-					preflight := []policy.Stage{
-						aigateway.NewGatewayEntryStage(rt.AuthzChecker),
-						aigateway.NewWorkspaceInvokeStageWithMode(rt.AuthzChecker, workspaceMode),
-						aigateway.NewBudgetAuthzStageWithMultiScope(rt.AuthzChecker, multiScopeBudgetEnabled),
-						aigateway.NewModelUseStage(rt.AuthzChecker),
-						aigateway.NewToolUseStageWithMode(rt.AuthzChecker, toolMode),
-					}
-					if guardrailStore != nil {
-						preflight = append(preflight, aigateway.NewGuardrailStage(aigateway.NewGuardrailStoreAdapter(guardrailStore)))
-					}
-					gwPolicy = policy.NewPipeline(
-						policy.WithPreflightStages(preflight...),
-						policy.WithPostRouteStages(
-							aigateway.NewProviderUseStage(rt.AuthzChecker),
-							aigateway.NewDeploymentUseStage(rt.AuthzChecker), // Post-route audit/deny. Coexists with ReBACSAuthFilter (routing-time candidate pruning).
-						),
-					)
-				} else {
-					slog.Warn("SpiceDB not available — gateway policy evaluation disabled")
-				}
-
-				// Read-only endpoint policy — only GatewayEntryStage (no model/tool/budget context for catalog queries)
-				var gwReadOnlyPolicy policy.Evaluator
-				if rt.AuthzChecker != nil {
-					gwReadOnlyPolicy = policy.NewPipeline(
-						policy.WithPreflightStages(
-							aigateway.NewGatewayEntryStage(rt.AuthzChecker),
-						),
-					)
-				}
-
-				// Phase 8B: Create telemetry adapter for routing metadata
-				gatewayMetrics := telemetry.NewMetrics(gatewayMetricsRegisterer)
-				telemetryAdapter := aigateway.NewTelemetryAdapter(gatewayMetrics, logger)
-
-				// Read feature flag for gateway headers (default: OFF)
-				headersEnabled := os.Getenv("GATEWAY_HEADERS_ENABLED") == "true"
-
-				// Create gateway runtime
-				runtimeOpts := []gwRuntime.Option{
-					gwRuntime.WithRouter(modelRouter),
-					gwRuntime.WithResolver(resolverMgr),
-					gwRuntime.WithBudgetChecker(gwBudgetChecker),
-					gwRuntime.WithUsageRecorder(gwUsageRecorder),
-					gwRuntime.WithCatalog(gwCatalog),
-					gwRuntime.WithPolicy(gwPolicy),
-					gwRuntime.WithTelemetryRecorder(telemetryAdapter), // Phase 8B
-				}
-				// Wire health tracker as HealthReporter if router has one
-				if healthTracker != nil {
-					runtimeOpts = append(runtimeOpts, gwRuntime.WithHealthReporter(healthTracker))
-				}
-				gatewayRuntime := gwRuntime.New(runtimeOpts...)
-				sharedGatewayRuntime = gatewayRuntime
-
-				// Create response store for conversation chaining
-				responseStore, err := oaiproto.NewJSONLResponseStore("data/responses.jsonl", 24*time.Hour)
-				if err != nil {
-					slog.Error("failed to create response store", "error", err)
-					slog.Warn("responses endpoint conversation chaining will be disabled")
-					// Continue without store — basic responses work, chaining returns 400
-					openaiHandler := openaicompat.NewHandler(gatewayRuntime,
-						openaicompat.WithGatewayPolicy(gwReadOnlyPolicy),
-						openaicompat.WithGatewayHeaders(headersEnabled)) // Phase 8B
-					openaiHandler.RegisterRoutes(r)
-				} else {
-					openaiHandler := openaicompat.NewHandler(gatewayRuntime,
-						openaicompat.WithResponseStore(responseStore),
-						openaicompat.WithGatewayPolicy(gwReadOnlyPolicy),
-						openaicompat.WithGatewayHeaders(headersEnabled)) // Phase 8B
-					openaiHandler.RegisterRoutes(r)
-				}
-			} else {
-				// LOCAL mode: Postgres not available
-				// Register routes but without router — causes Execute to return ErrNotConfigured (503)
-				slog.Info("Registering OpenAI endpoints in LOCAL mode (will return 503)")
-				openaiHandler := openaicompat.NewHandler(gwRuntime.New())
-				openaiHandler.RegisterRoutes(r)
-			}
+			openaiHandler.RegisterRoutes(r)
 		})
 
 		// MCP server management (STANDARD/SCALED only) - protected routes
@@ -757,40 +626,10 @@ func run(logger *slog.Logger) error {
 				collabHandler.RegisterRoutes(r, adminUserStore)
 			}
 
-			// Agents (blueprints + installs)
-			if rt.DB.Pool != nil {
-				agentStore := agents.NewStore(rt.DB.Pool.Pool)
-
-				// Start execution engine (before handler so we can wire cancelNotifier)
-				mcpStoreForEngine := mcpctrl.NewStore(rt.DB.Pool.Pool)
-				mcpSessionFactory := mcp.NewSessionFactory(vaultClient, cfg.MCPAllowedHosts)
-				modelStore := admin.NewModelStore(rt.DB.Pool.Pool)
-
-				agentEngine := agents.NewEngine(agents.EngineConfig{
-					Store:            agentStore,
-					MCPStore:         mcpStoreForEngine,
-					ProviderRegistry: providerRegistry,
-					SessionFactory:   mcpSessionFactory,
-					ModelStore:       modelStore,
-					Checker:          rt.AuthzChecker,
-					AuditLogger:      auditLogger,
-					GatewayRuntime:   sharedGatewayRuntime, // route user-initiated agent runs through governance (N3)
-					MaxWorkers:       5,
-					PollInterval:     10 * time.Second,
-					ClaimBatchSize:   5,
-				})
-				agentEngine.Start(ctx)
-				defer agentEngine.Stop()
-
-				// Create handler with engine as cancel notifier
-				agentHandler := agents.NewHandler(agentStore, rt.AuthzChecker).
-					WithCancelNotifier(agentEngine)
+			// Agents (blueprints + installs) — the engine + scheduler are started in
+			// run() (see the agentHandler construction there); here we only mount routes.
+			if agentHandler != nil {
 				agentHandler.RegisterRoutes(r)
-
-				// Start background scheduler
-				agentScheduler := agents.NewScheduler(agentStore, 60*time.Second)
-				agentScheduler.Start(ctx)
-				defer agentScheduler.Stop()
 			}
 
 			// Prompts (available in all modes)
