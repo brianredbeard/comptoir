@@ -16,13 +16,17 @@ import (
 	"github.com/redhat/chatplatform/internal/mcpctrl"
 	"github.com/redhat/chatplatform/internal/openaicompat"
 	"github.com/redhat/chatplatform/internal/platform/config"
+	"github.com/redhat/chatplatform/internal/platform/llm"
 	"github.com/redhat/chatplatform/internal/platform/openapi"
+	"github.com/redhat/chatplatform/internal/platform/provider"
 	"github.com/redhat/chatplatform/internal/platform/runtime"
 	"github.com/redhat/chatplatform/internal/prompts"
+	appRebac "github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/internal/saved"
 	"github.com/redhat/chatplatform/internal/sharing"
 	"github.com/redhat/chatplatform/internal/uploads"
 	"github.com/redhat/chatplatform/internal/usage"
+	"github.com/redhat/chatplatform/pkg/api"
 )
 
 // RouterDeps carries the pre-built handlers and cross-cutting deps that
@@ -35,6 +39,14 @@ type RouterDeps struct {
 	Capabilities   runtime.Capabilities
 	AuditLogger    *audit.Logger
 	AuthMiddleware func(http.Handler) http.Handler
+
+	// Observability + readiness deps (/healthz, /metrics, /readyz).
+	Runtime          *runtime.Runtime
+	ProviderRegistry *llm.ProviderRegistry
+	RAGClient        *provider.RAGClient
+	MetricsHandler   http.Handler // promhttp handler; /metrics mounts only when non-nil
+	MetricsToken     string
+	NonDev           bool
 
 	Auth           *auth.Handler
 	Chat           *chat.Handler
@@ -85,6 +97,96 @@ func buildRouter(r *chi.Mux, deps RouterDeps) *chi.Mux {
 	sharingHandler := deps.Sharing
 	savedHandler := deps.Saved
 	agentDiscoveryStore := deps.AgentDiscovery
+	rt := deps.Runtime
+	nonDev := deps.NonDev
+	metricsToken := deps.MetricsToken
+	metricsHandler := deps.MetricsHandler
+	providerRegistry := deps.ProviderRegistry
+	ragClient := deps.RAGClient
+
+	// Health endpoints
+	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		api.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
+
+	// Prometheus metrics — gated to authorized/internal callers in non-dev modes
+	// so runtime internals are not exposed to arbitrary external clients (TM-010).
+	if metricsHandler != nil {
+		r.Handle("/metrics", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if !observabilityAllowed(req, nonDev, metricsToken) {
+				http.Error(w, "not found", http.StatusNotFound)
+				return
+			}
+			metricsHandler.ServeHTTP(w, req)
+		}))
+	}
+
+	// Readiness probe. Unauthenticated/external callers get only the aggregate
+	// readiness (so orchestrators still work) without leaking mode/providers/
+	// capabilities/per-dependency status; authorized/internal callers get the
+	// full report (TM-010).
+	r.Get("/readyz", func(w http.ResponseWriter, req *http.Request) {
+		dbStatus := "ok"
+		if rt.DB.Pool != nil {
+			if err := rt.DB.Pool.HealthCheck(req.Context()); err != nil {
+				dbStatus = "error"
+			}
+		}
+
+		spicedbStatus := "ok"
+		if _, ok := rt.AuthzChecker.(*appRebac.Client); !ok {
+			spicedbStatus = "unavailable"
+		} else if spiceClient, ok := rt.AuthzChecker.(*appRebac.Client); ok {
+			_, err := spiceClient.ReadRelationships(req.Context(), appRebac.ReadRelationshipsRequest{
+				ResourceType: "conversation",
+				ResourceID:   "health-check",
+			})
+			if err != nil {
+				spicedbStatus = "error"
+			}
+		}
+
+		providersStatus := "ok"
+		if providerRegistry == nil {
+			providersStatus = "unavailable"
+		}
+
+		ragStatus := "unavailable"
+		if cfg.RAG.Addr != "" {
+			if ragClient != nil && ragClient.IsHealthy() {
+				ragStatus = "ok"
+			} else {
+				ragStatus = "error"
+			}
+		}
+
+		status := http.StatusOK
+		if dbStatus != "ok" {
+			status = http.StatusServiceUnavailable
+		}
+
+		if !observabilityAllowed(req, nonDev, metricsToken) {
+			body := "ready"
+			if status != http.StatusOK {
+				body = "not ready"
+			}
+			api.WriteJSON(w, status, map[string]string{"status": body})
+			return
+		}
+
+		healthReport := runtime.NewHealthReport(cfg.Mode, cfg.Providers)
+		api.WriteJSON(w, status, map[string]interface{}{
+			"mode":         healthReport.Mode,
+			"providers":    healthReport.Providers,
+			"capabilities": healthReport.Capabilities,
+			"status": map[string]string{
+				"db":        dbStatus,
+				"spicedb":   spicedbStatus,
+				"providers": providersStatus,
+				"rag":       ragStatus,
+			},
+		})
+	})
 
 	// API routes
 	r.Route("/api/v1", func(r chi.Router) {
@@ -100,15 +202,23 @@ func buildRouter(r *chi.Mux, deps RouterDeps) *chi.Mux {
 		r.Get("/capabilities", runtime.NewCapabilitiesHandler(cfg.Mode, capabilities))
 
 		// Public auth routes
-		authHandler.RegisterRoutes(r)
+		if authHandler != nil {
+			authHandler.RegisterRoutes(r)
+		}
 
 		// Protected routes (non-OpenAI)
 		r.Group(func(r chi.Router) {
 			r.Use(authMiddleware)
 			r.Use(auth.RejectGatewayKey) // gk_ keys are confined to /openai/v1
-			chatHandler.RegisterRoutes(r)
-			msgHandler.RegisterMessageRoutes(r)
-			attHandler.RegisterAttachmentRoutes(r)
+			if chatHandler != nil {
+				chatHandler.RegisterRoutes(r)
+			}
+			if msgHandler != nil {
+				msgHandler.RegisterMessageRoutes(r)
+			}
+			if attHandler != nil {
+				attHandler.RegisterAttachmentRoutes(r)
+			}
 			if patHandler != nil {
 				patHandler.RegisterPATRoutes(r)
 			}
@@ -122,7 +232,9 @@ func buildRouter(r *chi.Mux, deps RouterDeps) *chi.Mux {
 		r.Group(func(r chi.Router) {
 			r.Use(openaicompat.OpenAIErrorRewriterMiddleware)
 			r.Use(authMiddleware)
-			openaiHandler.RegisterRoutes(r)
+			if openaiHandler != nil {
+				openaiHandler.RegisterRoutes(r)
+			}
 		})
 
 		// Protected non-OpenAI resource routes (gateway keys confined to /openai/v1).

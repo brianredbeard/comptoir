@@ -44,7 +44,6 @@ import (
 	"github.com/redhat/chatplatform/internal/sharing"
 	"github.com/redhat/chatplatform/internal/uploads"
 	"github.com/redhat/chatplatform/internal/usage"
-	"github.com/redhat/chatplatform/pkg/api"
 	"github.com/redhat/chatplatform/pkg/models"
 )
 
@@ -242,21 +241,8 @@ func run(logger *slog.Logger) error {
 		MaxAge:           300,
 	}))
 
-	// Health endpoints
-	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
-		api.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-	})
-
-	// Prometheus metrics — gated to authorized/internal callers in non-dev modes
-	// so runtime internals are not exposed to arbitrary external clients (TM-010).
+	// Prometheus metrics handler; buildRouter registers /metrics with TM-010 gating.
 	metricsHandler := promhttp.Handler()
-	r.Handle("/metrics", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if !observabilityAllowed(req, nonDev, metricsToken) {
-			http.Error(w, "not found", http.StatusNotFound)
-			return
-		}
-		metricsHandler.ServeHTTP(w, req)
-	}))
 
 	// Extract providers from runtime
 	sessions := rt.SessionStore
@@ -385,78 +371,6 @@ func run(logger *slog.Logger) error {
 			defer ragClient.Close()
 		}
 	}
-
-	// Register /readyz now that all components are initialized
-	r.Get("/readyz", func(w http.ResponseWriter, req *http.Request) {
-		dbStatus := "ok"
-		if rt.DB.Pool != nil {
-			if err := rt.DB.Pool.HealthCheck(req.Context()); err != nil {
-				dbStatus = "error"
-			}
-		}
-
-		spicedbStatus := "ok"
-		if _, ok := rt.AuthzChecker.(*appRebac.Client); !ok {
-			spicedbStatus = "unavailable"
-		} else if spiceClient, ok := rt.AuthzChecker.(*appRebac.Client); ok {
-			_, err := spiceClient.ReadRelationships(req.Context(), appRebac.ReadRelationshipsRequest{
-				ResourceType: "conversation",
-				ResourceID:   "health-check",
-			})
-			if err != nil {
-				spicedbStatus = "error"
-			}
-		}
-
-		providersStatus := "ok"
-		if providerRegistry == nil {
-			providersStatus = "unavailable"
-		}
-
-		ragStatus := "unavailable"
-		if cfg.RAG.Addr != "" {
-			if ragClient != nil && ragClient.IsHealthy() {
-				ragStatus = "ok"
-			} else if ragClient != nil {
-				ragStatus = "error"
-			} else {
-				ragStatus = "error"
-			}
-		}
-
-		status := http.StatusOK
-		if dbStatus != "ok" {
-			status = http.StatusServiceUnavailable
-		}
-
-		// Unauthenticated/external callers get only the aggregate readiness so the
-		// probe still works for orchestrators without leaking mode, providers,
-		// capabilities, or per-dependency status (TM-010). Authorized/internal
-		// callers get the full report.
-		if !observabilityAllowed(req, nonDev, metricsToken) {
-			body := "ready"
-			if status != http.StatusOK {
-				body = "not ready"
-			}
-			api.WriteJSON(w, status, map[string]string{"status": body})
-			return
-		}
-
-		// Report mode, providers, and capabilities
-		healthReport := runtime.NewHealthReport(cfg.Mode, cfg.Providers)
-
-		api.WriteJSON(w, status, map[string]interface{}{
-			"mode":         healthReport.Mode,
-			"providers":    healthReport.Providers,
-			"capabilities": healthReport.Capabilities,
-			"status": map[string]string{
-				"db":        dbStatus,
-				"spicedb":   spicedbStatus,
-				"providers": providersStatus,
-				"rag":       ragStatus,
-			},
-		})
-	})
 
 	// Set up chat module (requires database)
 	var chatStore chat.ConversationStoreInterface
@@ -627,29 +541,35 @@ func run(logger *slog.Logger) error {
 
 	// Assemble all API/public/SPA routes onto r (TM-027: single testable router).
 	buildRouter(r, RouterDeps{
-		Cfg:            cfg,
-		Capabilities:   capabilities,
-		AuditLogger:    auditLogger,
-		AuthMiddleware: authMiddleware,
-		Auth:           authHandler,
-		Chat:           chatHandler,
-		Message:        msgHandler,
-		Attach:         attHandler,
-		PAT:            patHandler,
-		OpenAI:         openaiHandler,
-		MCP:            mcpHandler,
-		Docs:           docHandler,
-		Collab:         collabHandler,
-		AdminUserStore: adminUserStore,
-		Agent:          agentHandler,
-		Prompt:         promptHandler,
-		Feedback:       feedbackHandler,
-		Admin:          adminHandler,
-		Profile:        profileHandler,
-		Usage:          usageHandler,
-		Sharing:        sharingHandler,
-		Saved:          savedHandler,
-		AgentDiscovery: agentDiscoveryStore,
+		Cfg:              cfg,
+		Capabilities:     capabilities,
+		AuditLogger:      auditLogger,
+		AuthMiddleware:   authMiddleware,
+		Runtime:          rt,
+		ProviderRegistry: providerRegistry,
+		RAGClient:        ragClient,
+		MetricsHandler:   metricsHandler,
+		MetricsToken:     metricsToken,
+		NonDev:           nonDev,
+		Auth:             authHandler,
+		Chat:             chatHandler,
+		Message:          msgHandler,
+		Attach:           attHandler,
+		PAT:              patHandler,
+		OpenAI:           openaiHandler,
+		MCP:              mcpHandler,
+		Docs:             docHandler,
+		Collab:           collabHandler,
+		AdminUserStore:   adminUserStore,
+		Agent:            agentHandler,
+		Prompt:           promptHandler,
+		Feedback:         feedbackHandler,
+		Admin:            adminHandler,
+		Profile:          profileHandler,
+		Usage:            usageHandler,
+		Sharing:          sharingHandler,
+		Saved:            savedHandler,
+		AgentDiscovery:   agentDiscoveryStore,
 	})
 
 	// Start server
