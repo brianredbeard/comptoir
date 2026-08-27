@@ -134,3 +134,15 @@ func TestDispatcher_NotFoundPassesToMux(t *testing.T) {
 	rr := do(newDispatcher(mux, reg, userPrincipal(), true), "GET", "/api/v1/does-not-exist")
 	assert.Equal(t, 404, rr.Code, "unmatched path → chi 404, not a policy 403")
 }
+
+func TestDispatcher_RegisteredDenialIgnoresLogMode(t *testing.T) {
+	var seen string
+	mux := newMux(&seen, new(string))
+	reg := NewRegistry()
+	reg.Set("GET", "/api/v1/ping", Policy{Authz: Authenticated})
+
+	// log mode with nil principal: registered Authenticated policy still fails closed (401)
+	rr := do(newDispatcher(mux, reg, nil, false), "GET", "/api/v1/ping")
+	assert.Equal(t, 401, rr.Code, "registered denial must fail closed even in log mode")
+	assert.Empty(t, seen, "handler must not run for registered denial")
+}

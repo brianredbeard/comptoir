@@ -182,6 +182,31 @@ func TestRequirePermission_ServiceAccountDeniedWithoutWorkspaceRelationship(t *t
 	assert.True(t, checker.checkCalled, "SpiceDB check should be called")
 }
 
+func TestRequirePermission_NilCheckerFailsClosed(t *testing.T) {
+	ctx := context.Background()
+	userID := uuid.New()
+
+	principal := &auth.PrincipalContext{
+		PrincipalType:   auth.PrincipalUser,
+		PrincipalID:     "auth0|user123",
+		AuthMethod:      auth.AuthMethodSession,
+		UserID:          &userID,
+		KeycloakSubject: "auth0|user123",
+	}
+	ctx = auth.WithPrincipal(ctx, principal)
+
+	target := Target{
+		ResourceType: "workspace",
+		ResourceID:   "w1",
+		Permission:   "view",
+	}
+
+	err := RequirePermission(ctx, nil, target)
+
+	require.Error(t, err, "RequirePermission must not panic with nil checker")
+	assert.Contains(t, err.Error(), "authorization unavailable")
+}
+
 func stringPtr(s string) *string {
 	return &s
 }

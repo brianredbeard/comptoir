@@ -29,6 +29,9 @@ func RequirePermission(ctx context.Context, checker rebac.Checker, target Target
 	if principal == nil {
 		return fmt.Errorf("no principal in context")
 	}
+	if checker == nil {
+		return fmt.Errorf("authorization unavailable")
+	}
 
 	// PAT scope limiting (if applicable)
 	if target.RequiredScope != "" && principal.AuthMethod == auth.AuthMethodPAT {
