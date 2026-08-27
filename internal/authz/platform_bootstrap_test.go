@@ -2,6 +2,7 @@ package authz
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -90,6 +91,33 @@ func TestEnsurePlatformAdmins(t *testing.T) {
 		for _, u := range w {
 			if u.Operation == rebac.RelationshipDelete && u.Relation != "bootstrap_admin" {
 				t.Fatalf("reconciliation must never delete a %q tuple: %+v", u.Relation, u)
+			}
+		}
+	})
+
+	t.Run("canonicalizes non-canonical config UUIDs", func(t *testing.T) {
+		mock := newPool(t)
+		defer mock.Close()
+
+		canonical := uuid.New().String()           // lowercase hyphenated — the runtime subject form
+		nonCanonical := strings.ToUpper(canonical) // valid per uuid.Parse, but not the subject form
+
+		rc := &recordingChecker{} // nothing present yet
+
+		err := EnsurePlatformAdmins(context.Background(), rc, mock, []string{nonCanonical})
+		require.NoError(t, err)
+		require.NoError(t, mock.ExpectationsWereMet())
+
+		w := flatWrites(rc.writes)
+		// The grant must target the CANONICAL subject so it matches UserID.String() at check time.
+		assert.Contains(t, w, rebac.RelationshipUpdate{
+			Operation: rebac.RelationshipCreate, ResourceType: "platform", ResourceID: "system",
+			Relation: "bootstrap_admin", SubjectType: "user", SubjectID: canonical,
+		})
+		// And must NOT store the raw uppercase form (which would never authorize the admin).
+		for _, u := range w {
+			if u.Relation == "bootstrap_admin" && u.SubjectID == nonCanonical {
+				t.Fatalf("stored non-canonical subject %q — would never match the runtime subject", u.SubjectID)
 			}
 		}
 	})

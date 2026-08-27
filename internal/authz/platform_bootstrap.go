@@ -58,11 +58,16 @@ func EnsurePlatformAdmins(ctx context.Context, checker rebac.Checker, pool RowQu
 	// 2. Reconcile break-glass bootstrap_admin@user tuples.
 	desired := make(map[string]bool)
 	for _, raw := range bootstrapAdmins {
-		if _, perr := uuid.Parse(raw); perr != nil {
+		parsed, perr := uuid.Parse(raw)
+		if perr != nil {
 			slog.Warn("ignoring invalid CHATPLATFORM_BOOTSTRAP_ADMINS entry (not a UUID)", "value", raw)
 			continue
 		}
-		desired[raw] = true
+		// Store the canonical form: uuid.Parse accepts non-canonical inputs
+		// (uppercase, braced, URN, compact), but runtime user subjects are
+		// canonicalized via UserID.String(), so a non-canonical grant would target
+		// a different SpiceDB subject and never authorize the intended admin.
+		desired[parsed.String()] = true
 	}
 
 	existing, err := checker.ReadRelationships(ctx, rebac.ReadRelationshipsRequest{
