@@ -123,31 +123,6 @@ func (h *Handler) WithGatewaySeeder(s GatewaySeeder) *Handler {
 	return h
 }
 
-// AdminOnly middleware checks if user is admin (platform-admins group)
-func AdminOnly(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		user := auth.UserFromContext(r.Context())
-		if user == nil {
-			api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
-			return
-		}
-
-		isAdmin := false
-		for _, g := range user.Groups {
-			if g == "platform-admins" {
-				isAdmin = true
-				break
-			}
-		}
-		if !isAdmin {
-			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "admin access required")
-			return
-		}
-
-		next.ServeHTTP(w, r)
-	})
-}
-
 // HandleListProviders lists all model providers
 func (h *Handler) HandleListProviders(w http.ResponseWriter, r *http.Request) {
 	providers, err := h.providers.List(r.Context())
@@ -617,22 +592,22 @@ func (h *Handler) HandleListProviderModels(w http.ResponseWriter, r *http.Reques
 
 // RegisterRoutes mounts admin routes with admin-only middleware
 func (h *Handler) RegisterRoutes(r chi.Router) {
-	r.With(AdminOnly).Get("/admin/providers", h.HandleListProviders)
-	r.With(AdminOnly).Post("/admin/providers", h.HandleCreateProviderFull)
-	r.With(AdminOnly).Put("/admin/providers/{id}", h.HandleUpdateProvider)
-	r.With(AdminOnly).Delete("/admin/providers/{id}", h.HandleDeleteProvider)
-	r.With(AdminOnly).Post("/admin/providers/test", h.wizard.HandleTestProvider)
-	r.With(AdminOnly).Post("/admin/providers/{id}/refresh", h.HandleRefreshModels)
-	r.With(AdminOnly).Put("/admin/providers/{id}/enabled", h.HandleSetProviderEnabled)
-	r.With(AdminOnly).Get("/admin/providers/{id}/models", h.HandleListProviderModels)
-	r.With(AdminOnly).Put("/admin/providers/{id}/models/{modelId}", h.HandleUpdateModel)
+	r.Get("/admin/providers", h.HandleListProviders)
+	r.Post("/admin/providers", h.HandleCreateProviderFull)
+	r.Put("/admin/providers/{id}", h.HandleUpdateProvider)
+	r.Delete("/admin/providers/{id}", h.HandleDeleteProvider)
+	r.Post("/admin/providers/test", h.wizard.HandleTestProvider)
+	r.Post("/admin/providers/{id}/refresh", h.HandleRefreshModels)
+	r.Put("/admin/providers/{id}/enabled", h.HandleSetProviderEnabled)
+	r.Get("/admin/providers/{id}/models", h.HandleListProviderModels)
+	r.Put("/admin/providers/{id}/models/{modelId}", h.HandleUpdateModel)
 
-	r.With(AdminOnly).Get("/admin/users", h.HandleListUsers)
-	r.With(AdminOnly).Post("/admin/users/{id}/suspend", h.HandleSuspendUser)
-	r.With(AdminOnly).Post("/admin/users/{id}/activate", h.HandleActivateUser)
-	r.With(AdminOnly).Delete("/admin/users/{id}", h.HandleDeleteUser)
-	r.With(AdminOnly).Get("/admin/audit", h.HandleQueryAudit)
+	r.Get("/admin/users", h.HandleListUsers)
+	r.Post("/admin/users/{id}/suspend", h.HandleSuspendUser)
+	r.Post("/admin/users/{id}/activate", h.HandleActivateUser)
+	r.Delete("/admin/users/{id}", h.HandleDeleteUser)
+	r.Get("/admin/audit", h.HandleQueryAudit)
 
-	r.With(AdminOnly).Get("/admin/system/{key}", h.HandleGetConfig)
-	r.With(AdminOnly).Put("/admin/system/{key}", h.HandleSetConfig)
+	r.Get("/admin/system/{key}", h.HandleGetConfig)
+	r.Put("/admin/system/{key}", h.HandleSetConfig)
 }

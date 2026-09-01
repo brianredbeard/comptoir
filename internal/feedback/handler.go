@@ -249,25 +249,8 @@ func (h *Handler) HandleFlagMessage(w http.ResponseWriter, r *http.Request) {
 
 // HandleListFlags returns moderation flags filtered by status
 func (h *Handler) HandleListFlags(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
-		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
-		return
-	}
-
-	// Check admin access
-	isAdmin := false
-	for _, group := range user.Groups {
-		if group == "platform-admins" {
-			isAdmin = true
-			break
-		}
-	}
-	if !isAdmin {
-		api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "admin access required")
-		return
-	}
-
+	// Platform-admin gating is enforced by the pre-handler dispatcher
+	// (PlatformAdmin policy on /admin/moderation) (TM-027).
 	status := r.URL.Query().Get("status")
 	if status == "" {
 		status = "pending"
@@ -289,22 +272,11 @@ func (h *Handler) HandleListFlags(w http.ResponseWriter, r *http.Request) {
 
 // HandleResolveFlag resolves a moderation flag
 func (h *Handler) HandleResolveFlag(w http.ResponseWriter, r *http.Request) {
+	// Platform-admin gating is enforced by the pre-handler dispatcher
+	// (PlatformAdmin policy on /admin/moderation/{id}) (TM-027).
 	user := auth.UserFromContext(r.Context())
 	if user == nil {
 		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
-		return
-	}
-
-	// Check admin access
-	isAdmin := false
-	for _, group := range user.Groups {
-		if group == "platform-admins" {
-			isAdmin = true
-			break
-		}
-	}
-	if !isAdmin {
-		api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "admin access required")
 		return
 	}
 

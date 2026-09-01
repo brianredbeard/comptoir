@@ -1032,28 +1032,10 @@ func TestHandleListAvailableTools_ForbiddenWhenCheckerDenies(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, w.Code)
 }
 
+// Platform-admin gating of /mcp/config/allowed-hosts is enforced by the
+// pre-handler dispatcher (PlatformAdmin policy), not in-handler; see the
+// dispatcher integration test in cmd/server.
 func TestHandleGetAllowedHosts(t *testing.T) {
-	t.Run("unauthorized when user is nil", func(t *testing.T) {
-		h := NewHandler(&mockMCPStore{}, nil)
-		req := httptest.NewRequest("GET", "/mcp/config/allowed-hosts", nil)
-		w := httptest.NewRecorder()
-
-		h.HandleGetAllowedHosts(w, req)
-
-		assert.Equal(t, http.StatusUnauthorized, w.Code)
-	})
-
-	t.Run("forbidden for non-admin user", func(t *testing.T) {
-		h := NewHandler(&mockMCPStore{}, nil)
-		req := httptest.NewRequest("GET", "/mcp/config/allowed-hosts", nil)
-		req = req.WithContext(userCtx())
-		w := httptest.NewRecorder()
-
-		h.HandleGetAllowedHosts(w, req)
-
-		assert.Equal(t, http.StatusForbidden, w.Code)
-	})
-
 	t.Run("succeeds for admin user", func(t *testing.T) {
 		h := NewHandler(&mockMCPStore{}, nil).WithAllowedHosts([]string{"allowed.com"})
 		req := httptest.NewRequest("GET", "/mcp/config/allowed-hosts", nil)
@@ -1066,32 +1048,10 @@ func TestHandleGetAllowedHosts(t *testing.T) {
 	})
 }
 
+// Platform-admin gating of /mcp/config/allowed-hosts is enforced by the
+// pre-handler dispatcher (PlatformAdmin policy), not in-handler; see the
+// dispatcher integration test in cmd/server.
 func TestHandleSetAllowedHosts(t *testing.T) {
-	t.Run("unauthorized when user is nil", func(t *testing.T) {
-		store := &mockMCPStore{}
-		configStore := &mockConfigStore{}
-		h := NewHandler(store, nil).WithConfigStore(configStore)
-		req := httptest.NewRequest("PUT", "/mcp/config/allowed-hosts", bytes.NewReader([]byte(`{"hosts":["example.com"]}`)))
-		w := httptest.NewRecorder()
-
-		h.HandleSetAllowedHosts(w, req)
-
-		assert.Equal(t, http.StatusUnauthorized, w.Code)
-	})
-
-	t.Run("forbidden for non-admin user", func(t *testing.T) {
-		store := &mockMCPStore{}
-		configStore := &mockConfigStore{}
-		h := NewHandler(store, nil).WithConfigStore(configStore)
-		req := httptest.NewRequest("PUT", "/mcp/config/allowed-hosts", bytes.NewReader([]byte(`{"hosts":["example.com"]}`)))
-		req = req.WithContext(userCtx())
-		w := httptest.NewRecorder()
-
-		h.HandleSetAllowedHosts(w, req)
-
-		assert.Equal(t, http.StatusForbidden, w.Code)
-	})
-
 	t.Run("succeeds for admin user", func(t *testing.T) {
 		store := &mockMCPStore{}
 		configStore := &mockConfigStore{}

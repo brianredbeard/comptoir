@@ -11,7 +11,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
-	"github.com/redhat/chatplatform/internal/admin"
 	"github.com/redhat/chatplatform/internal/audit"
 	"github.com/redhat/chatplatform/internal/auth"
 	"github.com/redhat/chatplatform/internal/rebac"
@@ -1090,35 +1089,35 @@ func (h *Handler) HandleGetScopeSpend(w http.ResponseWriter, r *http.Request) {
 
 // RegisterRoutes mounts usage analytics routes
 func (h *Handler) RegisterRoutes(r chi.Router) {
-	r.With(admin.AdminOnly).Get("/admin/usage/by-user", h.HandleQueryByUser)
-	r.With(admin.AdminOnly).Get("/admin/usage/by-workspace", h.HandleQueryByWorkspace)
-	r.With(admin.AdminOnly).Get("/admin/usage/by-cost-center", h.HandleQueryByCostCenter)
-	r.With(admin.AdminOnly).Get("/admin/usage/by-model", h.HandleQueryByModel)
-	r.With(admin.AdminOnly).Get("/admin/usage/by-time", h.HandleQueryByTime)
-	r.With(admin.AdminOnly).Get("/admin/usage/export", h.HandleExportCSV)
-	r.With(admin.AdminOnly).Get("/admin/budgets", h.HandleListBudgets)
-	r.With(admin.AdminOnly).Put("/admin/budgets/{userId}", h.HandleSetBudget)
-	r.With(admin.AdminOnly).Post("/admin/budgets/{userId}/override", h.HandleCreateOverride)
-	r.With(admin.AdminOnly).Get("/admin/budgets/{userId}/overrides", h.HandleListOverrides)
+	r.Get("/admin/usage/by-user", h.HandleQueryByUser)
+	r.Get("/admin/usage/by-workspace", h.HandleQueryByWorkspace)
+	r.Get("/admin/usage/by-cost-center", h.HandleQueryByCostCenter)
+	r.Get("/admin/usage/by-model", h.HandleQueryByModel)
+	r.Get("/admin/usage/by-time", h.HandleQueryByTime)
+	r.Get("/admin/usage/export", h.HandleExportCSV)
+	r.Get("/admin/budgets", h.HandleListBudgets)
+	r.Put("/admin/budgets/{userId}", h.HandleSetBudget)
+	r.Post("/admin/budgets/{userId}/override", h.HandleCreateOverride)
+	r.Get("/admin/budgets/{userId}/overrides", h.HandleListOverrides)
 
 	// Phase 8: Multi-scope budget endpoints
-	r.With(admin.AdminOnly).Get("/admin/budgets/scoped", h.HandleListScopedBudgets)
-	r.With(admin.AdminOnly).Put("/admin/budgets/scoped", h.HandleUpsertScopedBudget)
-	r.With(admin.AdminOnly).Delete("/admin/budgets/scoped/{budgetId}", h.HandleDeleteScopedBudget)
-	r.With(admin.AdminOnly).Get("/admin/budgets/scoped/{scopeType}/{scopeId}/spend", h.HandleGetScopeSpend)
+	r.Get("/admin/budgets/scoped", h.HandleListScopedBudgets)
+	r.Put("/admin/budgets/scoped", h.HandleUpsertScopedBudget)
+	r.Delete("/admin/budgets/scoped/{budgetId}", h.HandleDeleteScopedBudget)
+	r.Get("/admin/budgets/scoped/{scopeType}/{scopeId}/spend", h.HandleGetScopeSpend)
 
 	// Phase 9: Gateway key management (ReBAC-authorized)
 	if h.gatewayKeyStore != nil {
-		r.With(admin.AdminOnly).Post("/admin/gateway-keys", h.HandleCreateGatewayKey)
-		r.With(admin.AdminOnly).Get("/admin/gateway-keys", h.HandleListGatewayKeys)
-		r.With(admin.AdminOnly).Delete("/admin/gateway-keys/{keyId}", h.HandleRevokeGatewayKey)
+		r.Post("/admin/gateway-keys", h.HandleCreateGatewayKey)
+		r.Get("/admin/gateway-keys", h.HandleListGatewayKeys)
+		r.Delete("/admin/gateway-keys/{keyId}", h.HandleRevokeGatewayKey)
 	}
 
 	// Phase 9: Guardrail management (ReBAC-authorized)
 	if h.guardrailStore != nil {
-		r.With(admin.AdminOnly).Post("/admin/guardrails", h.HandleCreateGuardrail)
-		r.With(admin.AdminOnly).Get("/admin/guardrails", h.HandleListGuardrails)
-		r.With(admin.AdminOnly).Put("/admin/guardrails/{guardrailId}", h.HandleUpdateGuardrail)
-		r.With(admin.AdminOnly).Delete("/admin/guardrails/{guardrailId}", h.HandleDeleteGuardrail)
+		r.Post("/admin/guardrails", h.HandleCreateGuardrail)
+		r.Get("/admin/guardrails", h.HandleListGuardrails)
+		r.Put("/admin/guardrails/{guardrailId}", h.HandleUpdateGuardrail)
+		r.Delete("/admin/guardrails/{guardrailId}", h.HandleDeleteGuardrail)
 	}
 }

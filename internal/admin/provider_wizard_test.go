@@ -8,9 +8,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/google/uuid"
-	"github.com/redhat/chatplatform/internal/auth"
-	"github.com/redhat/chatplatform/pkg/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -95,22 +92,9 @@ func TestHandleTestProvider_MissingType(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-func TestHandleTestProvider_NonAdmin(t *testing.T) {
-	h := NewWizardHandler(&mockProviderTester{})
-
-	reqBody := TestProviderRequest{Type: "openai"}
-	body, _ := json.Marshal(reqBody)
-
-	req := httptest.NewRequest("POST", "/admin/providers/test", bytes.NewReader(body))
-	req = req.WithContext(auth.WithUser(context.Background(), &models.User{
-		ID:     uuid.New(),
-		Groups: []string{"users"},
-	}))
-	w := httptest.NewRecorder()
-	AdminOnly(http.HandlerFunc(h.HandleTestProvider)).ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusForbidden, w.Code)
-}
+// Non-admin gating of /admin/providers/test is now enforced by the pre-handler
+// dispatcher (PlatformAdmin policy), not an in-handler middleware; see the
+// dispatcher integration test in cmd/server.
 
 // mockProviderTester implements ProviderTester for testing
 type mockProviderTester struct {

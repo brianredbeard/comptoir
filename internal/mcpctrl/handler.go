@@ -461,24 +461,9 @@ func (h *Handler) HandleTestConnection(w http.ResponseWriter, r *http.Request) {
 
 // HandleGetAllowedHosts returns the current MCP allowed hosts config
 func (h *Handler) HandleGetAllowedHosts(w http.ResponseWriter, r *http.Request) {
-	// Require platform-admin (SSRF allowlist contains internal hostnames)
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
-		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
-		return
-	}
-
-	isAdmin := false
-	for _, g := range user.Groups {
-		if g == "platform-admins" {
-			isAdmin = true
-			break
-		}
-	}
-	if !isAdmin {
-		api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "admin access required")
-		return
-	}
+	// Platform-admin gating (SSRF allowlist contains internal hostnames) is
+	// enforced by the pre-handler dispatcher (PlatformAdmin policy on
+	// /mcp/config/allowed-hosts) (TM-027).
 
 	// Static hosts from env
 	envHosts := h.proxy.AllowedHosts
@@ -500,24 +485,9 @@ func (h *Handler) HandleGetAllowedHosts(w http.ResponseWriter, r *http.Request) 
 
 // HandleSetAllowedHosts updates the dynamic MCP allowed hosts
 func (h *Handler) HandleSetAllowedHosts(w http.ResponseWriter, r *http.Request) {
-	// Require platform-admin (SSRF allowlist is a global security control)
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
-		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
-		return
-	}
-
-	isAdmin := false
-	for _, g := range user.Groups {
-		if g == "platform-admins" {
-			isAdmin = true
-			break
-		}
-	}
-	if !isAdmin {
-		api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "admin access required")
-		return
-	}
+	// Platform-admin gating (SSRF allowlist is a global security control) is
+	// enforced by the pre-handler dispatcher (PlatformAdmin policy on
+	// /mcp/config/allowed-hosts) (TM-027).
 
 	if h.configStore == nil {
 		api.WriteError(w, http.StatusServiceUnavailable, "NO_CONFIG_STORE", "config store not available")

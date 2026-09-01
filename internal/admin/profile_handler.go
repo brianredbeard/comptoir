@@ -60,7 +60,7 @@ func (h *ProfileHandler) HandleUpdateProfile(w http.ResponseWriter, r *http.Requ
 // RegisterRoutes mounts profile routes
 func (h *ProfileHandler) RegisterRoutes(r chi.Router) {
 	r.Patch("/users/me", h.HandleUpdateProfile)
-	r.With(AdminOnly).Put("/admin/users/{userId}/profile", h.HandleAdminUpdateProfile)
+	r.Put("/admin/users/{userId}/profile", h.HandleAdminUpdateProfile)
 }
 
 // HandleAdminUpdateProfile handles PUT /admin/users/{id}/profile for admin overrides

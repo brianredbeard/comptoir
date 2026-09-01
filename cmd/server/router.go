@@ -77,7 +77,6 @@ func buildRouter(r *chi.Mux, deps RouterDeps) *chi.Mux {
 	cfg := deps.Cfg
 	capabilities := deps.Capabilities
 	auditLogger := deps.AuditLogger
-	authMiddleware := deps.AuthMiddleware
 	authHandler := deps.Auth
 	chatHandler := deps.Chat
 	msgHandler := deps.Message
@@ -206,10 +205,10 @@ func buildRouter(r *chi.Mux, deps RouterDeps) *chi.Mux {
 			authHandler.RegisterRoutes(r)
 		}
 
-		// Protected routes (non-OpenAI)
+		// Protected routes (non-OpenAI). Authentication and gateway-key confinement
+		// are now enforced by the pre-handler dispatcher (routeauthz) from the policy
+		// table; the group remains only for structural grouping (TM-027).
 		r.Group(func(r chi.Router) {
-			r.Use(authMiddleware)
-			r.Use(auth.RejectGatewayKey) // gk_ keys are confined to /openai/v1
 			if chatHandler != nil {
 				chatHandler.RegisterRoutes(r)
 			}
@@ -224,24 +223,23 @@ func buildRouter(r *chi.Mux, deps RouterDeps) *chi.Mux {
 			}
 		})
 
-		// OpenAI-compatible routes with error rewriter BEFORE auth so auth errors
-		// are rewritten to OpenAI format. The handler + shared runtime are built in
+		// OpenAI-compatible routes. Authentication, gateway-key allowance, and OpenAI
+		// error shaping (ErrorStyle "openai") are enforced by the dispatcher via the
+		// policy table + AuthErrorWrappers; the handler + shared runtime are built in
 		// run() (see buildAIGatewayHandler); sharedGatewayRuntime (a run() local) is
 		// used by the agents engine below to route user-initiated runs through
 		// governance (N3).
 		r.Group(func(r chi.Router) {
-			r.Use(openaicompat.OpenAIErrorRewriterMiddleware)
-			r.Use(authMiddleware)
 			if openaiHandler != nil {
 				openaiHandler.RegisterRoutes(r)
 			}
 		})
 
-		// Protected non-OpenAI resource routes (gateway keys confined to /openai/v1).
-		// Handlers are pre-built in run(); each mounts only when non-nil.
+		// Protected non-OpenAI resource routes. Authentication, gateway-key
+		// confinement, and platform-admin gating are enforced by the dispatcher via
+		// the policy table; handlers are pre-built in run() and mount only when
+		// non-nil (TM-027).
 		r.Group(func(r chi.Router) {
-			r.Use(authMiddleware)
-			r.Use(auth.RejectGatewayKey) // gk_ keys are confined to /openai/v1
 			if mcpHandler != nil {
 				mcpHandler.RegisterRoutes(r)
 			}

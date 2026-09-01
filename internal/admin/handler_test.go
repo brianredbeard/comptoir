@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"net/http"
 	"net/http/httptest"
 	"testing"
 
@@ -192,40 +191,11 @@ func newTestHandler() *Handler {
 }
 
 // --- Tests ---
-
-func TestAdminOnly(t *testing.T) {
-	t.Run("allows admin", func(t *testing.T) {
-		called := false
-		mw := AdminOnly(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			called = true
-			w.WriteHeader(200)
-		}))
-		req := httptest.NewRequest("GET", "/", nil)
-		req = req.WithContext(adminCtx())
-		w := httptest.NewRecorder()
-		mw.ServeHTTP(w, req)
-		assert.True(t, called)
-		assert.Equal(t, 200, w.Code)
-	})
-
-	t.Run("blocks non-admin", func(t *testing.T) {
-		mw := AdminOnly(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
-		ctx := auth.WithUser(context.Background(), &models.User{ID: uuid.New(), Groups: []string{"eng"}})
-		req := httptest.NewRequest("GET", "/", nil)
-		req = req.WithContext(ctx)
-		w := httptest.NewRecorder()
-		mw.ServeHTTP(w, req)
-		assert.Equal(t, 403, w.Code)
-	})
-
-	t.Run("blocks unauthenticated", func(t *testing.T) {
-		mw := AdminOnly(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
-		req := httptest.NewRequest("GET", "/", nil)
-		w := httptest.NewRecorder()
-		mw.ServeHTTP(w, req)
-		assert.Equal(t, 401, w.Code)
-	})
-}
+//
+// Platform-admin route gating is no longer an in-package middleware (AdminOnly
+// was removed in the TM-027 cutover); it is enforced by the pre-handler
+// dispatcher via the PlatformAdmin policy and covered by the dispatcher
+// integration test in cmd/server.
 
 func TestHandleListProviders(t *testing.T) {
 	t.Run("returns providers", func(t *testing.T) {
