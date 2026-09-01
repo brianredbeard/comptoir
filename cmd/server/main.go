@@ -96,6 +96,13 @@ func securityHeaders(csp string, hstsAlways bool) func(http.Handler) http.Handle
 	}
 }
 
+// enforceUnregistered decides whether the dispatcher denies routes with no policy
+// entry. It fails closed (Phase 2b-4): only the exact value "log" selects the
+// log-and-allow observation mode; unset, "deny", or any other value enforces deny.
+func enforceUnregistered(mode string) bool {
+	return mode != "log"
+}
+
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	slog.SetDefault(logger)
@@ -601,17 +608,19 @@ func run(logger *slog.Logger) error {
 	// BEFORE the handler runs: authentication, gateway-key confinement, scope,
 	// platform-admin, and single-param ReBAC permission checks all fail closed.
 	// CHATPLATFORM_AUTHZ_UNREGISTERED_ROUTE gates ONLY the missing-policy case:
-	// "deny" rejects an unregistered route, "log" (default) logs and allows it for
-	// one release so a mis-registration doesn't take down a route before 2b-4.
+	// an unregistered route is DENIED by default (fail closed, Phase 2b-4). Set the
+	// value to exactly "log" to log-and-allow instead (the one-release observation
+	// mode used during the 2b cutover); any other value — including unset or a typo
+	// — enforces deny. The manifest test guarantees every mounted route has a
+	// policy, so deny-by-default is a no-op for the correct surface.
 	reg := buildRegistry()
-	unregMode := os.Getenv("CHATPLATFORM_AUTHZ_UNREGISTERED_ROUTE") // "deny" | "log" (default log)
 	serverHandler := routeauthz.New(routeauthz.Config{
 		Mux:                 r,
 		Matcher:             r,
 		Registry:            reg,
 		AuthMiddleware:      authMiddleware,
 		Checker:             rt.AuthzChecker,
-		EnforceUnregistered: unregMode == "deny",
+		EnforceUnregistered: enforceUnregistered(os.Getenv("CHATPLATFORM_AUTHZ_UNREGISTERED_ROUTE")),
 		Renderers: map[string]routeauthz.ErrorRenderer{
 			"":       func(w http.ResponseWriter, status int, code, msg string) { api.WriteError(w, status, code, msg) },
 			"openai": func(w http.ResponseWriter, status int, _, msg string) { oaiproto.WriteError(w, status, msg) },

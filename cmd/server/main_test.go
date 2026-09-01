@@ -63,3 +63,18 @@ func TestReadyzEndpoint_Unhealthy(t *testing.T) {
 
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
 }
+
+// Phase 2b-4: unregistered routes DENY by default (fail closed); only the exact
+// value "log" opts into log-and-allow.
+func TestEnforceUnregistered_DenyByDefault(t *testing.T) {
+	cases := map[string]bool{
+		"":     true,  // unset → deny
+		"deny": true,  // explicit deny
+		"DENY": true,  // any non-"log" value → deny (fail closed)
+		"warn": true,  // typo → deny, not silently allowed
+		"log":  false, // the only opt-out
+	}
+	for in, want := range cases {
+		assert.Equalf(t, want, enforceUnregistered(in), "enforceUnregistered(%q)", in)
+	}
+}
