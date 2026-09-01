@@ -221,6 +221,12 @@ func (h *Handler) HandleCallback(w http.ResponseWriter, r *http.Request) {
 // Exchanges the authorization code, verifies fresh ID token claims with auth_time,
 // and atomically completes the step-up via the StepUpStore.
 func (h *Handler) handleStepUpCallback(w http.ResponseWriter, r *http.Request, incomingState string) {
+	// Guard against nil OIDC provider in dev/non-OIDC mode
+	if h.oidc == nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_STATE", "OIDC provider not configured")
+		return
+	}
+
 	// Exchange authorization code for tokens
 	code := r.URL.Query().Get("code")
 	if code == "" {
@@ -258,24 +264,9 @@ func (h *Handler) handleStepUpCallback(w http.ResponseWriter, r *http.Request, i
 	}
 
 	// CARRIED RULING: require a fresh auth_time for step-up (fail closed).
-	// Reject unless claims.AuthTime > 0, auth_time is within the configured window,
-	// and auth_time is not unreasonably in the future (small skew, e.g. <= now+60s).
-	if claims.AuthTime <= 0 {
-		api.WriteError(w, http.StatusBadRequest, "INVALID_STATE", "missing auth_time in step-up response")
-		return
-	}
-
+	// stepUpAuthTimeValid handles zero/future/window checks with 60s skew tolerance.
 	authTime := time.Unix(claims.AuthTime, 0)
 	now := time.Now()
-	skew := 60 * time.Second
-
-	// Reject if auth_time is too far in the future (clock skew tolerance)
-	if authTime.After(now.Add(skew)) {
-		api.WriteError(w, http.StatusBadRequest, "INVALID_STATE", "auth_time unreasonably in future")
-		return
-	}
-
-	// Enforce freshness window (default to 5m if unset, never fail open)
 	maxAge := h.stepUpMaxAge
 	if maxAge == 0 {
 		maxAge = 5 * time.Minute

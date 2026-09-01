@@ -117,6 +117,8 @@ func (d *dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if policy.StepUp {
 			// Build a same-origin step-up URL that returns to the attempted path.
+			// Note: Step-up routes are non-GET mutations, so this default return_to is a placeholder;
+			// the SPA client should supply its own return_to if a different post-auth redirect is desired.
 			su := "/api/v1/auth/step-up?return_to=" + url.QueryEscape(r2.URL.Path)
 			if den := RequireStepUp(r2.Context(), principal, d.cfg.StepUpMaxAge, su); den != nil {
 				d.render(w2, policy.ErrorStyle, den)

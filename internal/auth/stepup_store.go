@@ -51,23 +51,32 @@ func (m *MemoryStepUpStore) Begin(_ context.Context, state, sessionID, expectedS
 
 func (m *MemoryStepUpStore) Complete(ctx context.Context, state, freshSub string, authTime time.Time, acr string) (string, error) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	rec, ok := m.records[state]
 	if !ok || rec.expiresAt.Before(time.Now()) {
 		delete(m.records, state)
+		m.mu.Unlock()
 		return "", ErrStepUpInvalid
 	}
 	delete(m.records, state) // single-use consume
 	if rec.expectedSub != freshSub {
+		m.mu.Unlock()
 		return "", ErrStepUpInvalid
 	}
+	m.mu.Unlock()
+
+	// Verify session and identity without holding the step-up lock
 	sess, ok := m.sessions.Get(ctx, rec.sessionID)
 	if !ok || sess.UserSub != freshSub {
 		return "", ErrStepUpInvalid
 	}
-	sess.AuthTime = authTime
-	sess.Acr = acr
-	// MemorySessionStore.Get returns the live pointer; mutation persists directly.
+
+	// Atomically update session freshness via the session store's lock
+	ms, ok := m.sessions.(*MemorySessionStore)
+	if ok {
+		if !ms.UpdateAuthFreshness(rec.sessionID, authTime, acr) {
+			return "", ErrStepUpInvalid
+		}
+	}
 	return rec.returnTo, nil
 }
 

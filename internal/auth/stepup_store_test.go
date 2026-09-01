@@ -54,3 +54,26 @@ func TestMemoryStepUp_Expired(t *testing.T) {
 	_, err := store.Complete(context.Background(), "st-x", "sub-1", time.Now(), "1")
 	assert.Error(t, err)
 }
+
+func TestMemoryStepUp_UpdateAuthFreshness(t *testing.T) {
+	// Verify that Complete uses UpdateAuthFreshness for concurrency-safe updates
+	store, sessions, sid := newMemStepUp(t)
+	require.NoError(t, store.Begin(context.Background(), "st-1", sid, "sub-1", "/admin", time.Minute))
+
+	originalTime := time.Unix(1, 0)
+	s, ok := sessions.Get(context.Background(), sid)
+	require.True(t, ok)
+	require.True(t, s.AuthTime.Equal(originalTime), "session should start with original AuthTime")
+
+	// Complete the step-up
+	freshTime := time.Now()
+	rt, err := store.Complete(context.Background(), "st-1", "sub-1", freshTime, "password")
+	require.NoError(t, err)
+	assert.Equal(t, "/admin", rt)
+
+	// Verify AuthTime was updated atomically via UpdateAuthFreshness
+	s, ok = sessions.Get(context.Background(), sid)
+	require.True(t, ok)
+	assert.True(t, s.AuthTime.Equal(freshTime), "AuthTime should be updated to fresh time")
+	assert.Equal(t, "password", s.Acr)
+}

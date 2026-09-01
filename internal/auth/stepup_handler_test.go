@@ -157,7 +157,27 @@ func TestCallbackDispatch_StepUpMissingCode(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "MISSING_CODE")
 }
 
-// TestStepUpAuthTimeValid verifies the freshness validation helper.
+// TestCallbackDispatch_StepUpNilOIDC verifies that a step-up callback with
+// h.oidc == nil returns 400 INVALID_STATE (guards against nil-deref panic in dev mode).
+// This simulates non-OIDC/dev mode where stepUpStore is configured but oidc is nil.
+func TestCallbackDispatch_StepUpNilOIDC(t *testing.T) {
+	h := &Handler{
+		oidc:        nil, // dev/non-OIDC mode
+		stepUpStore: &fakeStepUpStoreDispatch{},
+	}
+
+	w := httptest.NewRecorder()
+	// Request with state and code, but NO oauth_state cookie (so it's not a login callback)
+	r := httptest.NewRequest("GET", "/auth/callback?state=step-up-state-123&code=code-xyz", nil)
+
+	h.HandleCallback(w, r)
+
+	// Should return 400 INVALID_STATE (the guard in handleStepUpCallback)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Contains(t, w.Body.String(), "INVALID_STATE")
+}
+
+// TestStepUpAuthTimeValid verifies the freshness validation helper with clock skew tolerance.
 func TestStepUpAuthTimeValid(t *testing.T) {
 	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
 	window := 5 * time.Minute
@@ -167,9 +187,17 @@ func TestStepUpAuthTimeValid(t *testing.T) {
 		assert.False(t, ok)
 	})
 
-	t.Run("future authTime rejected", func(t *testing.T) {
-		future := now.Add(1 * time.Second)
+	t.Run("slightly future (within 60s skew) accepted", func(t *testing.T) {
+		// authTime 30s in the future should be within the 60s skew tolerance
+		future := now.Add(30 * time.Second)
 		ok := stepUpAuthTimeValid(future, now, window)
+		assert.True(t, ok)
+	})
+
+	t.Run("far future (> 60s skew) rejected", func(t *testing.T) {
+		// authTime 90s in the future exceeds the 60s skew tolerance
+		farFuture := now.Add(90 * time.Second)
+		ok := stepUpAuthTimeValid(farFuture, now, window)
 		assert.False(t, ok)
 	})
 

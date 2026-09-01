@@ -90,6 +90,22 @@ func (s *MemorySessionStore) Delete(ctx context.Context, id string) {
 	s.mu.Unlock()
 }
 
+// UpdateAuthFreshness atomically updates the AuthTime and Acr of a session.
+// Returns false if the session is not found; true if the update succeeded.
+func (s *MemorySessionStore) UpdateAuthFreshness(id string, authTime time.Time, acr string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	sess, ok := s.sessions[id]
+	if !ok {
+		return false
+	}
+
+	sess.AuthTime = authTime
+	sess.Acr = acr
+	return true
+}
+
 // secureCookies, when true, forces the Secure attribute on cookies regardless of
 // the observed request scheme. It is set once at startup from the runtime mode so
 // non-dev deployments never issue a cookie without Secure just because a request

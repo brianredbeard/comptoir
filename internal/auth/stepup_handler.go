@@ -132,12 +132,18 @@ func (h *Handler) RegisterStepUpRoutes(r chi.Router) {
 
 // stepUpAuthTimeValid validates that an OIDC auth_time is fresh within the window.
 // Used by step-up to enforce that the IdP honored max_age=0 and prompt=login.
-// Returns true if authTime is within the configured window (auth_time <= now).
-// Rejects if authTime is 0/future or older than window.
+// Accepts authTime up to 60s in the future (clock skew tolerance), within the configured
+// window, and rejects zero authTime. Returns true if valid, false otherwise.
 func stepUpAuthTimeValid(authTime, now time.Time, window time.Duration) bool {
-	if authTime.IsZero() || authTime.After(now) {
+	if authTime.IsZero() {
 		return false
 	}
+	skew := 60 * time.Second
+	// Reject if authTime is too far in the future (beyond skew tolerance)
+	if authTime.After(now.Add(skew)) {
+		return false
+	}
+	// Reject if authTime is older than the configured window
 	age := now.Sub(authTime)
 	return age <= window
 }
