@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/redhat/chatplatform/internal/audit"
@@ -174,6 +175,8 @@ func (h *Handler) HandleCallback(w http.ResponseWriter, r *http.Request) {
 		DisplayName: displayName,
 		Groups:      claims.Groups,
 		Token:       token,
+		AuthTime:    claimsAuthTime(claims.AuthTime),
+		Acr:         claims.Acr,
 	}
 
 	sessionID, err := h.sessions.Create(r.Context(), sessionData)
@@ -314,4 +317,14 @@ func (h *Handler) HandleUserInfo(w http.ResponseWriter, r *http.Request) {
 // oauth2StaticToken creates a static token source for UserInfo calls
 func oauth2StaticToken(token string) oauth2.TokenSource {
 	return oauth2.StaticTokenSource(&oauth2.Token{AccessToken: token})
+}
+
+// claimsAuthTime converts an OIDC auth_time (unix seconds) to time.Time. A
+// missing/zero auth_time at interactive login falls back to now (the user just
+// authenticated); step-up enforcement separately fails closed on a zero AuthTime.
+func claimsAuthTime(unix int64) time.Time {
+	if unix <= 0 {
+		return time.Now()
+	}
+	return time.Unix(unix, 0)
 }

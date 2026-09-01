@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -17,6 +18,20 @@ func TestSessionStoreInterface(t *testing.T) {
 	t.Run("PostgresSessionStore implements interface", func(t *testing.T) {
 		var _ SessionStoreInterface = (*PostgresSessionStore)(nil)
 	})
+}
+
+func TestSessionData_AuthFreshnessRoundTrips(t *testing.T) {
+	orig := &SessionData{
+		UserSub:  "sub-1",
+		AuthTime: time.Date(2026, 9, 1, 12, 0, 0, 123456789, time.UTC),
+		Acr:      "1",
+	}
+	b, err := json.Marshal(orig)
+	require.NoError(t, err)
+	var back SessionData
+	require.NoError(t, json.Unmarshal(b, &back))
+	assert.True(t, orig.AuthTime.Equal(back.AuthTime), "AuthTime (RFC3339Nano/tz) must survive JSON round-trip")
+	assert.Equal(t, "1", back.Acr)
 }
 
 func TestMemorySessionStore(t *testing.T) {

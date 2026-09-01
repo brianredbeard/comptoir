@@ -24,6 +24,8 @@ type SessionData struct {
 	Groups      []string
 	Token       *oauth2.Token
 	CreatedAt   time.Time
+	AuthTime    time.Time // last fresh authentication (from OIDC auth_time) — step-up
+	Acr         string    // authentication context class ref
 }
 
 // SessionStore is an in-memory session store (deprecated: use MemorySessionStore)

@@ -113,6 +113,8 @@ type OIDCClaims struct {
 	Azp         string   `json:"azp"`        // Authorized party - present in client credentials
 	TokenUse    string   `json:"token_use"`  // "access" for access tokens
 	GrantType   string   `json:"grant_type"` // May indicate client_credentials
+	AuthTime    int64    `json:"auth_time"`  // OIDC auth_time (unix seconds) — step-up freshness
+	Acr         string   `json:"acr"`        // authentication context class ref
 }
 
 // OIDCAuthProvider implements the Provider interface using OIDC/Keycloak
