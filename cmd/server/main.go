@@ -24,12 +24,14 @@ import (
 	"github.com/redhat/chatplatform/internal/audit"
 	"github.com/redhat/chatplatform/internal/auth"
 	"github.com/redhat/chatplatform/internal/authz"
+	"github.com/redhat/chatplatform/internal/authz/routeauthz"
 	"github.com/redhat/chatplatform/internal/chat"
 	"github.com/redhat/chatplatform/internal/collab"
 	"github.com/redhat/chatplatform/internal/documents"
 	"github.com/redhat/chatplatform/internal/feedback"
 	"github.com/redhat/chatplatform/internal/mcp"
 	"github.com/redhat/chatplatform/internal/mcpctrl"
+	"github.com/redhat/chatplatform/internal/openaicompat"
 	"github.com/redhat/chatplatform/internal/platform/aigateway"
 	"github.com/redhat/chatplatform/internal/platform/config"
 	"github.com/redhat/chatplatform/internal/platform/db"
@@ -44,6 +46,8 @@ import (
 	"github.com/redhat/chatplatform/internal/sharing"
 	"github.com/redhat/chatplatform/internal/uploads"
 	"github.com/redhat/chatplatform/internal/usage"
+	oaiproto "github.com/redhat/chatplatform/pkg/aigateway/protocol/openai"
+	"github.com/redhat/chatplatform/pkg/api"
 	"github.com/redhat/chatplatform/pkg/models"
 )
 
@@ -572,10 +576,42 @@ func run(logger *slog.Logger) error {
 		AgentDiscovery:   agentDiscoveryStore,
 	})
 
+	// Wrap the mux in the pre-handler authorization dispatcher (TM-027). The
+	// dispatcher matches each request to its registered Policy and enforces it
+	// BEFORE the handler runs: authentication, gateway-key confinement, scope,
+	// platform-admin, and single-param ReBAC permission checks all fail closed.
+	// CHATPLATFORM_AUTHZ_UNREGISTERED_ROUTE gates ONLY the missing-policy case:
+	// "deny" rejects an unregistered route, "log" (default) logs and allows it for
+	// one release so a mis-registration doesn't take down a route before 2b-4.
+	//
+	// Known ordering nuance for this phase: infra middleware (request-ID, security
+	// headers, CORS) lives on r, which the dispatcher wraps — so dispatcher-emitted
+	// denials do not traverse that middleware yet. Acceptable in log mode (no
+	// registered-policy denials for currently-correct routes); a later step moves
+	// infra outside the dispatcher per the spec's infra → dispatcher → mux.
+	reg := buildRegistry()
+	unregMode := os.Getenv("CHATPLATFORM_AUTHZ_UNREGISTERED_ROUTE") // "deny" | "log" (default log)
+	serverHandler := routeauthz.New(routeauthz.Config{
+		Mux:                 r,
+		Matcher:             r,
+		Registry:            reg,
+		AuthMiddleware:      authMiddleware,
+		Checker:             rt.AuthzChecker,
+		EnforceUnregistered: unregMode == "deny",
+		Renderers: map[string]routeauthz.ErrorRenderer{
+			"":       func(w http.ResponseWriter, status int, code, msg string) { api.WriteError(w, status, code, msg) },
+			"openai": func(w http.ResponseWriter, status int, _, msg string) { oaiproto.WriteError(w, status, msg) },
+		},
+		AuthErrorWrappers: map[string]func(http.Handler) http.Handler{
+			"openai": openaicompat.OpenAIErrorRewriterMiddleware,
+		},
+		Logger: logger,
+	})
+
 	// Start server
 	srv := &http.Server{
 		Addr:    cfg.ListenAddr,
-		Handler: r,
+		Handler: serverHandler,
 		// ReadHeaderTimeout bounds slow-header (Slowloris) attacks; IdleTimeout
 		// caps idle keep-alive connections. ReadTimeout/WriteTimeout are left
 		// unset so large uploads and long-lived SSE streams are not truncated.
