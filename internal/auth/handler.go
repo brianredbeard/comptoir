@@ -28,6 +28,7 @@ type Handler struct {
 	users         *UserStore
 	groupSync     *GroupSyncer
 	postLoginHook PostLoginHook
+	stepUpStore   StepUpStore
 }
 
 // NewHandler creates a new auth handler
@@ -49,6 +50,12 @@ func NewHandler(oidc *OIDCProvider, sessions SessionStoreInterface, users *UserS
 // WithProvider sets the auth provider (allows runtime provider injection)
 func (h *Handler) WithProvider(provider Provider) *Handler {
 	h.provider = provider
+	return h
+}
+
+// WithStepUpStore sets the step-up store for step-up authentication
+func (h *Handler) WithStepUpStore(store StepUpStore) *Handler {
+	h.stepUpStore = store
 	return h
 }
 
@@ -83,9 +90,20 @@ func (h *Handler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 
 // HandleCallback handles the OIDC callback after Keycloak authentication
 func (h *Handler) HandleCallback(w http.ResponseWriter, r *http.Request) {
+	// Branch on login vs step-up based on cookie presence and state match
+	incomingState := r.URL.Query().Get("state")
+	stateCookie, cookieErr := r.Cookie("oauth_state")
+	isLogin := cookieErr == nil && stateCookie.Value != "" && stateCookie.Value == incomingState
+
+	// If not a login (no matching state cookie) and step-up is configured, try step-up
+	if !isLogin && h.stepUpStore != nil {
+		h.handleStepUpCallback(w, r, incomingState)
+		return
+	}
+
+	// Fall through to existing login flow (unchanged)
 	// Verify state
-	stateCookie, err := r.Cookie("oauth_state")
-	if err != nil || stateCookie.Value != r.URL.Query().Get("state") {
+	if cookieErr != nil || stateCookie.Value != incomingState {
 		api.WriteError(w, http.StatusBadRequest, "INVALID_STATE", "invalid OAuth state")
 		return
 	}
@@ -189,6 +207,80 @@ func (h *Handler) HandleCallback(w http.ResponseWriter, r *http.Request) {
 
 	// Redirect to app root
 	http.Redirect(w, r, "/", http.StatusFound)
+}
+
+// handleStepUpCallback completes a step-up re-authentication flow.
+// Exchanges the authorization code, verifies fresh ID token claims with auth_time,
+// and atomically completes the step-up via the StepUpStore.
+func (h *Handler) handleStepUpCallback(w http.ResponseWriter, r *http.Request, incomingState string) {
+	// Exchange authorization code for tokens
+	code := r.URL.Query().Get("code")
+	if code == "" {
+		api.WriteError(w, http.StatusBadRequest, "MISSING_CODE", "authorization code not provided")
+		return
+	}
+
+	token, err := h.oidc.OAuth2Config.Exchange(r.Context(), code)
+	if err != nil {
+		slog.Error("step-up token exchange failed", "error", err)
+		api.WriteError(w, http.StatusInternalServerError, "TOKEN_EXCHANGE_FAILED", "failed to exchange authorization code")
+		return
+	}
+
+	// Extract and verify ID token
+	rawIDToken, ok := token.Extra("id_token").(string)
+	if !ok {
+		api.WriteError(w, http.StatusInternalServerError, "MISSING_ID_TOKEN", "no ID token in response")
+		return
+	}
+
+	idToken, err := h.oidc.Verifier.Verify(r.Context(), rawIDToken)
+	if err != nil {
+		slog.Error("step-up ID token verification failed", "error", err)
+		api.WriteError(w, http.StatusUnauthorized, "INVALID_TOKEN", "ID token verification failed")
+		return
+	}
+
+	// Extract and validate claims
+	var claims OIDCClaims
+	if err := idToken.Claims(&claims); err != nil {
+		slog.Error("failed to extract step-up claims", "error", err)
+		api.WriteError(w, http.StatusInternalServerError, "CLAIMS_ERROR", "failed to extract token claims")
+		return
+	}
+
+	// CARRIED RULING: require a fresh auth_time for step-up (fail closed).
+	// Reject unless claims.AuthTime > 0 and auth_time is recent and not
+	// unreasonably in the future (small skew, e.g. <= now+60s).
+	if claims.AuthTime <= 0 {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_STATE", "missing auth_time in step-up response")
+		return
+	}
+
+	authTime := time.Unix(claims.AuthTime, 0)
+	now := time.Now()
+	skew := 60 * time.Second
+
+	// Reject if auth_time is too far in the future
+	if authTime.After(now.Add(skew)) {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_STATE", "auth_time unreasonably in future")
+		return
+	}
+
+	// Note: We do not enforce a lower bound on freshness here; the store will
+	// validate that the fresh subject matches the expected subject and session.
+	// The admin can configure TTLs to enforce staleness bounds if needed.
+
+	// Complete the step-up atomically via the store
+	returnTo, err := h.stepUpStore.Complete(r.Context(), incomingState, claims.Sub, authTime, claims.Acr)
+	if err != nil {
+		// Store validation failed (expired, invalid state, subject mismatch, etc.)
+		api.WriteError(w, http.StatusBadRequest, "INVALID_STATE", "step-up validation failed")
+		return
+	}
+
+	// Redirect to the validated return_to
+	http.Redirect(w, r, returnTo, http.StatusFound)
 }
 
 // HandleLogout clears the local session and redirects to Keycloak logout

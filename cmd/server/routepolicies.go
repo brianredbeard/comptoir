@@ -98,6 +98,8 @@ var routePolicies = []RoutePolicyEntry{
 	// ---- Authenticated (principal only; no per-resource decision) ----
 	{Method: "GET", Pattern: "/api/v1/auth/me", Policy: routeauthz.Policy{Authz: routeauthz.Authenticated},
 		Justify: "returns only the caller's own session identity"},
+	{Method: "GET", Pattern: "/api/v1/auth/step-up", Policy: routeauthz.Policy{Authz: routeauthz.Authenticated},
+		Justify: "step-up initiation: session principal starts an OIDC re-auth; own-session only"},
 	{Method: "GET", Pattern: "/api/v1/auth/tokens", Policy: routeauthz.Policy{Authz: routeauthz.Authenticated},
 		Justify: "lists only the caller's own PATs (store keyed by user.ID)"},
 	{Method: "POST", Pattern: "/api/v1/auth/tokens", Policy: routeauthz.Policy{Authz: routeauthz.Authenticated},

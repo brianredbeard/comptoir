@@ -203,6 +203,7 @@ func buildRouter(r *chi.Mux, deps RouterDeps) *chi.Mux {
 		// Public auth routes
 		if authHandler != nil {
 			authHandler.RegisterRoutes(r)
+			authHandler.RegisterStepUpRoutes(r)
 		}
 
 		// Protected routes (non-OpenAI). Authentication and gateway-key confinement

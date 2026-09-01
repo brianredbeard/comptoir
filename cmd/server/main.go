@@ -311,6 +311,15 @@ func run(logger *slog.Logger) error {
 
 	authHandler := auth.NewHandler(oidcProvider, sessions, userStore, groupSync, postLoginHook).WithProvider(rt.AuthProvider)
 
+	// Construct step-up store (postgres if available, else memory)
+	var stepUpStore auth.StepUpStore
+	if rt.DB.Pool != nil {
+		stepUpStore = auth.NewPostgresStepUpStore(rt.DB.Pool.Pool)
+	} else {
+		stepUpStore = auth.NewMemoryStepUpStore(sessions)
+	}
+	authHandler = authHandler.WithStepUpStore(stepUpStore)
+
 	var patHandler *auth.PATHandler
 	if patStore != nil {
 		patHandler = auth.NewPATHandler(patStore)
