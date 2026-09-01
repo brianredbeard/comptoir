@@ -8,13 +8,13 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // StepUpTxPool defines the minimal interface needed for Postgres step-up store.
 type StepUpTxPool interface {
 	Begin(ctx context.Context) (pgx.Tx, error)
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
-	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }
 
 // PostgresStepUpStore backs step-up authentication using Postgres with transactions.
@@ -22,7 +22,12 @@ type PostgresStepUpStore struct {
 	pool StepUpTxPool
 }
 
-// NewPostgresStepUpStoreWithPool creates a new Postgres step-up store.
+// NewPostgresStepUpStore creates a new Postgres step-up store from a pgxpool.Pool.
+func NewPostgresStepUpStore(pool *pgxpool.Pool) *PostgresStepUpStore {
+	return NewPostgresStepUpStoreWithPool(pool)
+}
+
+// NewPostgresStepUpStoreWithPool creates a new Postgres step-up store from a StepUpTxPool (used for testing).
 func NewPostgresStepUpStoreWithPool(pool StepUpTxPool) *PostgresStepUpStore {
 	return &PostgresStepUpStore{pool: pool}
 }
