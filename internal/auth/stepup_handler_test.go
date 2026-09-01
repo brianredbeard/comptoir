@@ -19,12 +19,23 @@ func TestValidateReturnTo(t *testing.T) {
 		assert.Equal(t, p, got)
 	}
 
-	bad := []string{"http://evil.com", "//evil.com", "https://x/y", "javascript:alert(1)"}
+	// Reject absolute URLs, schemes, protocol-relative, backslashes, and encoded bypasses
+	bad := []string{
+		"http://evil.com",     // scheme
+		"//evil.com",          // protocol-relative
+		"https://x/y",         // scheme
+		"javascript:alert(1)", // scheme
+		"/\\evil.com",         // backslash after slash
+		"\\\\evil.com",        // double backslash
+		"/%2f%2fevil.com",     // percent-encoded //evil.com
+		"/%5Cevil.com",        // percent-encoded backslash
+	}
 	for _, p := range bad {
 		_, err := validateReturnTo(p)
 		assert.Error(t, err, p)
 	}
 
+	// Empty defaults to "/"
 	got, err := validateReturnTo("")
 	require.NoError(t, err)
 	assert.Equal(t, "/", got)
@@ -123,33 +134,66 @@ func (f *fakeStepUpStoreDispatch) Complete(ctx context.Context, state, freshSub 
 	return f.completeReturn, f.completeErr
 }
 
-// TestCallbackDispatch_StepUpReturnsValidReturnTo verifies callback routing logic.
-// (OIDC exchange/verify path is covered by integration tests in Task 7 since
-// mocking exchange/verify requires seams not present in the handler fixtures.
-// The dispatch branching logic itself is validated by the absence of a matching
-// oauth_state cookie triggering the step-up path when stepUpStore != nil.)
-func TestCallbackDispatch_StepUpReturnsValidReturnTo(t *testing.T) {
-	store := &fakeStepUpStoreDispatch{
-		completeReturn: "/admin",
-		completeErr:    nil,
+// TestCallbackDispatch_StepUpMissingCode verifies that a step-up callback with
+// no code param returns 400 MISSING_CODE. This tests the dispatch routing without
+// requiring OIDC exchange mocking: a non-login-state callback (no matching
+// oauth_state cookie) + stepUpStore != nil takes the step-up path, which validates
+// the code parameter before touching h.oidc.
+func TestCallbackDispatch_StepUpMissingCode(t *testing.T) {
+	h := &Handler{
+		oidc:        &OIDCProvider{},
+		stepUpStore: &fakeStepUpStoreDispatch{},
 	}
 
-	_ = store // Verified by integration tests
+	w := httptest.NewRecorder()
+	// Request with state but NO code param, and NO oauth_state cookie
+	// (so it's not a login callback)
+	r := httptest.NewRequest("GET", "/auth/callback?state=step-up-state-123", nil)
+
+	h.HandleCallback(w, r)
+
+	// Should return 400 MISSING_CODE because code parameter is missing
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Contains(t, w.Body.String(), "MISSING_CODE")
 }
 
-// TestCallbackDispatch_StepUpInvalidState verifies that when step-up Complete
-// returns ErrStepUpInvalid, the handler returns 400 INVALID_STATE.
-// (This test confirms the store interface is wired; OIDC exchange path is
-// covered by integration tests in Task 7 since mocking exchange/verify requires
-// seams not present in the handler fixtures.)
-func TestCallbackDispatch_StepUpInvalidState(t *testing.T) {
-	store := &fakeStepUpStoreDispatch{
-		completeReturn: "",
-		completeErr:    ErrStepUpInvalid,
-	}
+// TestStepUpAuthTimeValid verifies the freshness validation helper.
+func TestStepUpAuthTimeValid(t *testing.T) {
+	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	window := 5 * time.Minute
 
-	// Verify the store interface is wired correctly
-	_ = store
+	t.Run("zero authTime rejected", func(t *testing.T) {
+		ok := stepUpAuthTimeValid(time.Time{}, now, window)
+		assert.False(t, ok)
+	})
 
-	assert.True(t, true) // OIDC exchange tested via integration
+	t.Run("future authTime rejected", func(t *testing.T) {
+		future := now.Add(1 * time.Second)
+		ok := stepUpAuthTimeValid(future, now, window)
+		assert.False(t, ok)
+	})
+
+	t.Run("fresh authTime accepted", func(t *testing.T) {
+		fresh := now.Add(-1 * time.Minute)
+		ok := stepUpAuthTimeValid(fresh, now, window)
+		assert.True(t, ok)
+	})
+
+	t.Run("stale authTime rejected", func(t *testing.T) {
+		stale := now.Add(-6 * time.Minute)
+		ok := stepUpAuthTimeValid(stale, now, window)
+		assert.False(t, ok)
+	})
+
+	t.Run("boundary: exactly at window", func(t *testing.T) {
+		boundary := now.Add(-5 * time.Minute)
+		ok := stepUpAuthTimeValid(boundary, now, window)
+		assert.True(t, ok)
+	})
+
+	t.Run("boundary: just past window", func(t *testing.T) {
+		past := now.Add(-5*time.Minute - 1*time.Second)
+		ok := stepUpAuthTimeValid(past, now, window)
+		assert.False(t, ok)
+	})
 }

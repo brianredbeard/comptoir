@@ -14,13 +14,19 @@ import (
 
 // validateReturnTo validates a return_to parameter for step-up redirects.
 // Empty string returns "/"; otherwise must be a same-origin path with optional query.
-// Rejects absolute URLs, scheme-prefixed URLs, double-slash prefixes, and URLs with hosts.
+// Rejects absolute URLs, scheme-prefixed URLs, double-slash prefixes, backslashes,
+// and URLs with hosts. Uses escaped path to prevent percent-encoding bypasses.
 func validateReturnTo(raw string) (string, error) {
 	if raw == "" {
 		return "/", nil
 	}
 
-	// Reject double-slash (protocol-relative) or explicit schemes
+	// Reject backslash in raw input (prevents \evil.com browser normalization)
+	if strings.ContainsAny(raw, "\\") {
+		return "", errors.New("invalid return_to: contains backslash")
+	}
+
+	// Reject protocol-relative prefix in raw input
 	if strings.HasPrefix(raw, "//") {
 		return "", errors.New("invalid return_to: protocol-relative URL")
 	}
@@ -38,16 +44,33 @@ func validateReturnTo(raw string) (string, error) {
 		return "", errors.New("invalid return_to: URL with host")
 	}
 
-	// Ensure path starts with / (same-origin path-only)
+	// Validate decoded path to ensure it's safe even if decoded
 	path := u.Path
+	if path == "" {
+		path = "/"
+	}
+
+	// Ensure path starts with / (same-origin path-only)
 	if !strings.HasPrefix(path, "/") {
 		return "", errors.New("invalid return_to: path must start with /")
 	}
 
-	// Reconstruct path with optional query
-	result := path
+	// Reject protocol-relative or backslash patterns in decoded path
+	// (prevents /%2f%2fevil.com from decoding to //evil.com)
+	if len(path) > 1 && (path[1] == '/' || path[1] == '\\') {
+		return "", errors.New("invalid return_to: protocol-relative or invalid path")
+	}
+
+	// Use escaped path for return value to prevent percent-encoding bypasses
+	escapedPath := u.EscapedPath()
+	if escapedPath == "" {
+		escapedPath = "/"
+	}
+
+	// Reconstruct path with optional query using escaped path
+	result := escapedPath
 	if u.RawQuery != "" {
-		result = path + "?" + u.RawQuery
+		result = escapedPath + "?" + u.RawQuery
 	}
 
 	return result, nil
@@ -105,4 +128,16 @@ func (h *Handler) HandleStepUp(w http.ResponseWriter, r *http.Request) {
 // RegisterStepUpRoutes mounts the step-up endpoint on the given router
 func (h *Handler) RegisterStepUpRoutes(r chi.Router) {
 	r.Get("/auth/step-up", h.HandleStepUp)
+}
+
+// stepUpAuthTimeValid validates that an OIDC auth_time is fresh within the window.
+// Used by step-up to enforce that the IdP honored max_age=0 and prompt=login.
+// Returns true if authTime is within the configured window (auth_time <= now).
+// Rejects if authTime is 0/future or older than window.
+func stepUpAuthTimeValid(authTime, now time.Time, window time.Duration) bool {
+	if authTime.IsZero() || authTime.After(now) {
+		return false
+	}
+	age := now.Sub(authTime)
+	return age <= window
 }

@@ -318,7 +318,7 @@ func run(logger *slog.Logger) error {
 	} else {
 		stepUpStore = auth.NewMemoryStepUpStore(sessions)
 	}
-	authHandler = authHandler.WithStepUpStore(stepUpStore)
+	authHandler = authHandler.WithStepUpStore(stepUpStore).WithStepUpMaxAge(cfg.AdminStepUpMaxAge)
 
 	var patHandler *auth.PATHandler
 	if patStore != nil {

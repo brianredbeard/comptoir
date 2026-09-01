@@ -29,6 +29,7 @@ type Handler struct {
 	groupSync     *GroupSyncer
 	postLoginHook PostLoginHook
 	stepUpStore   StepUpStore
+	stepUpMaxAge  time.Duration // freshness window for step-up auth_time; defaults to 5m
 }
 
 // NewHandler creates a new auth handler
@@ -56,6 +57,13 @@ func (h *Handler) WithProvider(provider Provider) *Handler {
 // WithStepUpStore sets the step-up store for step-up authentication
 func (h *Handler) WithStepUpStore(store StepUpStore) *Handler {
 	h.stepUpStore = store
+	return h
+}
+
+// WithStepUpMaxAge sets the freshness window for step-up auth_time validation.
+// Defaults to 5 minutes if unset.
+func (h *Handler) WithStepUpMaxAge(d time.Duration) *Handler {
+	h.stepUpMaxAge = d
 	return h
 }
 
@@ -250,8 +258,8 @@ func (h *Handler) handleStepUpCallback(w http.ResponseWriter, r *http.Request, i
 	}
 
 	// CARRIED RULING: require a fresh auth_time for step-up (fail closed).
-	// Reject unless claims.AuthTime > 0 and auth_time is recent and not
-	// unreasonably in the future (small skew, e.g. <= now+60s).
+	// Reject unless claims.AuthTime > 0, auth_time is within the configured window,
+	// and auth_time is not unreasonably in the future (small skew, e.g. <= now+60s).
 	if claims.AuthTime <= 0 {
 		api.WriteError(w, http.StatusBadRequest, "INVALID_STATE", "missing auth_time in step-up response")
 		return
@@ -261,15 +269,21 @@ func (h *Handler) handleStepUpCallback(w http.ResponseWriter, r *http.Request, i
 	now := time.Now()
 	skew := 60 * time.Second
 
-	// Reject if auth_time is too far in the future
+	// Reject if auth_time is too far in the future (clock skew tolerance)
 	if authTime.After(now.Add(skew)) {
 		api.WriteError(w, http.StatusBadRequest, "INVALID_STATE", "auth_time unreasonably in future")
 		return
 	}
 
-	// Note: We do not enforce a lower bound on freshness here; the store will
-	// validate that the fresh subject matches the expected subject and session.
-	// The admin can configure TTLs to enforce staleness bounds if needed.
+	// Enforce freshness window (default to 5m if unset, never fail open)
+	maxAge := h.stepUpMaxAge
+	if maxAge == 0 {
+		maxAge = 5 * time.Minute
+	}
+	if !stepUpAuthTimeValid(authTime, now, maxAge) {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_STATE", "auth_time not fresh enough for step-up")
+		return
+	}
 
 	// Complete the step-up atomically via the store
 	returnTo, err := h.stepUpStore.Complete(r.Context(), incomingState, claims.Sub, authTime, claims.Acr)
