@@ -66,6 +66,23 @@ func (h *AttachmentHandler) canEditConversation(r *http.Request, convID, userID 
 	return err == nil && allowed
 }
 
+// canViewConversation reports whether the user holds "view" on the conversation.
+// Used to gate read-only attachment listing (TM-024). Fails closed: a nil checker
+// or a checker error is treated as denial.
+func (h *AttachmentHandler) canViewConversation(r *http.Request, convID, userID uuid.UUID) bool {
+	if h.checker == nil {
+		return false
+	}
+	allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
+		ResourceType: "conversation",
+		ResourceID:   convID.String(),
+		Permission:   "view",
+		SubjectType:  "user",
+		SubjectID:    userID.String(),
+	})
+	return err == nil && allowed
+}
+
 // HandleUpload handles POST /conversations/{id}/attachments
 func (h *AttachmentHandler) HandleUpload(w http.ResponseWriter, r *http.Request) {
 	user := auth.UserFromContext(r.Context())
@@ -245,6 +262,11 @@ func (h *AttachmentHandler) HandleList(w http.ResponseWriter, r *http.Request) {
 	convID, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		api.WriteError(w, http.StatusBadRequest, "INVALID_ID", "invalid conversation ID")
+		return
+	}
+
+	if !h.canViewConversation(r, convID, user.ID) {
+		api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "permission denied")
 		return
 	}
 

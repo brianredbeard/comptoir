@@ -137,25 +137,18 @@ var routePolicies = []RoutePolicyEntry{
 	{Method: "PATCH", Pattern: "/api/v1/conversations/{id}/model", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "edit", IDParam: "id", Scopes: []string{"chat:write"}}},
 	{Method: "PUT", Pattern: "/api/v1/conversations/{id}/workspace", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "manage", IDParam: "id", Scopes: []string{"chat:write"}}},
 	{Method: "POST", Pattern: "/api/v1/conversations/{id}/fork", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "view", IDParam: "id", Scopes: []string{"chat:write"}}},
-	{Method: "GET", Pattern: "/api/v1/conversations/{id}/export", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "view", IDParam: "id"}},
+	{Method: "GET", Pattern: "/api/v1/conversations/{id}/export", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "read", IDParam: "id"}},
 	{Method: "GET", Pattern: "/api/v1/conversations/{id}/messages", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "view", IDParam: "id"}},
 	{Method: "POST", Pattern: "/api/v1/conversations/{id}/messages", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "edit", IDParam: "id"}},
 	{Method: "POST", Pattern: "/api/v1/conversations/{id}/messages/insert", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "edit", IDParam: "id"}},
 	{Method: "POST", Pattern: "/api/v1/conversations/{id}/messages/regenerate", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "edit", IDParam: "id"}},
 	{Method: "DELETE", Pattern: "/api/v1/conversations/{id}/messages/{messageId}", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "edit", IDParam: "id"}},
-	{Method: "GET", Pattern: "/api/v1/conversations/{id}/attachments", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "view", IDParam: "id", Scopes: []string{"chat:read"}}},
 	{Method: "POST", Pattern: "/api/v1/conversations/{id}/attachments", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "edit", IDParam: "id", Scopes: []string{"chat:write"}}},
 	{Method: "DELETE", Pattern: "/api/v1/conversations/{id}/attachments/{attachmentId}", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "edit", IDParam: "id", Scopes: []string{"chat:write"}}},
 	{Method: "PATCH", Pattern: "/api/v1/conversations/{id}/attachments/{attachmentId}/mode", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "edit", IDParam: "id", Scopes: []string{"chat:write"}}},
 	{Method: "GET", Pattern: "/api/v1/conversations/{id}/usage", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "view", IDParam: "id"}},
 	{Method: "POST", Pattern: "/api/v1/conversations/{id}/share", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "edit", IDParam: "id"}},
-	{Method: "GET", Pattern: "/api/v1/conversations/{id}/shares", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "view", IDParam: "id"}},
-	// Vote/flag: pre-handler conversation-view check closes the TM-024 gap (these
-	// handlers do NOT check conversation access themselves).
-	{Method: "POST", Pattern: "/api/v1/conversations/{id}/messages/{messageId}/flag", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "view", IDParam: "id"}},
-	{Method: "POST", Pattern: "/api/v1/conversations/{id}/messages/{messageId}/vote", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "view", IDParam: "id"}},
-	{Method: "GET", Pattern: "/api/v1/conversations/{id}/messages/{messageId}/vote", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "view", IDParam: "id"}},
-	{Method: "DELETE", Pattern: "/api/v1/conversations/{id}/messages/{messageId}/vote", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "view", IDParam: "id"}},
+	{Method: "GET", Pattern: "/api/v1/conversations/{id}/shares", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "read", IDParam: "id"}},
 
 	// ---- Permission: workspace (dispatcher checks workspace perm via {id}) ----
 	{Method: "GET", Pattern: "/api/v1/workspaces/{id}", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "workspace", Perm: "view", IDParam: "id"}},
@@ -209,6 +202,19 @@ var routePolicies = []RoutePolicyEntry{
 	// ---- HandlerEnforced (handler enforces a boundary the dispatcher cannot; each has a proving test) ----
 	{Method: "GET", Pattern: "/api/v1/conversations", Policy: routeauthz.Policy{Authz: routeauthz.HandlerEnforced, Scopes: []string{"chat:read"}},
 		Justify: "ReBAC LookupResources-filtered list of the caller's conversations", Test: "TestHandleList_Full"},
+	// Vote/flag + attachment listing kept HandlerEnforced (not Permission) so the
+	// TM-024 conversation-access gate is enforced by the handler as a deliberate,
+	// separately-tested change rather than silently via the dispatcher.
+	{Method: "GET", Pattern: "/api/v1/conversations/{id}/attachments", Policy: routeauthz.Policy{Authz: routeauthz.HandlerEnforced, Scopes: []string{"chat:read"}},
+		Justify: "TM-024: handler checks conversation view before listing attachments", Test: "TestAttachmentHandler_List_ForbiddenWithoutView"},
+	{Method: "POST", Pattern: "/api/v1/conversations/{id}/messages/{messageId}/flag", Policy: routeauthz.Policy{Authz: routeauthz.HandlerEnforced},
+		Justify: "TM-024: handler checks conversation view before flagging a message", Test: "TestHandler_FlagMessage_ForbiddenWithoutConversationView"},
+	{Method: "POST", Pattern: "/api/v1/conversations/{id}/messages/{messageId}/vote", Policy: routeauthz.Policy{Authz: routeauthz.HandlerEnforced},
+		Justify: "TM-024: handler checks conversation view before casting a vote", Test: "TestHandler_CastVote_ForbiddenWithoutConversationView"},
+	{Method: "GET", Pattern: "/api/v1/conversations/{id}/messages/{messageId}/vote", Policy: routeauthz.Policy{Authz: routeauthz.HandlerEnforced},
+		Justify: "TM-024: handler checks conversation view before returning a vote", Test: "TestHandler_GetVote_ForbiddenWithoutConversationView"},
+	{Method: "DELETE", Pattern: "/api/v1/conversations/{id}/messages/{messageId}/vote", Policy: routeauthz.Policy{Authz: routeauthz.HandlerEnforced},
+		Justify: "TM-024: handler checks conversation view before removing a vote", Test: "TestHandler_RemoveVote_ForbiddenWithoutConversationView"},
 	{Method: "GET", Pattern: "/api/v1/workspaces", Policy: routeauthz.Policy{Authz: routeauthz.HandlerEnforced},
 		Justify: "ReBAC LookupResources-filtered list of the caller's workspaces", Test: "TestHandleList"},
 	{Method: "POST", Pattern: "/api/v1/documents", Policy: routeauthz.Policy{Authz: routeauthz.HandlerEnforced},

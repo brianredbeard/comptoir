@@ -132,6 +132,29 @@ func TestAttachmentHandler_List(t *testing.T) {
 	assert.Len(t, atts, 2)
 }
 
+// TM-024: listing attachments requires conversation view; a caller without it is
+// denied and sees no attachment metadata.
+func TestAttachmentHandler_List_ForbiddenWithoutView(t *testing.T) {
+	store := &mockAttachmentStore{atts: make(map[uuid.UUID]*models.Attachment)}
+	handler := NewAttachmentHandler(store, &mockChecker{allowAll: false}, "")
+
+	convID := uuid.New()
+	att := &models.Attachment{ID: uuid.New(), ConversationID: convID, Filename: "secret.txt"}
+	store.atts[att.ID] = att
+	store.pending = []*models.Attachment{att}
+
+	req := httptest.NewRequest("GET", "/api/v1/conversations/"+convID.String()+"/attachments", nil)
+	req = req.WithContext(auth.WithUser(context.Background(), &models.User{ID: uuid.New()}))
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", convID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	w := httptest.NewRecorder()
+	handler.HandleList(w, req)
+
+	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
 func TestAttachmentHandler_Delete(t *testing.T) {
 	tmpDir := t.TempDir()
 	convID := uuid.New()

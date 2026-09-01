@@ -11,10 +11,40 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/redhat/chatplatform/internal/auth"
+	"github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/pkg/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// mockChecker is a minimal rebac.Checker for authorizing (or denying) the
+// conversation-view gate on vote/flag routes (TM-024).
+type mockChecker struct {
+	allow bool
+}
+
+func (m *mockChecker) Check(context.Context, rebac.CheckRequest) (bool, error) {
+	return m.allow, nil
+}
+func (m *mockChecker) CheckBulk(context.Context, []rebac.CheckRequest) ([]bool, error) {
+	return nil, nil
+}
+func (m *mockChecker) LookupResources(context.Context, rebac.LookupRequest) (*rebac.LookupResult, error) {
+	return nil, nil
+}
+func (m *mockChecker) LookupSubjects(context.Context, rebac.LookupRequest) ([]string, error) {
+	return nil, nil
+}
+func (m *mockChecker) WriteRelationships(context.Context, []rebac.RelationshipUpdate) error {
+	return nil
+}
+func (m *mockChecker) ReadRelationships(context.Context, rebac.ReadRelationshipsRequest) ([]rebac.Relationship, error) {
+	return nil, nil
+}
+
+// allowChecker / denyChecker authorize or reject the conversation-view gate.
+func allowChecker() *mockChecker { return &mockChecker{allow: true} }
+func denyChecker() *mockChecker  { return &mockChecker{allow: false} }
 
 type mockVoteStore struct {
 	votes map[string]*models.MessageVote // key: messageID-userID
@@ -51,7 +81,7 @@ func authContext() context.Context {
 
 func TestHandler_CastVote(t *testing.T) {
 	store := &mockVoteStore{}
-	handler := NewHandler(store)
+	handler := NewHandler(store).WithChecker(allowChecker())
 
 	conversationID := uuid.New()
 	messageID := uuid.New()
@@ -77,7 +107,7 @@ func TestHandler_CastVote(t *testing.T) {
 
 func TestHandler_GetVote(t *testing.T) {
 	store := &mockVoteStore{}
-	handler := NewHandler(store)
+	handler := NewHandler(store).WithChecker(allowChecker())
 
 	conversationID := uuid.New()
 	messageID := uuid.New()
@@ -113,7 +143,7 @@ func TestHandler_GetVote(t *testing.T) {
 
 func TestHandler_RemoveVote(t *testing.T) {
 	store := &mockVoteStore{}
-	handler := NewHandler(store)
+	handler := NewHandler(store).WithChecker(allowChecker())
 
 	conversationID := uuid.New()
 	messageID := uuid.New()
@@ -169,7 +199,7 @@ func (m *mockFlagStore) Resolve(ctx context.Context, id uuid.UUID, status string
 
 func TestHandler_FlagMessage(t *testing.T) {
 	flagStore := &mockFlagStore{}
-	handler := NewHandler(nil).WithFlagStore(flagStore)
+	handler := NewHandler(nil).WithFlagStore(flagStore).WithChecker(allowChecker())
 
 	conversationID := uuid.New()
 	messageID := uuid.New()
@@ -246,4 +276,53 @@ func TestHandler_ResolveFlag(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, rr.Code)
 	assert.Equal(t, "dismissed", flagStore.flags[flagID].Status)
+}
+
+// --- TM-024: vote/flag routes deny callers who cannot view the conversation ---
+
+// voteFlagReq builds a request carrying the conversation {id} and {messageId}
+// URL params plus an authenticated user, for the TM-024 gate tests.
+func voteFlagReq(method string, body []byte) *http.Request {
+	convID := uuid.New()
+	msgID := uuid.New()
+	var r *http.Request
+	if body != nil {
+		r = httptest.NewRequest(method, "/conversations/"+convID.String()+"/messages/"+msgID.String()+"/vote", bytes.NewReader(body))
+	} else {
+		r = httptest.NewRequest(method, "/conversations/"+convID.String()+"/messages/"+msgID.String()+"/vote", nil)
+	}
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", convID.String())
+	rctx.URLParams.Add("messageId", msgID.String())
+	return r.WithContext(context.WithValue(authContext(), chi.RouteCtxKey, rctx))
+}
+
+func TestHandler_CastVote_ForbiddenWithoutConversationView(t *testing.T) {
+	handler := NewHandler(&mockVoteStore{}).WithChecker(denyChecker())
+	body, _ := json.Marshal(CastVoteRequest{Vote: "up"})
+	rr := httptest.NewRecorder()
+	handler.HandleCastVote(rr, voteFlagReq(http.MethodPost, body))
+	assert.Equal(t, http.StatusForbidden, rr.Code)
+}
+
+func TestHandler_GetVote_ForbiddenWithoutConversationView(t *testing.T) {
+	handler := NewHandler(&mockVoteStore{}).WithChecker(denyChecker())
+	rr := httptest.NewRecorder()
+	handler.HandleGetVote(rr, voteFlagReq(http.MethodGet, nil))
+	assert.Equal(t, http.StatusForbidden, rr.Code)
+}
+
+func TestHandler_RemoveVote_ForbiddenWithoutConversationView(t *testing.T) {
+	handler := NewHandler(&mockVoteStore{}).WithChecker(denyChecker())
+	rr := httptest.NewRecorder()
+	handler.HandleRemoveVote(rr, voteFlagReq(http.MethodDelete, nil))
+	assert.Equal(t, http.StatusForbidden, rr.Code)
+}
+
+func TestHandler_FlagMessage_ForbiddenWithoutConversationView(t *testing.T) {
+	handler := NewHandler(nil).WithFlagStore(&mockFlagStore{}).WithChecker(denyChecker())
+	body, _ := json.Marshal(FlagMessageRequest{})
+	rr := httptest.NewRecorder()
+	handler.HandleFlagMessage(rr, voteFlagReq(http.MethodPost, body))
+	assert.Equal(t, http.StatusForbidden, rr.Code)
 }

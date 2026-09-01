@@ -52,7 +52,7 @@ func maximalRouterDeps(t *testing.T) RouterDeps {
 		Agent:   agents.NewHandler(nil, nil),
 		Prompt:  prompts.NewHandler(nil).WithChecker(nil),
 		// FlagStore non-nil so moderation admin routes mount.
-		Feedback: feedback.NewHandler(nil).WithFlagStore(feedback.NewFlagStore(nil)),
+		Feedback: feedback.NewHandler(nil).WithFlagStore(feedback.NewFlagStore(nil)).WithChecker(nil),
 		Admin:    admin.NewHandler(nil, nil, nil, nil, nil, admin.NewWizardHandler(nil), nil),
 		Profile:  admin.NewProfileHandler(nil),
 		// Guardrail + gateway-key stores non-nil so those admin routes mount.

@@ -492,7 +492,7 @@ func run(logger *slog.Logger) error {
 
 		voteStore := feedback.NewVoteStore(rt.DB.Pool.Pool)
 		flagStore := feedback.NewFlagStore(rt.DB.Pool.Pool)
-		feedbackHandler = feedback.NewHandler(voteStore).WithFlagStore(flagStore)
+		feedbackHandler = feedback.NewHandler(voteStore).WithFlagStore(flagStore).WithChecker(rt.AuthzChecker)
 	}
 	if capabilities.MCPGovernance && rt.DB.Pool != nil {
 		mcpStore := mcpctrl.NewStore(rt.DB.Pool.Pool)
