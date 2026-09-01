@@ -70,3 +70,6 @@ func (m *MemoryStepUpStore) Complete(ctx context.Context, state, freshSub string
 	// MemorySessionStore.Get returns the live pointer; mutation persists directly.
 	return rec.returnTo, nil
 }
+
+// Compile-time assertion to ensure MemoryStepUpStore satisfies StepUpStore interface.
+var _ StepUpStore = (*MemoryStepUpStore)(nil)
