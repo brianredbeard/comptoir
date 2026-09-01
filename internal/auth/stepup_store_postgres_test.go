@@ -142,11 +142,37 @@ func TestPostgresStepUp_Begin_InsertsState(t *testing.T) {
 
 	mock.ExpectExec("DELETE FROM step_up_states WHERE expires_at").
 		WillReturnResult(pgxmock.NewResult("DELETE", 0))
+	// TM-034: prior states for this session are deleted before insert (cap of 1).
+	mock.ExpectExec("DELETE FROM step_up_states WHERE session_id = \\$1").
+		WithArgs("sid").
+		WillReturnResult(pgxmock.NewResult("DELETE", 0))
 	mock.ExpectExec("INSERT INTO step_up_states").
 		WithArgs("st-1", "sid", "sub-1", "/admin", pgxmock.AnyArg()).
 		WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
 	err = store.Begin(context.Background(), "st-1", "sid", "sub-1", "/admin", ttl)
 	require.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestPostgresStepUp_Begin_ReplacesPriorSessionState(t *testing.T) {
+	// TM-034: a second Begin for the same session issues a per-session DELETE so
+	// only the latest state survives (verified via the DELETE ... WHERE session_id).
+	mock, err := pgxmock.NewPool()
+	require.NoError(t, err)
+	defer mock.Close()
+	store := NewPostgresStepUpStoreWithPool(mock)
+
+	for _, state := range []string{"st-1", "st-2"} {
+		mock.ExpectExec("DELETE FROM step_up_states WHERE expires_at").
+			WillReturnResult(pgxmock.NewResult("DELETE", 0))
+		mock.ExpectExec("DELETE FROM step_up_states WHERE session_id = \\$1").
+			WithArgs("sid").
+			WillReturnResult(pgxmock.NewResult("DELETE", 0))
+		mock.ExpectExec("INSERT INTO step_up_states").
+			WithArgs(state, "sid", "sub-1", "/admin", pgxmock.AnyArg()).
+			WillReturnResult(pgxmock.NewResult("INSERT", 1))
+		require.NoError(t, store.Begin(context.Background(), state, "sid", "sub-1", "/admin", 10*time.Minute))
+	}
 	require.NoError(t, mock.ExpectationsWereMet())
 }

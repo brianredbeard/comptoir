@@ -252,7 +252,8 @@ func TestDispatchIntegration_StepUp(t *testing.T) {
 	}
 
 	t.Run("platform-admin + fresh StepUpSession → not 401/403", func(t *testing.T) {
-		freshSession := &auth.StepUpSession{AuthTime: time.Now()}
+		// TM-033: the gate is StepUpAt (a completed step-up), NOT login AuthTime.
+		freshSession := &auth.StepUpSession{StepUpAt: time.Now()}
 		h := buildDispatchHandler(t, injectActor(admin, adminUser, freshSession), dispatchFakeChecker{allow: true})
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, newReq())
@@ -262,7 +263,7 @@ func TestDispatchIntegration_StepUp(t *testing.T) {
 	})
 
 	t.Run("platform-admin + stale StepUpSession → 401 STEP_UP_REQUIRED", func(t *testing.T) {
-		staleSession := &auth.StepUpSession{AuthTime: time.Now().Add(-10 * time.Minute)}
+		staleSession := &auth.StepUpSession{StepUpAt: time.Now().Add(-10 * time.Minute)}
 		h := buildDispatchHandler(t, injectActor(admin, adminUser, staleSession), dispatchFakeChecker{allow: true})
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, newReq())
@@ -274,6 +275,16 @@ func TestDispatchIntegration_StepUp(t *testing.T) {
 		errObj := respBody["error"].(map[string]any)
 		require.Equal(t, "STEP_UP_REQUIRED", errObj["code"])
 		require.Contains(t, errObj, "step_up_url")
+	})
+
+	t.Run("platform-admin + fresh login only (AuthTime, zero StepUpAt) → 401 (TM-033)", func(t *testing.T) {
+		// An ordinary recent login must NOT satisfy step-up; only a completed
+		// step-up (StepUpAt) does. This is the core TM-033 fix.
+		loginOnly := &auth.StepUpSession{AuthTime: time.Now()}
+		h := buildDispatchHandler(t, injectActor(admin, adminUser, loginOnly), dispatchFakeChecker{allow: true})
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, newReq())
+		require.Equal(t, http.StatusUnauthorized, w.Code)
 	})
 
 	t.Run("session principal + no StepUpSession → 403", func(t *testing.T) {

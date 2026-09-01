@@ -360,3 +360,19 @@ func TestAdminStepUpMaxAge(t *testing.T) {
 		assert.Equal(t, 90*time.Second, cfg.AdminStepUpMaxAge)
 	})
 }
+
+func TestAdminStepUpMinACR(t *testing.T) {
+	t.Run("default empty", func(t *testing.T) {
+		os.Unsetenv("CHATPLATFORM_ADMIN_STEPUP_MIN_ACR")
+		cfg, err := Load()
+		require.NoError(t, err)
+		assert.Equal(t, "", cfg.AdminStepUpMinACR)
+	})
+	t.Run("override", func(t *testing.T) {
+		os.Setenv("CHATPLATFORM_ADMIN_STEPUP_MIN_ACR", "aal2")
+		defer os.Unsetenv("CHATPLATFORM_ADMIN_STEPUP_MIN_ACR")
+		cfg, err := Load()
+		require.NoError(t, err)
+		assert.Equal(t, "aal2", cfg.AdminStepUpMinACR)
+	})
+}

@@ -54,6 +54,7 @@ type Config struct {
 	KnownTools               []string      // tool function names with SpiceDB identity (seeded at bootstrap)
 	BootstrapAdmins          []string      // user UUIDs granted platform:system#bootstrap_admin (CHATPLATFORM_BOOTSTRAP_ADMINS) — TM-004 break-glass
 	AdminStepUpMaxAge        time.Duration // max age for step-up session auth (default 5m)
+	AdminStepUpMinACR        string        // required ACR for admin step-up ("" disables the check); CHATPLATFORM_ADMIN_STEPUP_MIN_ACR
 }
 
 // ProvidersConfig defines runtime provider selections
@@ -202,6 +203,7 @@ func Load() (*Config, error) {
 		KnownTools:               parseCommaSeparated(os.Getenv("CHATPLATFORM_KNOWN_TOOLS")),
 		BootstrapAdmins:          parseCommaSeparated(os.Getenv("CHATPLATFORM_BOOTSTRAP_ADMINS")),
 		AdminStepUpMaxAge:        parseDurationDefault(os.Getenv("CHATPLATFORM_ADMIN_STEPUP_MAX_AGE"), 5*time.Minute),
+		AdminStepUpMinACR:        os.Getenv("CHATPLATFORM_ADMIN_STEPUP_MIN_ACR"),
 	}
 
 	// Validate enforcement modes

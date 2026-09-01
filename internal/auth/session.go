@@ -24,7 +24,8 @@ type SessionData struct {
 	Groups      []string
 	Token       *oauth2.Token
 	CreatedAt   time.Time
-	AuthTime    time.Time // last fresh authentication (from OIDC auth_time) — step-up
+	AuthTime    time.Time // last fresh authentication (from OIDC auth_time) — set on login
+	StepUpAt    time.Time // last completed step-up re-authentication — set ONLY by the step-up callback (TM-033)
 	Acr         string    // authentication context class ref
 }
 
@@ -102,6 +103,25 @@ func (s *MemorySessionStore) UpdateAuthFreshness(id string, authTime time.Time, 
 	}
 
 	sess.AuthTime = authTime
+	sess.Acr = acr
+	return true
+}
+
+// UpdateStepUpFreshness atomically records a completed step-up on the session by
+// setting StepUpAt and Acr. It deliberately does NOT touch AuthTime: step-up
+// efficacy (TM-033) requires a marker distinct from ordinary login recency, so
+// only the step-up callback path may set StepUpAt. Returns false if the session
+// is not found; true if the update succeeded.
+func (s *MemorySessionStore) UpdateStepUpFreshness(id string, stepUpAt time.Time, acr string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	sess, ok := s.sessions[id]
+	if !ok {
+		return false
+	}
+
+	sess.StepUpAt = stepUpAt
 	sess.Acr = acr
 	return true
 }

@@ -38,6 +38,7 @@ type Config struct {
 	AuthErrorWrappers map[string]func(http.Handler) http.Handler
 	Logger            *slog.Logger  // nil → slog.Default()
 	StepUpMaxAge      time.Duration // max age for step-up session auth
+	StepUpMinACR      string        // required ACR for step-up ("" disables the check)
 }
 
 type dispatcher struct {
@@ -120,7 +121,7 @@ func (d *dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// Note: Step-up routes are non-GET mutations, so this default return_to is a placeholder;
 			// the SPA client should supply its own return_to if a different post-auth redirect is desired.
 			su := "/api/v1/auth/step-up?return_to=" + url.QueryEscape(r2.URL.Path)
-			if den := RequireStepUp(r2.Context(), principal, d.cfg.StepUpMaxAge, su); den != nil {
+			if den := RequireStepUp(r2.Context(), principal, d.cfg.StepUpMaxAge, d.cfg.StepUpMinACR, su); den != nil {
 				d.render(w2, policy.ErrorStyle, den)
 				return
 			}

@@ -27,7 +27,9 @@ func TestMemoryStepUp_HappyPath(t *testing.T) {
 	assert.Equal(t, "/admin", rt)
 	s, ok := sessions.Get(context.Background(), sid)
 	require.True(t, ok)
-	assert.True(t, s.AuthTime.Equal(fresh))
+	// TM-033: Complete records StepUpAt, NOT AuthTime.
+	assert.True(t, s.StepUpAt.Equal(fresh))
+	assert.True(t, s.AuthTime.Equal(time.Unix(1, 0)), "AuthTime must be left untouched by step-up")
 	assert.Equal(t, "1", s.Acr)
 }
 
@@ -47,7 +49,8 @@ func TestMemoryStepUp_DifferentUserDenied(t *testing.T) {
 	_, err := store.Complete(context.Background(), "st-1", "attacker-sub", time.Now(), "1")
 	require.Error(t, err, "fresh sub != expected sub must be denied")
 	after, _ := sessions.Get(context.Background(), sid)
-	assert.True(t, before.AuthTime.Equal(after.AuthTime), "session freshness must be unchanged")
+	assert.True(t, before.StepUpAt.Equal(after.StepUpAt), "session step-up freshness must be unchanged")
+	assert.True(t, after.StepUpAt.IsZero(), "no step-up may be recorded on a denied Complete")
 }
 
 func TestMemoryStepUp_Expired(t *testing.T) {
@@ -57,8 +60,9 @@ func TestMemoryStepUp_Expired(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestMemoryStepUp_UpdateAuthFreshness(t *testing.T) {
-	// Verify that Complete uses UpdateAuthFreshness for concurrency-safe updates
+func TestMemoryStepUp_UpdateStepUpFreshness(t *testing.T) {
+	// Verify that Complete records StepUpAt (the distinct step-up marker, TM-033)
+	// via the concurrency-safe UpdateStepUpFreshness path — and leaves AuthTime alone.
 	store, sessions, sid := newMemStepUp(t)
 	require.NoError(t, store.Begin(context.Background(), "st-1", sid, "sub-1", "/admin", time.Minute))
 
@@ -66,6 +70,7 @@ func TestMemoryStepUp_UpdateAuthFreshness(t *testing.T) {
 	s, ok := sessions.Get(context.Background(), sid)
 	require.True(t, ok)
 	require.True(t, s.AuthTime.Equal(originalTime), "session should start with original AuthTime")
+	require.True(t, s.StepUpAt.IsZero(), "session should start with no step-up recorded")
 
 	// Complete the step-up
 	freshTime := time.Now()
@@ -73,11 +78,29 @@ func TestMemoryStepUp_UpdateAuthFreshness(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "/admin", rt)
 
-	// Verify AuthTime was updated atomically via UpdateAuthFreshness
+	// Verify StepUpAt was updated atomically; AuthTime remains untouched.
 	s, ok = sessions.Get(context.Background(), sid)
 	require.True(t, ok)
-	assert.True(t, s.AuthTime.Equal(freshTime), "AuthTime should be updated to fresh time")
+	assert.True(t, s.StepUpAt.Equal(freshTime), "StepUpAt should be updated to fresh time")
+	assert.True(t, s.AuthTime.Equal(originalTime), "AuthTime must NOT be changed by step-up")
 	assert.Equal(t, "password", s.Acr)
+}
+
+func TestMemoryStepUp_Begin_ReplacesPriorSessionState(t *testing.T) {
+	// TM-034: a second Begin for the same session replaces the first, so only the
+	// latest state is valid (the first can no longer be completed).
+	store, _, sid := newMemStepUp(t)
+	require.NoError(t, store.Begin(context.Background(), "st-1", sid, "sub-1", "/admin", time.Minute))
+	require.NoError(t, store.Begin(context.Background(), "st-2", sid, "sub-1", "/admin", time.Minute))
+
+	// The superseded state must be gone.
+	_, err := store.Complete(context.Background(), "st-1", "sub-1", time.Now(), "1")
+	require.ErrorIs(t, err, ErrStepUpInvalid, "first state must be replaced by the second Begin")
+
+	// The latest state still works.
+	rt, err := store.Complete(context.Background(), "st-2", "sub-1", time.Now(), "1")
+	require.NoError(t, err)
+	assert.Equal(t, "/admin", rt)
 }
 
 func TestMemoryStepUp_FailedCompleteLeavesStateUnconsumed(t *testing.T) {
@@ -127,9 +150,10 @@ func TestMemoryStepUp_Concurrency_SingleUseAtomicity(t *testing.T) {
 	// Exactly one goroutine should have succeeded
 	require.Equal(t, int32(1), successCount.Load(), "exactly one Complete must succeed")
 
-	// Verify the session was refreshed with the freshTime
+	// Verify the session step-up was recorded exactly once with the freshTime
 	sess, ok := sessions.Get(context.Background(), sid)
 	require.True(t, ok)
-	require.True(t, sess.AuthTime.Equal(freshTime), "session should be refreshed exactly once")
+	require.True(t, sess.StepUpAt.Equal(freshTime), "session step-up should be recorded exactly once")
+	require.True(t, sess.AuthTime.Equal(time.Unix(1, 0)), "AuthTime must be left untouched")
 	require.Equal(t, acr, sess.Acr)
 }

@@ -40,6 +40,14 @@ func (p *PostgresStepUpStore) Begin(ctx context.Context, state, sessionID, expec
 		return fmt.Errorf("reap expired states: %w", err)
 	}
 
+	// TM-034: bound outstanding states to one per session. Delete any existing
+	// state for this session before inserting so a burst of Begin calls cannot
+	// accumulate rows; only the latest state is valid.
+	_, err = p.pool.Exec(ctx, "DELETE FROM step_up_states WHERE session_id = $1", sessionID)
+	if err != nil {
+		return fmt.Errorf("delete prior session states: %w", err)
+	}
+
 	// Insert the new state.
 	expiresAt := time.Now().Add(ttl)
 	_, err = p.pool.Exec(ctx,
@@ -98,8 +106,10 @@ func (p *PostgresStepUpStore) Complete(ctx context.Context, state, freshSub stri
 		return "", ErrStepUpInvalid
 	}
 
-	// Update freshness: set AuthTime and Acr.
-	sess.AuthTime = authTime
+	// Record the completed step-up: set StepUpAt and Acr, NOT AuthTime. TM-033
+	// requires a step-up marker distinct from ordinary login recency, so only this
+	// callback path may set StepUpAt.
+	sess.StepUpAt = authTime
 	sess.Acr = acr
 
 	// Marshal back to JSON.

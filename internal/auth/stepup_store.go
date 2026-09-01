@@ -15,7 +15,7 @@ var ErrStepUpInvalid = errors.New("invalid or expired step-up state")
 // Required to fail closed if the session store cannot update freshness.
 type memorySessionRefresher interface {
 	Get(ctx context.Context, id string) (*SessionData, bool)
-	UpdateAuthFreshness(id string, authTime time.Time, acr string) bool
+	UpdateStepUpFreshness(id string, stepUpAt time.Time, acr string) bool
 }
 
 type StepUpStore interface {
@@ -52,6 +52,14 @@ func (m *MemoryStepUpStore) Begin(_ context.Context, state, sessionID, expectedS
 			delete(m.records, k)
 		}
 	}
+	// TM-034: bound outstanding states to one per session. Delete any existing
+	// state for this session before inserting so a burst of Begin calls cannot
+	// accumulate rows; only the latest state is valid.
+	for k, v := range m.records {
+		if v.sessionID == sessionID {
+			delete(m.records, k)
+		}
+	}
 	m.records[state] = memStepUpRecord{sessionID: sessionID, expectedSub: expectedSub, returnTo: returnTo, expiresAt: now.Add(ttl)}
 	return nil
 }
@@ -72,7 +80,7 @@ func (m *MemoryStepUpStore) Complete(ctx context.Context, state, freshSub string
 		return "", ErrStepUpInvalid
 	}
 
-	// Verify session and identity (session store lock is acquired inside Get/UpdateAuthFreshness)
+	// Verify session and identity (session store lock is acquired inside Get/UpdateStepUpFreshness)
 	// Lock ordering: step-up lock (held now) → session store lock (acquired inside these calls)
 	// is safe; session store never takes the step-up lock.
 	sess, ok := m.sessions.Get(ctx, rec.sessionID)
@@ -80,8 +88,9 @@ func (m *MemoryStepUpStore) Complete(ctx context.Context, state, freshSub string
 		return "", ErrStepUpInvalid
 	}
 
-	// Atomically update session freshness via the session store's lock (fail closed)
-	if !m.sessions.UpdateAuthFreshness(rec.sessionID, authTime, acr) {
+	// Atomically record the completed step-up (StepUpAt, NOT AuthTime) via the
+	// session store's lock (fail closed). TM-033: only this path sets StepUpAt.
+	if !m.sessions.UpdateStepUpFreshness(rec.sessionID, authTime, acr) {
 		return "", ErrStepUpInvalid
 	}
 

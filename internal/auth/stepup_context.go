@@ -13,6 +13,7 @@ type StepUpSession struct {
 	UserSub  string
 	Acr      string
 	AuthTime time.Time
+	StepUpAt time.Time // last completed step-up re-authentication (TM-033 gate)
 }
 
 type stepUpCtxKey struct{}

@@ -50,6 +50,7 @@ func Middleware(sessions SessionStoreInterface, users UserStoreInterface, authPr
 						UserSub:  session.UserSub,
 						Acr:      session.Acr,
 						AuthTime: session.AuthTime,
+						StepUpAt: session.StepUpAt,
 					})
 					next.ServeHTTP(w, r.WithContext(ctx))
 					return

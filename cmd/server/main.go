@@ -630,6 +630,7 @@ func run(logger *slog.Logger) error {
 		},
 		Logger:       logger,
 		StepUpMaxAge: cfg.AdminStepUpMaxAge,
+		StepUpMinACR: cfg.AdminStepUpMinACR,
 	})
 
 	// Apply the infrastructure middleware AROUND the dispatcher (infra →
