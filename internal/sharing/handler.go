@@ -180,7 +180,7 @@ func (h *Handler) HandleListShares(w http.ResponseWriter, r *http.Request) {
 	allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
 		ResourceType: "conversation",
 		ResourceID:   conversationID.String(),
-		Permission:   "read",
+		Permission:   "view",
 		SubjectType:  "user",
 		SubjectID:    user.ID.String(),
 	})
@@ -374,7 +374,7 @@ func (h *Handler) HandleExport(w http.ResponseWriter, r *http.Request) {
 	allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
 		ResourceType: "conversation",
 		ResourceID:   conversationID.String(),
-		Permission:   "read",
+		Permission:   "view",
 		SubjectType:  "user",
 		SubjectID:    user.ID.String(),
 	})

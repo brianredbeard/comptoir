@@ -124,6 +124,87 @@ func TestDispatchIntegration_PermissionDenied404(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
 
+// capturingChecker records every Check request so a test can assert the exact
+// (ResourceType, Permission) the dispatcher issues for a route.
+type capturingChecker struct {
+	allow    bool
+	requests []rebac.CheckRequest
+}
+
+func (c *capturingChecker) Check(_ context.Context, req rebac.CheckRequest) (bool, error) {
+	c.requests = append(c.requests, req)
+	return c.allow, nil
+}
+func (c *capturingChecker) CheckBulk(context.Context, []rebac.CheckRequest) ([]bool, error) {
+	return nil, nil
+}
+func (c *capturingChecker) LookupResources(context.Context, rebac.LookupRequest) (*rebac.LookupResult, error) {
+	return nil, nil
+}
+func (c *capturingChecker) LookupSubjects(context.Context, rebac.LookupRequest) ([]string, error) {
+	return nil, nil
+}
+func (c *capturingChecker) WriteRelationships(context.Context, []rebac.RelationshipUpdate) error {
+	return nil
+}
+func (c *capturingChecker) ReadRelationships(context.Context, rebac.ReadRelationshipsRequest) ([]rebac.Relationship, error) {
+	return nil, nil
+}
+
+// TM-014 regression: /api/v1/shared/{token} serves "authenticated"-visibility
+// links, so it MUST require a principal — an anonymous request is 401, never a
+// bypass to the conversation.
+func TestDispatchIntegration_SharedTokenRequiresAuth(t *testing.T) {
+	h := buildDispatchHandler(t, injectActor(nil, nil), dispatchFakeChecker{allow: true})
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/shared/some-token", nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
+// The conversation schema defines only manage/edit/view (no "read"); assert the
+// dispatcher issues the exact, schema-valid permission for conversation
+// Permission routes so a bogus perm (which SpiceDB rejects → spurious 404) can't
+// regress in.
+func TestDispatchIntegration_ConversationPermissionNames(t *testing.T) {
+	validConvPerms := map[string]bool{"view": true, "edit": true, "manage": true}
+	uid := uuid.New()
+	principal := &auth.PrincipalContext{PrincipalType: auth.PrincipalUser, UserID: &uid, AuthMethod: auth.AuthMethodSession}
+
+	cases := []struct {
+		method, path, wantPerm string
+	}{
+		{http.MethodGet, "/api/v1/conversations/" + uuid.New().String() + "/export", "view"},
+		{http.MethodGet, "/api/v1/conversations/" + uuid.New().String() + "/shares", "view"},
+		{http.MethodGet, "/api/v1/conversations/" + uuid.New().String(), "view"},
+		{http.MethodDelete, "/api/v1/conversations/" + uuid.New().String(), "manage"},
+	}
+	for _, tc := range cases {
+		r := chi.NewRouter()
+		r.Use(middleware.Recoverer)
+		buildRouter(r, maximalRouterDeps(t))
+		checker := &capturingChecker{allow: false} // deny so no nil-store handler runs
+		h := routeauthz.New(routeauthz.Config{
+			Mux: r, Matcher: r, Registry: buildRegistry(),
+			AuthMiddleware: injectActor(principal, nil), Checker: checker,
+		})
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(tc.method, tc.path, nil))
+
+		var convReq *rebac.CheckRequest
+		for i := range checker.requests {
+			if checker.requests[i].ResourceType == "conversation" {
+				convReq = &checker.requests[i]
+				break
+			}
+		}
+		if assert.NotNilf(t, convReq, "%s %s: expected a conversation Check", tc.method, tc.path) {
+			assert.Equalf(t, tc.wantPerm, convReq.Permission, "%s %s: wrong permission", tc.method, tc.path)
+			assert.Truef(t, validConvPerms[convReq.Permission], "%s %s: permission %q not in schema", tc.method, tc.path, convReq.Permission)
+		}
+	}
+}
+
 func TestDispatchIntegration_UnregisteredToggle(t *testing.T) {
 	newHandler := func(enforce bool) http.Handler {
 		m := chi.NewRouter()

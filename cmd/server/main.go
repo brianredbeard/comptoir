@@ -222,21 +222,27 @@ func run(logger *slog.Logger) error {
 	// Build router
 	r := chi.NewRouter()
 
-	// Middleware chain
-	r.Use(middleware.RequestID)
-	// Trusted-proxy-aware client IP: only honors X-Forwarded-For/X-Real-IP when
-	// the direct peer is an allowlisted proxy, otherwise uses RemoteAddr. With no
-	// allowlist configured it never trusts these headers (fail closed). TM-012.
-	r.Use(trustedRealIP(trustedProxies))
-	r.Use(middleware.Logger)
-	r.Use(middleware.Recoverer)
-	r.Use(securityHeaders(cfg.CSP, nonDev))
+	// Infrastructure middleware chain. It is applied AROUND the authorization
+	// dispatcher below (spec topology: infra → dispatcher → routed mux), NOT on
+	// the routed mux itself, so that dispatcher-emitted denials (401/403/404)
+	// still receive request IDs, client-IP resolution, access logs, panic
+	// recovery, security headers, rate limiting, telemetry, and CORS. Order is
+	// outermost-first (index 0 runs first).
+	infra := []func(http.Handler) http.Handler{
+		middleware.RequestID,
+		// Trusted-proxy-aware client IP: only honors X-Forwarded-For/X-Real-IP when
+		// the direct peer is an allowlisted proxy, otherwise uses RemoteAddr. With no
+		// allowlist configured it never trusts these headers (fail closed). TM-012.
+		trustedRealIP(trustedProxies),
+		middleware.Logger,
+		middleware.Recoverer,
+		securityHeaders(cfg.CSP, nonDev),
+	}
 	// Per-IP rate limiting (after RealIP so the client IP is accurate).
 	if cfg.RateLimitRPS > 0 {
-		r.Use(newIPRateLimiter(cfg.RateLimitRPS, cfg.RateLimitBurst).middleware)
+		infra = append(infra, newIPRateLimiter(cfg.RateLimitRPS, cfg.RateLimitBurst).middleware)
 	}
-	r.Use(appOtel.HTTPMiddleware)
-	r.Use(cors.Handler(cors.Options{
+	infra = append(infra, appOtel.HTTPMiddleware, cors.Handler(cors.Options{
 		AllowedOrigins:   []string{"http://localhost:3000", "http://127.0.0.1:3000"},
 		AllowedMethods:   []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
 		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-Request-ID", "X-Chargeback-Tags"},
@@ -583,12 +589,6 @@ func run(logger *slog.Logger) error {
 	// CHATPLATFORM_AUTHZ_UNREGISTERED_ROUTE gates ONLY the missing-policy case:
 	// "deny" rejects an unregistered route, "log" (default) logs and allows it for
 	// one release so a mis-registration doesn't take down a route before 2b-4.
-	//
-	// Known ordering nuance for this phase: infra middleware (request-ID, security
-	// headers, CORS) lives on r, which the dispatcher wraps — so dispatcher-emitted
-	// denials do not traverse that middleware yet. Acceptable in log mode (no
-	// registered-policy denials for currently-correct routes); a later step moves
-	// infra outside the dispatcher per the spec's infra → dispatcher → mux.
 	reg := buildRegistry()
 	unregMode := os.Getenv("CHATPLATFORM_AUTHZ_UNREGISTERED_ROUTE") // "deny" | "log" (default log)
 	serverHandler := routeauthz.New(routeauthz.Config{
@@ -608,10 +608,19 @@ func run(logger *slog.Logger) error {
 		Logger: logger,
 	})
 
+	// Apply the infrastructure middleware AROUND the dispatcher (infra →
+	// dispatcher → routed mux) so denials also get request IDs, security headers,
+	// CORS, rate limiting, telemetry, access logs, and panic recovery. Applied in
+	// reverse so infra[0] is the outermost wrapper (runs first).
+	var rootHandler http.Handler = serverHandler
+	for i := len(infra) - 1; i >= 0; i-- {
+		rootHandler = infra[i](rootHandler)
+	}
+
 	// Start server
 	srv := &http.Server{
 		Addr:    cfg.ListenAddr,
-		Handler: serverHandler,
+		Handler: rootHandler,
 		// ReadHeaderTimeout bounds slow-header (Slowloris) attacks; IdleTimeout
 		// caps idle keep-alive connections. ReadTimeout/WriteTimeout are left
 		// unset so large uploads and long-lived SSE streams are not truncated.

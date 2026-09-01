@@ -328,9 +328,9 @@ func TestHandleList_FiltersByPermissionAndRedacts(t *testing.T) {
 }
 
 func TestHandleCreate_GlobalScope(t *testing.T) {
-	t.Run("admin user can create global server", func(t *testing.T) {
+	t.Run("platform admin (ReBAC administer) can create global server", func(t *testing.T) {
 		store := &mockMCPStore{}
-		checker := &mockChecker{checkResult: true}
+		checker := &mockChecker{checkResult: true} // platform:system#administer allowed
 		h := NewHandler(store, checker)
 
 		def := models.MCPServerDefinition{
@@ -352,9 +352,9 @@ func TestHandleCreate_GlobalScope(t *testing.T) {
 		assert.False(t, store.createWithWorkspaceCalled, "CreateWithWorkspace should not be called for global scope")
 	})
 
-	t.Run("non-admin user cannot create global server", func(t *testing.T) {
+	t.Run("non-platform-admin (ReBAC denies administer) cannot create global server", func(t *testing.T) {
 		store := &mockMCPStore{}
-		checker := &mockChecker{checkResult: true}
+		checker := &mockChecker{checkResult: false} // platform:system#administer denied
 		h := NewHandler(store, checker)
 
 		def := models.MCPServerDefinition{
@@ -365,7 +365,7 @@ func TestHandleCreate_GlobalScope(t *testing.T) {
 		body, _ := json.Marshal(def)
 
 		req := httptest.NewRequest("POST", "/mcp/servers", bytes.NewReader(body))
-		req = req.WithContext(userCtx()) // Non-admin user
+		req = req.WithContext(userCtx()) // has a principal, but not a platform admin
 
 		w := httptest.NewRecorder()
 
@@ -462,19 +462,19 @@ func TestHandleCreate(t *testing.T) {
 
 	t.Run("non-admin without workspace_id returns 403", func(t *testing.T) {
 		store := &mockMCPStore{}
-		checker := &mockChecker{checkResult: true}
+		checker := &mockChecker{checkResult: false} // platform:system#administer denied
 		h := NewHandler(store, checker)
 
 		def := models.MCPServerDefinition{Name: "Test"}
 		body, _ := json.Marshal(def)
 
 		req := httptest.NewRequest("POST", "/mcp/servers", bytes.NewReader(body))
-		req = req.WithContext(userCtx()) // Non-admin user, no workspace_id
+		req = req.WithContext(userCtx()) // has a principal, but not a platform admin; no workspace_id
 		w := httptest.NewRecorder()
 
 		h.HandleCreate(w, req)
 
-		assert.Equal(t, http.StatusForbidden, w.Code, "non-admin trying to create global server should be forbidden")
+		assert.Equal(t, http.StatusForbidden, w.Code, "non-platform-admin trying to create global server should be forbidden")
 	})
 
 	t.Run("invalid workspace_id returns 400", func(t *testing.T) {

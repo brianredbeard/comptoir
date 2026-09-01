@@ -92,7 +92,6 @@ var routePolicies = []RoutePolicyEntry{
 	{Method: "GET", Pattern: "/api/v1/auth/callback", Policy: routeauthz.Policy{Authz: routeauthz.Public}},
 	{Method: "GET", Pattern: "/api/v1/auth/logout", Policy: routeauthz.Policy{Authz: routeauthz.Public}},
 	{Method: "POST", Pattern: "/api/v1/auth/logout", Policy: routeauthz.Policy{Authz: routeauthz.Public}},
-	{Method: "GET", Pattern: "/api/v1/shared/{token}", Policy: routeauthz.Policy{Authz: routeauthz.Public}},
 	{Method: "GET", Pattern: "/public/conversations/{token}", Policy: routeauthz.Policy{Authz: routeauthz.Public}},
 	{Method: "GET", Pattern: "/.well-known/agent-card.json", Policy: routeauthz.Policy{Authz: routeauthz.Public}},
 
@@ -115,6 +114,8 @@ var routePolicies = []RoutePolicyEntry{
 		Justify: "creates a conversation owned by the caller; no pre-existing resource"},
 	{Method: "POST", Pattern: "/api/v1/workspaces", Policy: routeauthz.Policy{Authz: routeauthz.Authenticated},
 		Justify: "creates a workspace owned by the caller; no pre-existing resource"},
+	{Method: "GET", Pattern: "/api/v1/shared/{token}", Policy: routeauthz.Policy{Authz: routeauthz.Authenticated},
+		Justify: "authenticated share view: serves links whose visibility is 'authenticated' (any logged-in user) or 'public'; MUST require a principal (public-only links use /public/conversations/{token})"},
 	{Method: "GET", Pattern: "/api/v1/directory/blueprints/", Policy: routeauthz.Policy{Authz: routeauthz.Authenticated},
 		Justify: "published-blueprint directory; excludes private blueprints, identical for every principal"},
 	{Method: "GET", Pattern: "/api/v1/directory/blueprints/{id}", Policy: routeauthz.Policy{Authz: routeauthz.Authenticated},
@@ -137,7 +138,7 @@ var routePolicies = []RoutePolicyEntry{
 	{Method: "PATCH", Pattern: "/api/v1/conversations/{id}/model", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "edit", IDParam: "id", Scopes: []string{"chat:write"}}},
 	{Method: "PUT", Pattern: "/api/v1/conversations/{id}/workspace", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "manage", IDParam: "id", Scopes: []string{"chat:write"}}},
 	{Method: "POST", Pattern: "/api/v1/conversations/{id}/fork", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "view", IDParam: "id", Scopes: []string{"chat:write"}}},
-	{Method: "GET", Pattern: "/api/v1/conversations/{id}/export", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "read", IDParam: "id"}},
+	{Method: "GET", Pattern: "/api/v1/conversations/{id}/export", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "view", IDParam: "id"}},
 	{Method: "GET", Pattern: "/api/v1/conversations/{id}/messages", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "view", IDParam: "id"}},
 	{Method: "POST", Pattern: "/api/v1/conversations/{id}/messages", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "edit", IDParam: "id"}},
 	{Method: "POST", Pattern: "/api/v1/conversations/{id}/messages/insert", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "edit", IDParam: "id"}},
@@ -148,7 +149,7 @@ var routePolicies = []RoutePolicyEntry{
 	{Method: "PATCH", Pattern: "/api/v1/conversations/{id}/attachments/{attachmentId}/mode", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "edit", IDParam: "id", Scopes: []string{"chat:write"}}},
 	{Method: "GET", Pattern: "/api/v1/conversations/{id}/usage", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "view", IDParam: "id"}},
 	{Method: "POST", Pattern: "/api/v1/conversations/{id}/share", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "edit", IDParam: "id"}},
-	{Method: "GET", Pattern: "/api/v1/conversations/{id}/shares", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "read", IDParam: "id"}},
+	{Method: "GET", Pattern: "/api/v1/conversations/{id}/shares", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "view", IDParam: "id"}},
 
 	// ---- Permission: workspace (dispatcher checks workspace perm via {id}) ----
 	{Method: "GET", Pattern: "/api/v1/workspaces/{id}", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "workspace", Perm: "view", IDParam: "id"}},

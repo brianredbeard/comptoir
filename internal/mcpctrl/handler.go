@@ -178,23 +178,11 @@ func (h *Handler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	} else {
-		// Global creation (admin-only)
-		user := auth.UserFromContext(r.Context())
-		if user == nil {
-			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "only admins can create global MCP servers")
-			return
-		}
-
-		// Check if user has admin group
-		hasAdminGroup := false
-		for _, group := range user.Groups {
-			if group == "platform-admins" || group == "admins" {
-				hasAdminGroup = true
-				break
-			}
-		}
-		if !hasAdminGroup {
-			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "only admins can create global MCP servers")
+		// Global creation is platform-admin-only, authorized via ReBAC
+		// (platform:system#administer) — the authoritative platform-admin gate
+		// (TM-004). Legacy group-claim checks are no longer trusted here.
+		if err := authz.RequirePlatformAdmin(r.Context(), h.checker); err != nil {
+			api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "only platform admins can create global MCP servers")
 			return
 		}
 
