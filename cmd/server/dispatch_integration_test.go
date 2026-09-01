@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -14,6 +16,7 @@ import (
 	"github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/pkg/models"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // dispatchFakeChecker allows or denies every ReBAC check uniformly.
@@ -41,8 +44,9 @@ func (c dispatchFakeChecker) ReadRelationships(context.Context, rebac.ReadRelati
 // injectActor returns an AuthMiddleware that seeds the request context with the
 // given principal (for the dispatcher) and user (for the AdminOnly gate that
 // still runs inside handlers until Task 4). A nil principal simulates an
-// unauthenticated request.
-func injectActor(principal *auth.PrincipalContext, user *models.User) func(http.Handler) http.Handler {
+// unauthenticated request. When stepUpSession is non-nil, it is injected into
+// the context for step-up checks.
+func injectActor(principal *auth.PrincipalContext, user *models.User, stepUpSession *auth.StepUpSession) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ctx := r.Context()
@@ -51,6 +55,9 @@ func injectActor(principal *auth.PrincipalContext, user *models.User) func(http.
 			}
 			if user != nil {
 				ctx = auth.WithUser(ctx, user)
+			}
+			if stepUpSession != nil {
+				ctx = auth.WithStepUpSession(ctx, stepUpSession)
 			}
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
@@ -70,6 +77,7 @@ func buildDispatchHandler(t *testing.T, authMW func(http.Handler) http.Handler, 
 		Registry:       buildRegistry(),
 		AuthMiddleware: authMW,
 		Checker:        checker,
+		StepUpMaxAge:   5 * time.Minute,
 	})
 }
 
@@ -87,7 +95,7 @@ func TestDispatchIntegration_PlatformAdmin(t *testing.T) {
 	}
 
 	t.Run("admin principal + allowing checker reaches the handler", func(t *testing.T) {
-		h := buildDispatchHandler(t, injectActor(admin, adminUser), dispatchFakeChecker{allow: true})
+		h := buildDispatchHandler(t, injectActor(admin, adminUser, nil), dispatchFakeChecker{allow: true})
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, newReq())
 		// The dispatcher (PlatformAdmin) and the surviving AdminOnly both pass; the
@@ -97,14 +105,14 @@ func TestDispatchIntegration_PlatformAdmin(t *testing.T) {
 	})
 
 	t.Run("non-admin principal + denying checker is 403", func(t *testing.T) {
-		h := buildDispatchHandler(t, injectActor(nonAdmin, plainUser), dispatchFakeChecker{allow: false})
+		h := buildDispatchHandler(t, injectActor(nonAdmin, plainUser, nil), dispatchFakeChecker{allow: false})
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, newReq())
 		assert.Equal(t, http.StatusForbidden, w.Code)
 	})
 
 	t.Run("unauthenticated is 401", func(t *testing.T) {
-		h := buildDispatchHandler(t, injectActor(nil, nil), dispatchFakeChecker{allow: false})
+		h := buildDispatchHandler(t, injectActor(nil, nil, nil), dispatchFakeChecker{allow: false})
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, newReq())
 		assert.Equal(t, http.StatusUnauthorized, w.Code)
@@ -114,7 +122,7 @@ func TestDispatchIntegration_PlatformAdmin(t *testing.T) {
 func TestDispatchIntegration_PermissionDenied404(t *testing.T) {
 	uid := uuid.New()
 	user := &auth.PrincipalContext{PrincipalType: auth.PrincipalUser, UserID: &uid, AuthMethod: auth.AuthMethodSession}
-	h := buildDispatchHandler(t, injectActor(user, &models.User{ID: uid}), dispatchFakeChecker{allow: false})
+	h := buildDispatchHandler(t, injectActor(user, &models.User{ID: uid}, nil), dispatchFakeChecker{allow: false})
 
 	// DELETE /conversations/{id} is Permission(conversation, manage); a denied
 	// checker yields 404-on-deny, enforced pre-handler by the dispatcher.
@@ -155,7 +163,7 @@ func (c *capturingChecker) ReadRelationships(context.Context, rebac.ReadRelation
 // links, so it MUST require a principal — an anonymous request is 401, never a
 // bypass to the conversation.
 func TestDispatchIntegration_SharedTokenRequiresAuth(t *testing.T) {
-	h := buildDispatchHandler(t, injectActor(nil, nil), dispatchFakeChecker{allow: true})
+	h := buildDispatchHandler(t, injectActor(nil, nil, nil), dispatchFakeChecker{allow: true})
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/shared/some-token", nil)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
@@ -186,7 +194,7 @@ func TestDispatchIntegration_ConversationPermissionNames(t *testing.T) {
 		checker := &capturingChecker{allow: false} // deny so no nil-store handler runs
 		h := routeauthz.New(routeauthz.Config{
 			Mux: r, Matcher: r, Registry: buildRegistry(),
-			AuthMiddleware: injectActor(principal, nil), Checker: checker,
+			AuthMiddleware: injectActor(principal, nil, nil), Checker: checker,
 		})
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest(tc.method, tc.path, nil))
@@ -213,7 +221,7 @@ func TestDispatchIntegration_UnregisteredToggle(t *testing.T) {
 			Mux:                 m,
 			Matcher:             m,
 			Registry:            routeauthz.NewRegistry(), // no policy for /orphan
-			AuthMiddleware:      injectActor(nil, nil),
+			AuthMiddleware:      injectActor(nil, nil, nil),
 			Checker:             dispatchFakeChecker{allow: true},
 			EnforceUnregistered: enforce,
 		})
@@ -229,5 +237,59 @@ func TestDispatchIntegration_UnregisteredToggle(t *testing.T) {
 		w := httptest.NewRecorder()
 		newHandler(true).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/orphan", nil))
 		assert.Equal(t, http.StatusForbidden, w.Code)
+	})
+}
+
+func TestDispatchIntegration_StepUp(t *testing.T) {
+	adminUID := uuid.New()
+	admin := &auth.PrincipalContext{PrincipalType: auth.PrincipalUser, UserID: &adminUID, AuthMethod: auth.AuthMethodSession}
+	adminUser := &models.User{ID: adminUID, Groups: []string{"platform-admins"}}
+
+	patPrincipal := &auth.PrincipalContext{PrincipalType: auth.PrincipalUser, AuthMethod: auth.AuthMethodPAT}
+
+	newReq := func() *http.Request {
+		return httptest.NewRequest(http.MethodPost, "/api/v1/admin/providers", nil)
+	}
+
+	t.Run("platform-admin + fresh StepUpSession → not 401/403", func(t *testing.T) {
+		freshSession := &auth.StepUpSession{AuthTime: time.Now()}
+		h := buildDispatchHandler(t, injectActor(admin, adminUser, freshSession), dispatchFakeChecker{allow: true})
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, newReq())
+		// Should reach the handler (nil-store panic → 500), not be blocked by step-up
+		assert.NotEqual(t, http.StatusUnauthorized, w.Code)
+		assert.NotEqual(t, http.StatusForbidden, w.Code)
+	})
+
+	t.Run("platform-admin + stale StepUpSession → 401 STEP_UP_REQUIRED", func(t *testing.T) {
+		staleSession := &auth.StepUpSession{AuthTime: time.Now().Add(-10 * time.Minute)}
+		h := buildDispatchHandler(t, injectActor(admin, adminUser, staleSession), dispatchFakeChecker{allow: true})
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, newReq())
+		require.Equal(t, http.StatusUnauthorized, w.Code)
+		// Check response contains step_up_url
+		var respBody map[string]any
+		require.NoError(t, json.NewDecoder(w.Body).Decode(&respBody))
+		require.Contains(t, respBody, "error")
+		errObj := respBody["error"].(map[string]any)
+		require.Equal(t, "STEP_UP_REQUIRED", errObj["code"])
+		require.Contains(t, errObj, "step_up_url")
+	})
+
+	t.Run("session principal + no StepUpSession → 403", func(t *testing.T) {
+		sessionPrincipal := &auth.PrincipalContext{PrincipalType: auth.PrincipalUser, UserID: &adminUID, AuthMethod: auth.AuthMethodSession}
+		h := buildDispatchHandler(t, injectActor(sessionPrincipal, adminUser, nil), dispatchFakeChecker{allow: true})
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, newReq())
+		assert.Equal(t, http.StatusForbidden, w.Code)
+	})
+
+	t.Run("PAT principal (even with allow) → 403 STEP_UP_UNSUPPORTED", func(t *testing.T) {
+		h := buildDispatchHandler(t, injectActor(patPrincipal, nil, nil), dispatchFakeChecker{allow: true})
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, newReq())
+		require.Equal(t, http.StatusForbidden, w.Code)
+		// For PAT step-up denial without Detail, it goes through the default renderer (api.WriteError)
+		// which doesn't expose error codes in a parseable way, so just verify the status
 	})
 }

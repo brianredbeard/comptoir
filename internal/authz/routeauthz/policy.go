@@ -32,6 +32,7 @@ type Denial struct {
 	Status int
 	Code   string
 	Msg    string
+	Detail map[string]string // optional structured fields (e.g. step_up_url)
 }
 
 // RouteKey identifies a route in the registry.

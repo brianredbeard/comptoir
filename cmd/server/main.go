@@ -605,7 +605,8 @@ func run(logger *slog.Logger) error {
 		AuthErrorWrappers: map[string]func(http.Handler) http.Handler{
 			"openai": openaicompat.OpenAIErrorRewriterMiddleware,
 		},
-		Logger: logger,
+		Logger:       logger,
+		StepUpMaxAge: cfg.AdminStepUpMaxAge,
 	})
 
 	// Apply the infrastructure middleware AROUND the dispatcher (infra →

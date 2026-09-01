@@ -4,6 +4,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -341,5 +342,21 @@ func TestBootstrapAdmins(t *testing.T) {
 		cfg, err := Load()
 		require.NoError(t, err)
 		assert.Empty(t, cfg.BootstrapAdmins)
+	})
+}
+
+func TestAdminStepUpMaxAge(t *testing.T) {
+	t.Run("default 5m", func(t *testing.T) {
+		os.Unsetenv("CHATPLATFORM_ADMIN_STEPUP_MAX_AGE")
+		cfg, err := Load()
+		require.NoError(t, err)
+		assert.Equal(t, 5*time.Minute, cfg.AdminStepUpMaxAge)
+	})
+	t.Run("override", func(t *testing.T) {
+		os.Setenv("CHATPLATFORM_ADMIN_STEPUP_MAX_AGE", "90s")
+		defer os.Unsetenv("CHATPLATFORM_ADMIN_STEPUP_MAX_AGE")
+		cfg, err := Load()
+		require.NoError(t, err)
+		assert.Equal(t, 90*time.Second, cfg.AdminStepUpMaxAge)
 	})
 }

@@ -6,6 +6,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Config holds all application configuration
@@ -42,16 +43,17 @@ type Config struct {
 	RAG                      RAGConfig
 	Upload                   UploadConfig
 	ListenAddr               string
-	CSP                      string   // Content-Security-Policy header value ("" disables). Override via CHATPLATFORM_CSP.
-	RateLimitRPS             int      // per-IP requests/sec (<=0 disables). Default 20.
-	RateLimitBurst           int      // per-IP burst. Default 40.
-	MCPAllowedHosts          []string // hostnames allowed to bypass SSRF check for MCP proxying
-	ProviderAllowedHosts     []string // provider endpoint hostnames exempt from the SSRF private/loopback block (TM-022)
-	TrustedProxies           []string // CIDRs/IPs whose X-Forwarded-For/X-Real-IP is trusted (TM-012)
-	WorkspaceEnforcementMode string   // log, warn, or enforce (default: log)
-	ToolEnforcementMode      string   // log, warn, or enforce (default: log)
-	KnownTools               []string // tool function names with SpiceDB identity (seeded at bootstrap)
-	BootstrapAdmins          []string // user UUIDs granted platform:system#bootstrap_admin (CHATPLATFORM_BOOTSTRAP_ADMINS) — TM-004 break-glass
+	CSP                      string        // Content-Security-Policy header value ("" disables). Override via CHATPLATFORM_CSP.
+	RateLimitRPS             int           // per-IP requests/sec (<=0 disables). Default 20.
+	RateLimitBurst           int           // per-IP burst. Default 40.
+	MCPAllowedHosts          []string      // hostnames allowed to bypass SSRF check for MCP proxying
+	ProviderAllowedHosts     []string      // provider endpoint hostnames exempt from the SSRF private/loopback block (TM-022)
+	TrustedProxies           []string      // CIDRs/IPs whose X-Forwarded-For/X-Real-IP is trusted (TM-012)
+	WorkspaceEnforcementMode string        // log, warn, or enforce (default: log)
+	ToolEnforcementMode      string        // log, warn, or enforce (default: log)
+	KnownTools               []string      // tool function names with SpiceDB identity (seeded at bootstrap)
+	BootstrapAdmins          []string      // user UUIDs granted platform:system#bootstrap_admin (CHATPLATFORM_BOOTSTRAP_ADMINS) — TM-004 break-glass
+	AdminStepUpMaxAge        time.Duration // max age for step-up session auth (default 5m)
 }
 
 // ProvidersConfig defines runtime provider selections
@@ -199,6 +201,7 @@ func Load() (*Config, error) {
 		ToolEnforcementMode:      getEnvOrDefault("CHATPLATFORM_TOOL_ENFORCEMENT", "enforce"),
 		KnownTools:               parseCommaSeparated(os.Getenv("CHATPLATFORM_KNOWN_TOOLS")),
 		BootstrapAdmins:          parseCommaSeparated(os.Getenv("CHATPLATFORM_BOOTSTRAP_ADMINS")),
+		AdminStepUpMaxAge:        parseDurationDefault(os.Getenv("CHATPLATFORM_ADMIN_STEPUP_MAX_AGE"), 5*time.Minute),
 	}
 
 	// Validate enforcement modes
@@ -348,4 +351,15 @@ func validateEnforcementMode(mode, name string) error {
 	default:
 		return fmt.Errorf("invalid %s enforcement mode %q: must be log, warn, or enforce", name, mode)
 	}
+}
+
+// parseDurationDefault parses a duration string, returning defaultValue if empty or invalid.
+func parseDurationDefault(s string, defaultValue time.Duration) time.Duration {
+	if s == "" {
+		return defaultValue
+	}
+	if d, err := time.ParseDuration(s); err == nil {
+		return d
+	}
+	return defaultValue
 }

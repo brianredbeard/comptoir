@@ -1,8 +1,11 @@
 package routeauthz
 
 import (
+	"encoding/json"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/redhat/chatplatform/internal/auth"
@@ -33,7 +36,8 @@ type Config struct {
 	// route's error surface. Required for /openai/v1, whose ErrorStyle="openai" must
 	// keep the OpenAI error shape even for auth failures (TM-027 / spec round-5 #1).
 	AuthErrorWrappers map[string]func(http.Handler) http.Handler
-	Logger            *slog.Logger // nil → slog.Default()
+	Logger            *slog.Logger  // nil → slog.Default()
+	StepUpMaxAge      time.Duration // max age for step-up session auth
 }
 
 type dispatcher struct {
@@ -55,6 +59,16 @@ func New(cfg Config) http.Handler {
 }
 
 func (d *dispatcher) render(w http.ResponseWriter, style string, den *Denial) {
+	if len(den.Detail) > 0 && style == "" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(den.Status)
+		payload := map[string]any{"error": map[string]any{"code": den.Code, "message": den.Msg}}
+		for k, v := range den.Detail {
+			payload["error"].(map[string]any)[k] = v
+		}
+		_ = json.NewEncoder(w).Encode(payload)
+		return
+	}
 	r := d.cfg.Renderers[style]
 	if r == nil {
 		r = d.cfg.Renderers[""]
@@ -100,6 +114,14 @@ func (d *dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if den := Evaluate(r2.Context(), policy, principal, mc.URLParam, d.cfg.Checker); den != nil {
 			d.render(w2, policy.ErrorStyle, den)
 			return
+		}
+		if policy.StepUp {
+			// Build a same-origin step-up URL that returns to the attempted path.
+			su := "/api/v1/auth/step-up?return_to=" + url.QueryEscape(r2.URL.Path)
+			if den := RequireStepUp(r2.Context(), principal, d.cfg.StepUpMaxAge, su); den != nil {
+				d.render(w2, policy.ErrorStyle, den)
+				return
+			}
 		}
 		// Allow: r2 carries the principal but no chi RouteCtxKey, so the mux
 		// builds its own routing context (no double-population).
