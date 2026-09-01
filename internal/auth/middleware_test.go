@@ -567,3 +567,102 @@ func TestMiddleware_ServiceAccountNonUUIDSubjectRejects(t *testing.T) {
 	errorDetail := resp["error"].(map[string]interface{})
 	assert.Equal(t, "INVALID_SA_IDENTITY", errorDetail["code"], "should return INVALID_SA_IDENTITY error code")
 }
+
+func TestMiddlewareChain_SessionPath_StepUpSession(t *testing.T) {
+	authTime := time.Unix(1000, 0)
+	acr := "1"
+
+	sessions := NewSessionStore()
+	sessionData := &SessionData{
+		UserSub:     "auth0|user123",
+		Email:       "user@example.com",
+		DisplayName: "Test User",
+		Groups:      []string{"engineering"},
+		AuthTime:    authTime,
+		Acr:         acr,
+	}
+	createdSessionID, err := sessions.Create(context.Background(), sessionData)
+	require.NoError(t, err)
+
+	user := &models.User{
+		ID:          uuid.New(),
+		Subject:     "auth0|user123",
+		Email:       "user@example.com",
+		DisplayName: "Test User",
+		Groups:      []string{"engineering"},
+	}
+
+	users := &mockUserStore{
+		users: map[uuid.UUID]*models.User{user.ID: user},
+		subs:  map[string]*models.User{"auth0|user123": user},
+	}
+
+	mw := Middleware(sessions, users, nil, nil, nil)
+
+	var capturedStepUp *StepUpSession
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capturedStepUp = StepUpSessionFromContext(r.Context())
+		w.WriteHeader(http.StatusOK)
+	})
+
+	wrapped := mw(handler)
+	req := httptest.NewRequest("GET", "/test", nil)
+	req.AddCookie(&http.Cookie{
+		Name:  "chatplatform_session",
+		Value: createdSessionID,
+	})
+	w := httptest.NewRecorder()
+
+	wrapped.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	require.NotNil(t, capturedStepUp, "StepUpSessionFromContext should not be nil for session auth")
+	assert.Equal(t, createdSessionID, capturedStepUp.ID)
+	assert.Equal(t, "auth0|user123", capturedStepUp.UserSub)
+	assert.Equal(t, acr, capturedStepUp.Acr)
+	assert.Equal(t, int64(1000), capturedStepUp.AuthTime.Unix())
+}
+
+func TestMiddlewareChain_PATPath_NoStepUpSession(t *testing.T) {
+	userID := uuid.New()
+	user := &models.User{
+		ID:      userID,
+		Subject: "auth0|user123",
+		Email:   "user@example.com",
+	}
+
+	users := &mockUserStore{
+		users: map[uuid.UUID]*models.User{userID: user},
+	}
+
+	patToken := "cpat_abc123def456"
+	pats := &mockPATValidator{
+		tokens: map[string]struct {
+			userID uuid.UUID
+			scopes []string
+		}{
+			patToken: {userID: userID, scopes: []string{"chat:read"}},
+		},
+	}
+
+	sessions := NewSessionStore()
+	mw := Middleware(sessions, users, nil, pats, nil)
+
+	var capturedStepUp *StepUpSession
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capturedStepUp = StepUpSessionFromContext(r.Context())
+		w.WriteHeader(http.StatusOK)
+	})
+
+	wrapped := mw(handler)
+	req := httptest.NewRequest("GET", "/test", nil)
+	req.Header.Set("Authorization", "Bearer "+patToken)
+	w := httptest.NewRecorder()
+
+	wrapped.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Nil(t, capturedStepUp, "StepUpSessionFromContext should be nil for PAT auth")
+}

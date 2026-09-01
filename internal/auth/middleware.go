@@ -45,6 +45,12 @@ func Middleware(sessions SessionStoreInterface, users UserStoreInterface, authPr
 
 					ctx := WithPrincipal(r.Context(), principal)
 					ctx = WithUser(ctx, user)
+					ctx = WithStepUpSession(ctx, &StepUpSession{
+						ID:       sessionID,
+						UserSub:  session.UserSub,
+						Acr:      session.Acr,
+						AuthTime: session.AuthTime,
+					})
 					next.ServeHTTP(w, r.WithContext(ctx))
 					return
 				}
