@@ -316,7 +316,12 @@ func run(logger *slog.Logger) error {
 	if rt.DB.Pool != nil {
 		stepUpStore = auth.NewPostgresStepUpStore(rt.DB.Pool.Pool)
 	} else {
-		stepUpStore = auth.NewMemoryStepUpStore(sessions)
+		// Memory mode requires *MemorySessionStore for freshness updates (fail closed)
+		ms, ok := sessions.(*auth.MemorySessionStore)
+		if !ok {
+			return fmt.Errorf("step-up: memory mode requires *MemorySessionStore (got %T)", sessions)
+		}
+		stepUpStore = auth.NewMemoryStepUpStore(ms)
 	}
 	authHandler = authHandler.WithStepUpStore(stepUpStore).WithStepUpMaxAge(cfg.AdminStepUpMaxAge)
 

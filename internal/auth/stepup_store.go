@@ -11,6 +11,13 @@ import (
 // consumed, or the fresh identity does not match. Fails closed.
 var ErrStepUpInvalid = errors.New("invalid or expired step-up state")
 
+// memorySessionRefresher is a narrow interface for session freshness updates.
+// Required to fail closed if the session store cannot update freshness.
+type memorySessionRefresher interface {
+	Get(ctx context.Context, id string) (*SessionData, bool)
+	UpdateAuthFreshness(id string, authTime time.Time, acr string) bool
+}
+
 type StepUpStore interface {
 	// Begin persists a single-use state bound to sessionID + expectedSub with a TTL.
 	Begin(ctx context.Context, state, sessionID, expectedSub, returnTo string, ttl time.Duration) error
@@ -28,10 +35,10 @@ type memStepUpRecord struct {
 type MemoryStepUpStore struct {
 	mu       sync.Mutex
 	records  map[string]memStepUpRecord
-	sessions SessionStoreInterface
+	sessions memorySessionRefresher
 }
 
-func NewMemoryStepUpStore(sessions SessionStoreInterface) *MemoryStepUpStore {
+func NewMemoryStepUpStore(sessions memorySessionRefresher) *MemoryStepUpStore {
 	return &MemoryStepUpStore{records: map[string]memStepUpRecord{}, sessions: sessions}
 }
 
@@ -53,11 +60,11 @@ func (m *MemoryStepUpStore) Complete(ctx context.Context, state, freshSub string
 	m.mu.Lock()
 	rec, ok := m.records[state]
 	if !ok || rec.expiresAt.Before(time.Now()) {
-		delete(m.records, state)
+		// Not found or expired: don't delete, leave for opportunistic reap in Begin
 		m.mu.Unlock()
 		return "", ErrStepUpInvalid
 	}
-	delete(m.records, state) // single-use consume
+	// Check expectedSub match before consuming
 	if rec.expectedSub != freshSub {
 		m.mu.Unlock()
 		return "", ErrStepUpInvalid
@@ -70,13 +77,16 @@ func (m *MemoryStepUpStore) Complete(ctx context.Context, state, freshSub string
 		return "", ErrStepUpInvalid
 	}
 
-	// Atomically update session freshness via the session store's lock
-	ms, ok := m.sessions.(*MemorySessionStore)
-	if ok {
-		if !ms.UpdateAuthFreshness(rec.sessionID, authTime, acr) {
-			return "", ErrStepUpInvalid
-		}
+	// Atomically update session freshness via the session store's lock (fail closed)
+	if !m.sessions.UpdateAuthFreshness(rec.sessionID, authTime, acr) {
+		return "", ErrStepUpInvalid
 	}
+
+	// Only on full success: delete the consumed state (single-use)
+	m.mu.Lock()
+	delete(m.records, state)
+	m.mu.Unlock()
+
 	return rec.returnTo, nil
 }
 

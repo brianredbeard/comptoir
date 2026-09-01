@@ -77,3 +77,18 @@ func TestMemoryStepUp_UpdateAuthFreshness(t *testing.T) {
 	assert.True(t, s.AuthTime.Equal(freshTime), "AuthTime should be updated to fresh time")
 	assert.Equal(t, "password", s.Acr)
 }
+
+func TestMemoryStepUp_FailedCompleteLeavesStateUnconsumed(t *testing.T) {
+	// Prove that a failed Complete (e.g., session mismatch) leaves the state unconsumed
+	store, _, sid := newMemStepUp(t)
+	require.NoError(t, store.Begin(context.Background(), "st-1", sid, "sub-1", "/admin", time.Minute))
+
+	// Try to complete with wrong user sub (session still exists but check fails)
+	_, err := store.Complete(context.Background(), "st-1", "wrong-sub", time.Now(), "1")
+	require.Error(t, err, "Complete must fail when user sub mismatch")
+
+	// The same state should still be consumable (proof it was not deleted on the first failed attempt)
+	rt, err := store.Complete(context.Background(), "st-1", "sub-1", time.Now(), "1")
+	require.NoError(t, err, "Complete must succeed with correct user sub after previous failure")
+	assert.Equal(t, "/admin", rt)
+}

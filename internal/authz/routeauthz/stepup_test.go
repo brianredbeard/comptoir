@@ -48,4 +48,16 @@ func TestRequireStepUp(t *testing.T) {
 		require.NotNil(t, d)
 		assert.Equal(t, 403, d.Status)
 	})
+	t.Run("future AuthTime beyond skew (10m) -> 401 STEP_UP_REQUIRED", func(t *testing.T) {
+		ctx := auth.WithStepUpSession(context.Background(), &auth.StepUpSession{AuthTime: time.Now().Add(10 * time.Minute)})
+		d := RequireStepUp(ctx, sessionPrincipal(), maxAge, url)
+		require.NotNil(t, d)
+		assert.Equal(t, 401, d.Status)
+		assert.Equal(t, "STEP_UP_REQUIRED", d.Code)
+	})
+	t.Run("future AuthTime within skew (30s) -> allowed", func(t *testing.T) {
+		ctx := auth.WithStepUpSession(context.Background(), &auth.StepUpSession{AuthTime: time.Now().Add(30 * time.Second)})
+		d := RequireStepUp(ctx, sessionPrincipal(), maxAge, url)
+		assert.Nil(t, d)
+	})
 }

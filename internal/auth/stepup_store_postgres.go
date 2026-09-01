@@ -62,10 +62,10 @@ func (p *PostgresStepUpStore) Complete(ctx context.Context, state, freshSub stri
 	}
 	defer tx.Rollback(ctx)
 
-	// DELETE ... RETURNING to atomically consume the state.
+	// DELETE ... RETURNING to atomically consume the state (expired rows left for opportunistic reap).
 	var sessionID, expectedSub, returnTo string
 	err = tx.QueryRow(ctx,
-		"DELETE FROM step_up_states WHERE state = $1 RETURNING session_id, expected_sub, return_to",
+		"DELETE FROM step_up_states WHERE state = $1 AND expires_at > now() RETURNING session_id, expected_sub, return_to",
 		state).Scan(&sessionID, &expectedSub, &returnTo)
 	if err != nil {
 		// No row found or expired.

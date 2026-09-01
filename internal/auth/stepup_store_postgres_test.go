@@ -114,6 +114,24 @@ func TestPostgresStepUp_Complete_UserSubMismatchRollsBack(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
+func TestPostgresStepUp_Complete_ExpiredRollsBack(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	require.NoError(t, err)
+	defer mock.Close()
+	store := NewPostgresStepUpStoreWithPool(mock)
+
+	mock.ExpectBegin()
+	// DELETE with expiry predicate returns no rows (expired state)
+	mock.ExpectQuery("DELETE FROM step_up_states").
+		WithArgs("st-expired").
+		WillReturnRows(pgxmock.NewRows([]string{"session_id", "expected_sub", "return_to"}))
+	mock.ExpectRollback()
+
+	_, err = store.Complete(context.Background(), "st-expired", "sub-1", time.Now(), "1")
+	require.ErrorIs(t, err, ErrStepUpInvalid)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
 func TestPostgresStepUp_Begin_InsertsState(t *testing.T) {
 	mock, err := pgxmock.NewPool()
 	require.NoError(t, err)
