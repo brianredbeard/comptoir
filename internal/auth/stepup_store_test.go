@@ -2,6 +2,8 @@ package auth
 
 import (
 	"context"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -91,4 +93,43 @@ func TestMemoryStepUp_FailedCompleteLeavesStateUnconsumed(t *testing.T) {
 	rt, err := store.Complete(context.Background(), "st-1", "sub-1", time.Now(), "1")
 	require.NoError(t, err, "Complete must succeed with correct user sub after previous failure")
 	assert.Equal(t, "/admin", rt)
+}
+
+func TestMemoryStepUp_Concurrency_SingleUseAtomicity(t *testing.T) {
+	// Test that Complete is atomic under concurrent calls with the same valid state.
+	// Exactly ONE goroutine should succeed (return nil), and the rest should fail.
+	// The session should be refreshed exactly once.
+	store, sessions, sid := newMemStepUp(t)
+	require.NoError(t, store.Begin(context.Background(), "st-concurrent", sid, "sub-1", "/admin", time.Minute))
+
+	const numGoroutines = 10
+	var successCount atomic.Int32
+	var wg sync.WaitGroup
+	wg.Add(numGoroutines)
+
+	freshTime := time.Now()
+	acr := "password"
+
+	for i := 0; i < numGoroutines; i++ {
+		go func() {
+			defer wg.Done()
+			_, err := store.Complete(context.Background(), "st-concurrent", "sub-1", freshTime, acr)
+			if err == nil {
+				successCount.Add(1)
+			} else {
+				require.ErrorIs(t, err, ErrStepUpInvalid, "failed Complete must return ErrStepUpInvalid")
+			}
+		}()
+	}
+
+	wg.Wait()
+
+	// Exactly one goroutine should have succeeded
+	require.Equal(t, int32(1), successCount.Load(), "exactly one Complete must succeed")
+
+	// Verify the session was refreshed with the freshTime
+	sess, ok := sessions.Get(context.Background(), sid)
+	require.True(t, ok)
+	require.True(t, sess.AuthTime.Equal(freshTime), "session should be refreshed exactly once")
+	require.Equal(t, acr, sess.Acr)
 }

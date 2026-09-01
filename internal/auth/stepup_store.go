@@ -58,20 +58,23 @@ func (m *MemoryStepUpStore) Begin(_ context.Context, state, sessionID, expectedS
 
 func (m *MemoryStepUpStore) Complete(ctx context.Context, state, freshSub string, authTime time.Time, acr string) (string, error) {
 	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	// Read and validate record (holding step-up lock throughout)
 	rec, ok := m.records[state]
 	if !ok || rec.expiresAt.Before(time.Now()) {
 		// Not found or expired: don't delete, leave for opportunistic reap in Begin
-		m.mu.Unlock()
 		return "", ErrStepUpInvalid
 	}
+
 	// Check expectedSub match before consuming
 	if rec.expectedSub != freshSub {
-		m.mu.Unlock()
 		return "", ErrStepUpInvalid
 	}
-	m.mu.Unlock()
 
-	// Verify session and identity without holding the step-up lock
+	// Verify session and identity (session store lock is acquired inside Get/UpdateAuthFreshness)
+	// Lock ordering: step-up lock (held now) → session store lock (acquired inside these calls)
+	// is safe; session store never takes the step-up lock.
 	sess, ok := m.sessions.Get(ctx, rec.sessionID)
 	if !ok || sess.UserSub != freshSub {
 		return "", ErrStepUpInvalid
@@ -83,9 +86,8 @@ func (m *MemoryStepUpStore) Complete(ctx context.Context, state, freshSub string
 	}
 
 	// Only on full success: delete the consumed state (single-use)
-	m.mu.Lock()
+	// Still holding the step-up lock, so this is atomic with validation above.
 	delete(m.records, state)
-	m.mu.Unlock()
 
 	return rec.returnTo, nil
 }

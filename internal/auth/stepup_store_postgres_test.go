@@ -21,7 +21,7 @@ func TestPostgresStepUp_Complete_Success(t *testing.T) {
 	authTime := time.Now()
 
 	mock.ExpectBegin()
-	mock.ExpectQuery("DELETE FROM step_up_states").
+	mock.ExpectQuery("DELETE FROM step_up_states WHERE state = \\$1 AND expires_at > now\\(\\)").
 		WithArgs("st-1").
 		WillReturnRows(pgxmock.NewRows([]string{"session_id", "expected_sub", "return_to"}).AddRow("sid", "sub-1", "/admin"))
 	mock.ExpectQuery("SELECT data FROM sessions").
@@ -45,7 +45,7 @@ func TestPostgresStepUp_Complete_SubMismatchRollsBack(t *testing.T) {
 	store := NewPostgresStepUpStoreWithPool(mock)
 
 	mock.ExpectBegin()
-	mock.ExpectQuery("DELETE FROM step_up_states").
+	mock.ExpectQuery("DELETE FROM step_up_states WHERE state = \\$1 AND expires_at > now\\(\\)").
 		WithArgs("st-1").
 		WillReturnRows(pgxmock.NewRows([]string{"session_id", "expected_sub", "return_to"}).AddRow("sid", "sub-1", "/"))
 	mock.ExpectRollback()
@@ -62,7 +62,7 @@ func TestPostgresStepUp_Complete_NoRowRollsBack(t *testing.T) {
 	store := NewPostgresStepUpStoreWithPool(mock)
 
 	mock.ExpectBegin()
-	mock.ExpectQuery("DELETE FROM step_up_states").
+	mock.ExpectQuery("DELETE FROM step_up_states WHERE state = \\$1 AND expires_at > now\\(\\)").
 		WithArgs("st-1").
 		WillReturnRows(pgxmock.NewRows([]string{"session_id", "expected_sub", "return_to"}))
 	mock.ExpectRollback()
@@ -79,7 +79,7 @@ func TestPostgresStepUp_Complete_SessionNotFoundRollsBack(t *testing.T) {
 	store := NewPostgresStepUpStoreWithPool(mock)
 
 	mock.ExpectBegin()
-	mock.ExpectQuery("DELETE FROM step_up_states").
+	mock.ExpectQuery("DELETE FROM step_up_states WHERE state = \\$1 AND expires_at > now\\(\\)").
 		WithArgs("st-1").
 		WillReturnRows(pgxmock.NewRows([]string{"session_id", "expected_sub", "return_to"}).AddRow("sid", "sub-1", "/"))
 	mock.ExpectQuery("SELECT data FROM sessions").
@@ -101,7 +101,7 @@ func TestPostgresStepUp_Complete_UserSubMismatchRollsBack(t *testing.T) {
 	sessionJSON, _ := json.Marshal(&SessionData{UserSub: "sub-2"})
 
 	mock.ExpectBegin()
-	mock.ExpectQuery("DELETE FROM step_up_states").
+	mock.ExpectQuery("DELETE FROM step_up_states WHERE state = \\$1 AND expires_at > now\\(\\)").
 		WithArgs("st-1").
 		WillReturnRows(pgxmock.NewRows([]string{"session_id", "expected_sub", "return_to"}).AddRow("sid", "sub-1", "/"))
 	mock.ExpectQuery("SELECT data FROM sessions").
@@ -122,7 +122,7 @@ func TestPostgresStepUp_Complete_ExpiredRollsBack(t *testing.T) {
 
 	mock.ExpectBegin()
 	// DELETE with expiry predicate returns no rows (expired state)
-	mock.ExpectQuery("DELETE FROM step_up_states").
+	mock.ExpectQuery("DELETE FROM step_up_states WHERE state = \\$1 AND expires_at > now\\(\\)").
 		WithArgs("st-expired").
 		WillReturnRows(pgxmock.NewRows([]string{"session_id", "expected_sub", "return_to"}))
 	mock.ExpectRollback()
