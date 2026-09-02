@@ -265,11 +265,12 @@ TM-018 is a **storage-encryption design with two blocking prerequisites**, not a
 - **Backfill predicate not executable (`IsEnvelope` is Go, not SQL):** resolved — application-driven `FOR UPDATE SKIP LOCKED` batch loop with per-column SQL-recognizable predicates (BYTEA `substring … <> 'CPE1'`; JSONB `NOT (data ? 'kid')`) (§8.1).
 - **File backfill "seal in place":** resolved — crash-safe atomic rewrite (temp-in-same-dir → fsync file → rename → fsync dir → preserve mode/owner), with `CPE1`-sniff + leftover-temp detection for resume (§8.1).
 
-### Remaining for the human owner
-1. **RAG chunk text (§4/§6/§9):** accept the scope-the-claim + TDE residual (recommended), or fund sidecar app-layer encryption (key into the sidecar, FTS loss, re-ingest)?
-2. **Embeddings (§6):** confirm plaintext-with-TDE is acceptable given embeddings leak approximate semantics.
-3. **Per-tenant keys?** Single master + HKDF per-purpose now (foundation §3.3) vs per-workspace keys (blast-radius isolation + crypto-shred delete, a key-hierarchy project). If per-tenant is required, it changes AAD/keyring and must be designed before the content backfill (§8).
-4. **Attachment files (§5.3):** confirm in-place `uploadDir` envelope encryption vs moving to an encrypting object store.
-5. **Dual-read window length** before legacy-plaintext branches and backfill scaffolding are removed.
-6. **Content column storage form (§8.1):** confirm migrating `messages.content` / `message_attachments.extracted_content` from `TEXT` to `BYTEA` to carry the binary `CPE1` envelope (recommended — clean sniff predicate), vs keeping `TEXT` with a base64-encoded envelope. This decision must be made with task 3/4 (it changes the migration and the backfill predicate).
-7. **`prompt_templates.content` / `saved_queries.content` (§5.5 note):** out of scope for TM-018 message/attachment text — confirm whether their confidentiality at rest is in scope for a separate follow-up.
+### Remaining for the human owner — RESOLVED (owner decision 2026-09-02)
+All decisions settled; this section is now the authoritative spec for implementation.
+1. **RAG chunk text (§4/§6/§9):** **DECIDED — accept TDE + encrypted backups as the documented residual for now.** No sidecar app-layer encryption in this phase. Document the residual explicitly.
+2. **Embeddings (§6):** **DECIDED — plaintext under TDE; document the semantic (approximate-meaning) leakage** as an accepted residual.
+3. **Per-tenant keys?** **DECIDED — NO.** Single master + HKDF per-purpose separation (foundation §3.3) for this phase. Per-workspace keys / crypto-shred are a separate future key-hierarchy project.
+4. **Attachment files (§5.3):** **DECIDED — retain the current filesystem; encrypt files in place with crash-safe atomic rewrites** (§8.1). No object-store move.
+5. **Dual-read window length:** **DECIDED — one release after verified backfill, then remove the plaintext fallback.**
+6. **Content column storage form (§8.1):** **DECIDED — migrate `messages.content` AND `message_attachments.extracted_content` from `TEXT` to `BYTEA`** to carry the binary `CPE1` envelope (clean SQL sniff predicate `substring(col for 4) <> 'CPE1'`). Not base64-in-TEXT.
+7. **`prompt_templates.content` / `saved_queries.content`:** **DECIDED — tracked SEPARATELY** (out of TM-018 scope); do not expand TM-018 to cover them.
