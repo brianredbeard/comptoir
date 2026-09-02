@@ -29,6 +29,12 @@ jobs:
       - name: Unit tests + coverage gate
         run: make test-coverage-check
 
+      - name: Vulnerability check (govulncheck)
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.3 ./...
+
+      - name: Generate SBOM (CycloneDX format)
+        run: go run github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.8.0 -json -output sbom.json .
+
       - name: Upload coverage report
         if: always()
         # Non-fatal: self-hosted Forgejo/Gitea runners may lack the artifacts
@@ -41,4 +47,14 @@ jobs:
           path: |
             coverage.out
             coverage.html
+          if-no-files-found: ignore
+
+      - name: Upload SBOM artifact
+        if: always()
+        # Non-fatal: self-hosted runners may lack artifacts backend
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: sbom.json
           if-no-files-found: ignore
