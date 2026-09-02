@@ -460,7 +460,7 @@ func run(logger *slog.Logger) error {
 		}
 		// Reconcile platform-admin ReBAC tuples (group-derived + break-glass) so
 		// admin authority has an authoritative ReBAC source (TM-004).
-		if err := authz.EnsurePlatformAdmins(ctx, rt.AuthzChecker, rt.DB.Pool.Pool, cfg.BootstrapAdmins); err != nil {
+		if err := authz.EnsurePlatformAdmins(ctx, rt.AuthzChecker, cfg.BootstrapAdmins); err != nil {
 			slog.Error("failed to reconcile platform admins — platform-admin authz may be incomplete", "error", err)
 		}
 	}

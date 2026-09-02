@@ -6,15 +6,8 @@ import (
 	"log/slog"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/redhat/chatplatform/internal/rebac"
 )
-
-// RowQuerier is the minimal DB surface EnsurePlatformAdmins needs (satisfied by
-// *pgxpool.Pool and pgxmock).
-type RowQuerier interface {
-	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
-}
 
 // EnsurePlatformAdmins reconciles platform-admin ReBAC tuples at startup (TM-004).
 //
@@ -32,9 +25,9 @@ type RowQuerier interface {
 // Invalid (non-UUID) config entries are logged and skipped. Reconciliation touches
 // ONLY the bootstrap_admin relation and the group-derived admin@team tuples;
 // ops-granted admin@user tuples are left alone.
-func EnsurePlatformAdmins(ctx context.Context, checker rebac.Checker, pool RowQuerier, bootstrapAdmins []string) error {
-	if checker == nil || pool == nil {
-		return fmt.Errorf("platform-admin bootstrap requires checker and pool")
+func EnsurePlatformAdmins(ctx context.Context, checker rebac.Checker, bootstrapAdmins []string) error {
+	if checker == nil {
+		return fmt.Errorf("platform-admin bootstrap requires checker")
 	}
 
 	// Reconcile break-glass bootstrap_admin@user tuples and strip any legacy

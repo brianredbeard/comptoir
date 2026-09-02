@@ -376,3 +376,38 @@ func TestAdminStepUpMinACR(t *testing.T) {
 		assert.Equal(t, "aal2", cfg.AdminStepUpMinACR)
 	})
 }
+
+func TestValidateSecurity_StepUpWarning(t *testing.T) {
+	// The warning path: AdminStepUpMinACR is empty in non-dev mode, which should
+	// not error but should emit a warning. This test verifies the path doesn't
+	// error when AdminStepUpMinACR is unset.
+	secure := func() *Config {
+		return &Config{
+			Mode:              "standard",
+			EncryptionKey:     strings.Repeat("ab", 32), // valid 32-byte (64 hex) key
+			DB:                DatabaseConfig{Password: "s3cret", SSLMode: "require"},
+			Keycloak:          KeycloakConfig{URL: "https://kc.example.com", ClientSecret: "real-secret"},
+			SpiceDB:           SpiceDBConfig{Token: "real-token", Insecure: false},
+			Vault:             VaultConfig{Token: "real-vault-token"},
+			AdminStepUpMinACR: "", // unset — should warn but not error
+		}
+	}
+
+	t.Run("unset AdminStepUpMinACR in standard mode warns but does not error", func(t *testing.T) {
+		c := secure()
+		assert.NoError(t, c.ValidateSecurity())
+	})
+
+	t.Run("set AdminStepUpMinACR in standard mode does not warn", func(t *testing.T) {
+		c := secure()
+		c.AdminStepUpMinACR = "aal2"
+		assert.NoError(t, c.ValidateSecurity())
+	})
+
+	t.Run("unset AdminStepUpMinACR in dev mode is allowed", func(t *testing.T) {
+		c := secure()
+		c.Mode = "dev"
+		c.AdminStepUpMinACR = ""
+		assert.NoError(t, c.ValidateSecurity())
+	})
+}

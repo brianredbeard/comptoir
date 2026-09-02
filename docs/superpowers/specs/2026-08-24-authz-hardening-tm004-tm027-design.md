@@ -420,6 +420,16 @@ Non-admin, resource-scoped routes are **not** in the step-up scope and use
 enumerated in the manifest with their `Permission` policy or listed as
 `HandlerEnforced` with a handler test.
 
+## TM-004 Phase B addendum (2026-09-01)
+
+**Platform-admin provisioning is fully decoupled from Keycloak:**
+
+- Platform admins are provisioned **out-of-band** via `cmd/platform-admin` (grant/revoke/list subcommands), with every mutation audited to the audit log. Operator credentials (SpiceDB write token + database access) are required; no HTTP endpoint.
+- Break-glass platform:system#bootstrap_admin@user tuples are seeded from `CHATPLATFORM_BOOTSTRAP_ADMINS` and reconciled at startup (`EnsurePlatformAdmins` in `internal/authz`), ensuring the config value is the authoritative break-glass inventory.
+- The Keycloak `platform-admins` group **no longer confers platform admin**. Group-derived `platform:system#admin@team:<id>#member` tuples are reconciled away at every startup, stripping stale group authority from upgraded deployments.
+- MFA step-up (`CHATPLATFORM_ADMIN_STEPUP_MIN_ACR`) is **mandatory-by-policy** for sensitive admin actions (provider secrets, user delete, system config changes, credential minting, pricing changes, SSRF boundary changes). It is a **control** protecting against stolen sessions and operator error, not an independent source of admin authority — authorization is always via ReBAC tuples (admin or bootstrap_admin relations).
+- **Note:** UI visibility of effective admin authority should derive from the ReBAC tuples (not the stale `platform-admins` group claim). This requires a follow-up that surfaces the platform:system#administer permission check in the UI context.
+
 ## Testing
 
 - `RequirePlatformAdmin`: allow/deny/nil-checker/error.

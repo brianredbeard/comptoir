@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/pashagolub/pgxmock/v3"
 	"github.com/redhat/chatplatform/internal/rebac"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -42,18 +41,7 @@ func TestEnsurePlatformAdmins(t *testing.T) {
 	add := uuid.New().String()      // in config, not present
 	remove := uuid.New().String()   // present, not in config
 
-	// The pool is no longer queried (no platform-admins team is ensured here); a
-	// bare mock with no expectations verifies we issue no SQL.
-	newPool := func(t *testing.T) pgxmock.PgxPoolIface {
-		mock, err := pgxmock.NewPool()
-		require.NoError(t, err)
-		return mock
-	}
-
 	t.Run("strips group admin, preserves ops admin, reconciles break-glass", func(t *testing.T) {
-		mock := newPool(t)
-		defer mock.Close()
-
 		rc := &recordingChecker{existing: []rebac.Relationship{
 			{Relation: "bootstrap_admin", SubjectType: "user", SubjectID: keep},
 			{Relation: "bootstrap_admin", SubjectType: "user", SubjectID: remove},
@@ -61,9 +49,8 @@ func TestEnsurePlatformAdmins(t *testing.T) {
 			{Relation: "admin", SubjectType: "user", SubjectID: opsAdmin},        // ops grant
 		}}
 
-		err := EnsurePlatformAdmins(context.Background(), rc, mock, []string{keep, add, "not-a-uuid"})
+		err := EnsurePlatformAdmins(context.Background(), rc, []string{keep, add, "not-a-uuid"})
 		require.NoError(t, err)
-		require.NoError(t, mock.ExpectationsWereMet())
 
 		w := flatWrites(rc.writes)
 
@@ -105,17 +92,13 @@ func TestEnsurePlatformAdmins(t *testing.T) {
 	})
 
 	t.Run("canonicalizes non-canonical config UUIDs", func(t *testing.T) {
-		mock := newPool(t)
-		defer mock.Close()
-
 		canonical := uuid.New().String()           // lowercase hyphenated — the runtime subject form
 		nonCanonical := strings.ToUpper(canonical) // valid per uuid.Parse, but not the subject form
 
 		rc := &recordingChecker{} // nothing present yet
 
-		err := EnsurePlatformAdmins(context.Background(), rc, mock, []string{nonCanonical})
+		err := EnsurePlatformAdmins(context.Background(), rc, []string{nonCanonical})
 		require.NoError(t, err)
-		require.NoError(t, mock.ExpectationsWereMet())
 
 		w := flatWrites(rc.writes)
 		// The grant must target the CANONICAL subject so it matches UserID.String() at check time.
@@ -132,18 +115,14 @@ func TestEnsurePlatformAdmins(t *testing.T) {
 	})
 
 	t.Run("empty config still strips group admin and clears break-glass", func(t *testing.T) {
-		mock := newPool(t)
-		defer mock.Close()
-
 		rc := &recordingChecker{existing: []rebac.Relationship{
 			{Relation: "bootstrap_admin", SubjectType: "user", SubjectID: keep},
 			{Relation: "admin", SubjectType: "team", SubjectID: teamID.String()},
 			{Relation: "admin", SubjectType: "user", SubjectID: opsAdmin},
 		}}
 
-		err := EnsurePlatformAdmins(context.Background(), rc, mock, nil)
+		err := EnsurePlatformAdmins(context.Background(), rc, nil)
 		require.NoError(t, err)
-		require.NoError(t, mock.ExpectationsWereMet())
 
 		w := flatWrites(rc.writes)
 		// legacy group-derived admin@team tuple is deleted

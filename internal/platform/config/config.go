@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/hex"
 	"fmt"
+	"log/slog"
 	"os"
 	"strconv"
 	"strings"
@@ -272,6 +273,15 @@ func (c *Config) ValidateSecurity() error {
 		return fmt.Errorf("insecure configuration in %q mode (set real values or use CHATPLATFORM_MODE=dev for local development): %s",
 			c.Mode, strings.Join(problems, "; "))
 	}
+
+	// Posture warning: MFA step-up is recommended for sensitive admin actions but
+	// not required. If not configured, log a warning so operators can assess their
+	// risk posture (TM-004 Phase B).
+	if c.AdminStepUpMinACR == "" {
+		slog.Warn("CHATPLATFORM_ADMIN_STEPUP_MIN_ACR is not set; sensitive admin actions will not require MFA step-up",
+			"mode", c.Mode)
+	}
+
 	return nil
 }
 

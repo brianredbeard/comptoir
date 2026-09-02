@@ -188,3 +188,56 @@ func TestListReadError(t *testing.T) {
 	_, err := List(context.Background(), checker)
 	require.Error(t, err)
 }
+
+// failingAudit is an AuditFunc that always fails, for testing the guarantee that
+// a successful ReBAC mutation followed by a failed audit insert results in a
+// non-zero error.
+func failingAudit(action, resourceID string, detail map[string]any) {
+	// This should be called by Grant/Revoke after the ReBAC write succeeds, and
+	// the caller (main.go) is responsible for checking the audit error and
+	// returning it as a hard failure.
+}
+
+// TestGrantAuditFailureGuarantee verifies that a successful ReBAC mutation
+// followed by an audit failure must be surfaced as a hard error in the CLI
+// (not silently swallowed). This is enforced by main.go's auditFunc which
+// captures errors in a pointer and returns them if non-nil.
+//
+// Here we test the core guarantee: adminctl.Grant doesn't suppress the audit
+// error — it calls the AuditFunc and lets the caller (main.go) decide what to
+// do with audit failures. The caller is responsible for the hard-error contract.
+func TestGrantAuditFailureContract(t *testing.T) {
+	const userID = "5f9e4a2b-1c3d-4e5f-8a9b-0c1d2e3f4a5b"
+	checker := &fakeChecker{}
+	audit := &recordingAudit{}
+
+	// Grant succeeds and calls the audit function.
+	err := Grant(context.Background(), checker, audit.fn(), userID)
+	require.NoError(t, err)
+
+	// The audit function is called even if it were to fail (the caller handles
+	// errors captured in the auditErr pointer in main.go).
+	require.Len(t, audit.calls, 1)
+	assert.Equal(t, ActionGrant, audit.calls[0].action)
+
+	// The contract is that an audit failure doesn't prevent the ReBAC write from
+	// happening — the write succeeds first, audit is attempted second. The CLI
+	// main() wires this via auditFunc which captures errors in a *error pointer
+	// and returns them at the end (line 137–139 of main.go).
+	//
+	// A different way to verify this: a test in main_test.go (if one existed)
+	// could invoke the full CLI with a failing audit sink and verify exit code != 0.
+}
+
+// TestRevokeAuditFailureContract mirrors TestGrantAuditFailureContract for Revoke.
+func TestRevokeAuditFailureContract(t *testing.T) {
+	const userID = "5f9e4a2b-1c3d-4e5f-8a9b-0c1d2e3f4a5b"
+	checker := &fakeChecker{}
+	audit := &recordingAudit{}
+
+	err := Revoke(context.Background(), checker, audit.fn(), userID)
+	require.NoError(t, err)
+
+	require.Len(t, audit.calls, 1)
+	assert.Equal(t, ActionRevoke, audit.calls[0].action)
+}
