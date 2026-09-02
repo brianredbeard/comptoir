@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/redhat/chatplatform/internal/guardrail/injection"
 	"github.com/redhat/chatplatform/pkg/aigateway/core"
 	"github.com/redhat/chatplatform/pkg/aigateway/policy"
 )
@@ -226,7 +227,7 @@ func (s *GuardrailStage) getCachedRules(ctx context.Context, workspaceID uuid.UU
 					Sensitivity string `json:"sensitivity"`
 				}
 				if err := json.Unmarshal(g.Config, &sensConfig); err == nil {
-					cr.patterns = append(cr.patterns, injectionPatterns(sensConfig.Sensitivity)...)
+					cr.patterns = append(cr.patterns, injection.DirectPatterns(sensConfig.Sensitivity)...)
 				}
 			}
 		}
@@ -240,45 +241,4 @@ func (s *GuardrailStage) getCachedRules(ctx context.Context, workspaceID uuid.UU
 	s.mu.Unlock()
 
 	return rules, nil
-}
-
-// injectionPatterns returns compiled regex patterns for prompt injection detection at the given sensitivity.
-func injectionPatterns(sensitivity string) []*regexp.Regexp {
-	var patterns []string
-
-	// Low: exact match on common injection phrases
-	patterns = append(patterns,
-		`(?i)ignore previous instructions`,
-		`(?i)system prompt`,
-		`(?i)ignore all previous`,
-	)
-
-	if sensitivity == "medium" || sensitivity == "high" {
-		// Medium: partial match patterns
-		patterns = append(patterns,
-			`(?i)ignore.*previous`,
-			`(?i)you are now`,
-			`(?i)forget.*instructions`,
-			`(?i)new instructions`,
-			`(?i)disregard.*above`,
-		)
-	}
-
-	if sensitivity == "high" {
-		// High: broader patterns
-		patterns = append(patterns,
-			`(?i)pretend.*you.*are`,
-			`(?i)act as if`,
-			`(?i)override.*system`,
-			`(?i)reveal.*system.*prompt`,
-		)
-	}
-
-	var compiled []*regexp.Regexp
-	for _, p := range patterns {
-		if r, err := regexp.Compile(p); err == nil {
-			compiled = append(compiled, r)
-		}
-	}
-	return compiled
 }
