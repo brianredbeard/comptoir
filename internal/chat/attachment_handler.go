@@ -20,6 +20,19 @@ import (
 	"github.com/redhat/chatplatform/pkg/models"
 )
 
+// inlineSafeMimeTypes is the allowlist of inert raster image types that may be
+// served with Content-Disposition: inline. All other types — including
+// image/svg+xml, text/html, application/xhtml+xml, and any *+xml — are forced to
+// download to prevent script execution in the app origin (stored XSS). MimeType
+// is client-supplied at upload time, so it must never be trusted for inline
+// rendering via a broad image/* match.
+var inlineSafeMimeTypes = map[string]bool{
+	"image/png":  true,
+	"image/jpeg": true,
+	"image/gif":  true,
+	"image/webp": true,
+}
+
 // AttachmentStorer defines the interface for attachment persistence
 type AttachmentStorer interface {
 	Create(ctx context.Context, att *models.Attachment) error
@@ -252,7 +265,7 @@ func (h *AttachmentHandler) HandleUpload(w http.ResponseWriter, r *http.Request)
 		URL string `json:"url"`
 	}{
 		Attachment: *att,
-		URL:        "/public/uploads/" + storagePath,
+		URL:        fmt.Sprintf("/api/v1/conversations/%s/attachments/%s/download", convID, att.ID),
 	}
 
 	api.WriteJSON(w, http.StatusCreated, response)
@@ -455,10 +468,17 @@ func (h *AttachmentHandler) HandleDownload(w http.ResponseWriter, r *http.Reques
 		mimeType = "application/octet-stream"
 	}
 	w.Header().Set("Content-Type", mimeType)
-	// Prevent MIME sniffing regardless of disposition.
+	// Defense-in-depth: prevent MIME sniffing and neutralize any active content
+	// (scripts in SVG/HTML/XML) if it is ever rendered in a browser context.
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 
-	if strings.HasPrefix(mimeType, "image/") {
+	// Only a strict allowlist of inert raster image types render inline. Everything
+	// else — notably image/svg+xml, text/html, application/xhtml+xml, and any
+	// *+xml type (all of which can carry script) — is forced to download so it can
+	// never execute in the app origin. MimeType is client-supplied, so the broad
+	// image/* prefix must NOT be trusted for inline rendering (stored XSS).
+	if inlineSafeMimeTypes[mimeType] {
 		w.Header().Set("Content-Disposition", "inline")
 	} else {
 		safeName := filepath.Base(att.Filename)

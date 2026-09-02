@@ -61,7 +61,9 @@ func TestAttachmentHandler_Upload(t *testing.T) {
 		assert.NotEmpty(t, result.MimeType)
 		assert.Equal(t, int64(12), result.SizeBytes)
 		assert.NotEmpty(t, result.StoragePath)
-		assert.Contains(t, result.URL, "/public/uploads/")
+		assert.Contains(t, result.URL, "/attachments/")
+		assert.Contains(t, result.URL, "/download")
+		assert.Equal(t, fmt.Sprintf("/api/v1/conversations/%s/attachments/%s/download", convID, result.ID), result.URL)
 
 		// Verify file was actually written
 		assert.FileExists(t, filepath.Join(tmpDir, result.StoragePath))
@@ -359,6 +361,37 @@ func TestAttachmentHandler_Download(t *testing.T) {
 		assert.Equal(t, http.StatusOK, w.Code)
 		assert.Equal(t, "image/png", w.Header().Get("Content-Type"))
 		assert.Equal(t, "inline", w.Header().Get("Content-Disposition"))
+		assert.Equal(t, "default-src 'none'; sandbox", w.Header().Get("Content-Security-Policy"))
+		assert.Equal(t, "nosniff", w.Header().Get("X-Content-Type-Options"))
+	})
+
+	// Stored-XSS guard: image/svg+xml is client-supplied and can carry script. It
+	// must be forced to download (attachment, never inline) and carry the sandbox
+	// CSP so it can never execute in the app origin.
+	t.Run("forces svg to download with CSP (never inline)", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		convID := uuid.New()
+		attID := uuid.New()
+		storagePath := filepath.Join(convID.String(), attID.String(), "evil.svg")
+		full := filepath.Join(tmpDir, storagePath)
+		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0755))
+		require.NoError(t, os.WriteFile(full, []byte(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`), 0644))
+
+		store := &mockAttachmentStore{atts: map[uuid.UUID]*models.Attachment{
+			attID: {ID: attID, ConversationID: convID, Filename: "evil.svg", MimeType: "image/svg+xml", StoragePath: storagePath},
+		}}
+		handler := NewAttachmentHandler(store, newMockChecker(), tmpDir)
+
+		w := httptest.NewRecorder()
+		handler.HandleDownload(w, newReq(convID, attID))
+
+		assert.Equal(t, http.StatusOK, w.Code)
+		disposition := w.Header().Get("Content-Disposition")
+		assert.Contains(t, disposition, "attachment")
+		assert.NotContains(t, disposition, "inline")
+		assert.Contains(t, disposition, "evil.svg")
+		assert.Equal(t, "default-src 'none'; sandbox", w.Header().Get("Content-Security-Policy"))
+		assert.Equal(t, "nosniff", w.Header().Get("X-Content-Type-Options"))
 	})
 
 	t.Run("returns 404 when attachment belongs to a different conversation", func(t *testing.T) {
