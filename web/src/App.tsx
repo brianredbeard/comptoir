@@ -34,7 +34,8 @@ function AppContent() {
 
   // Gate STANDARD-only routes — redirect to / if capability disabled
   if (path === '/admin') {
-    const isAdmin = user?.groups?.includes('platform-admins');
+    // Effective platform-admin authority from ReBAC (TM-004), not the group claim.
+    const isAdmin = user?.platform_admin;
     if (capabilities?.Admin && isAdmin) return <AdminPage />;
     window.location.href = '/';
     return null;

@@ -343,7 +343,7 @@ func run(logger *slog.Logger) error {
 		oidcProvider = oidcAuth.GetOIDC()
 	}
 
-	authHandler := auth.NewHandler(oidcProvider, sessions, userStore, groupSync, postLoginHook).WithProvider(rt.AuthProvider)
+	authHandler := auth.NewHandler(oidcProvider, sessions, userStore, groupSync, postLoginHook).WithProvider(rt.AuthProvider).WithChecker(rt.AuthzChecker)
 
 	// Construct step-up store (postgres if available, else memory)
 	var stepUpStore auth.StepUpStore

@@ -80,6 +80,10 @@ export interface User {
   email: string;
   display_name: string;
   groups?: string[];
+  // Effective platform-admin authority, derived server-side from the
+  // platform:system#administer ReBAC relation (TM-004) — NOT the platform-admins
+  // group claim. Use this to gate admin UI, never the group membership.
+  platform_admin?: boolean;
 }
 
 export interface Conversation {

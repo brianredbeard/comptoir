@@ -2,11 +2,15 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/redhat/chatplatform/internal/rebac"
+	"github.com/redhat/chatplatform/pkg/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -105,6 +109,94 @@ func TestHandler_HandleMe(t *testing.T) {
 
 		assert.Equal(t, http.StatusOK, w.Code)
 		assert.Contains(t, w.Body.String(), "dave@example.com")
+		// TM-004: the session-only fallback path cannot derive ReBAC authority, so
+		// platform_admin is reported false (fail-closed) but always present.
+		var body map[string]interface{}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+		assert.Equal(t, false, body["platform_admin"])
+	})
+
+	// TM-004: on the full-user path, platform_admin is derived from the
+	// platform:system#administer ReBAC relation, not the group claim.
+	t.Run("full user path derives platform_admin from ReBAC", func(t *testing.T) {
+		newHandler := func(checker rebac.Checker, u *models.User) (*Handler, string) {
+			sessions := NewMemorySessionStore()
+			id, err := sessions.Create(context.Background(), &SessionData{
+				UserSub: u.Subject,
+				Groups:  []string{"engineering"}, // NOT platform-admins
+			})
+			require.NoError(t, err)
+			users := &mockUserStore{
+				users: map[uuid.UUID]*models.User{u.ID: u},
+				subs:  map[string]*models.User{u.Subject: u},
+			}
+			h := NewHandler(nil, sessions, nil, nil, nil).WithChecker(checker)
+			h.users = users
+			return h, id
+		}
+
+		user := &models.User{ID: uuid.New(), Subject: "sub-admin", Email: "admin@example.com", DisplayName: "Admin"}
+
+		t.Run("true when ReBAC allows", func(t *testing.T) {
+			checker := &mockRebacChecker{checkResult: true}
+			h, id := newHandler(checker, user)
+			req := httptest.NewRequest("GET", "/auth/me", nil)
+			req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: id})
+			w := httptest.NewRecorder()
+
+			h.HandleMe(w, req)
+
+			assert.Equal(t, http.StatusOK, w.Code)
+			var body map[string]interface{}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+			assert.Equal(t, true, body["platform_admin"])
+			// The check must target platform:system#administer for this user UUID.
+			require.NotNil(t, checker.lastCheck)
+			assert.Equal(t, "platform", checker.lastCheck.ResourceType)
+			assert.Equal(t, "system", checker.lastCheck.ResourceID)
+			assert.Equal(t, "administer", checker.lastCheck.Permission)
+			assert.Equal(t, "user", checker.lastCheck.SubjectType)
+			assert.Equal(t, user.ID.String(), checker.lastCheck.SubjectID)
+		})
+
+		t.Run("false when ReBAC denies", func(t *testing.T) {
+			h, id := newHandler(&mockRebacChecker{checkResult: false}, user)
+			req := httptest.NewRequest("GET", "/auth/me", nil)
+			req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: id})
+			w := httptest.NewRecorder()
+
+			h.HandleMe(w, req)
+
+			var body map[string]interface{}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+			assert.Equal(t, false, body["platform_admin"])
+		})
+
+		t.Run("false (fail-closed) when checker errors", func(t *testing.T) {
+			h, id := newHandler(&mockRebacChecker{checkResult: true, checkErr: assert.AnError}, user)
+			req := httptest.NewRequest("GET", "/auth/me", nil)
+			req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: id})
+			w := httptest.NewRecorder()
+
+			h.HandleMe(w, req)
+
+			var body map[string]interface{}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+			assert.Equal(t, false, body["platform_admin"])
+		})
+
+		t.Run("false when no checker wired", func(t *testing.T) {
+			h, id := newHandler(nil, user)
+			req := httptest.NewRequest("GET", "/auth/me", nil)
+			req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: id})
+			w := httptest.NewRecorder()
+
+			h.HandleMe(w, req)
+
+			var body map[string]interface{}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+			assert.Equal(t, false, body["platform_admin"])
+		})
 	})
 }
 

@@ -8,6 +8,7 @@ export const mockUser: User = {
   email: 'alice@example.com',
   display_name: 'Alice Engineer',
   groups: ['engineering'],
+  platform_admin: false,
 };
 
 export const mockAdminUser: User = {
@@ -15,6 +16,8 @@ export const mockAdminUser: User = {
   email: 'admin@example.com',
   display_name: 'Admin User',
   groups: ['platform-admins'],
+  // Effective platform-admin authority now comes from ReBAC (TM-004), not the group.
+  platform_admin: true,
 };
 
 // Render helper that wraps components with AlertProvider

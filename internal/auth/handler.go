@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/redhat/chatplatform/internal/audit"
+	"github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/pkg/api"
 	"golang.org/x/oauth2"
 )
@@ -25,11 +26,12 @@ type Handler struct {
 	provider      Provider
 	oidc          *OIDCProvider // Keep for backward compatibility during transition
 	sessions      SessionStoreInterface
-	users         *UserStore
+	users         UserStoreInterface
 	groupSync     *GroupSyncer
 	postLoginHook PostLoginHook
 	stepUpStore   StepUpStore
 	stepUpMaxAge  time.Duration // freshness window for step-up auth_time; defaults to 5m
+	checker       rebac.Checker // derives effective platform-admin authority for HandleMe (TM-004)
 }
 
 // NewHandler creates a new auth handler
@@ -38,19 +40,34 @@ func NewHandler(oidc *OIDCProvider, sessions SessionStoreInterface, users *UserS
 	if oidc != nil {
 		provider = NewOIDCAuthProvider(oidc)
 	}
-	return &Handler{
+	h := &Handler{
 		provider:      provider,
 		oidc:          oidc,
 		sessions:      sessions,
-		users:         users,
 		groupSync:     groupSync,
 		postLoginHook: postLoginHook,
 	}
+	// Guard against a typed-nil *UserStore becoming a non-nil interface value:
+	// HandleMe relies on `h.users == nil` to select the session-only response path.
+	if users != nil {
+		h.users = users
+	}
+	return h
 }
 
 // WithProvider sets the auth provider (allows runtime provider injection)
 func (h *Handler) WithProvider(provider Provider) *Handler {
 	h.provider = provider
+	return h
+}
+
+// WithChecker sets the ReBAC checker used to derive effective platform-admin
+// authority for HandleMe (TM-004). Optional; if unset, platform_admin is reported
+// as false (fail-closed). Effective authority is derived from the
+// platform:system#administer ReBAC relation, NOT the Keycloak platform-admins
+// group claim, which a compromised issuer could forge.
+func (h *Handler) WithChecker(checker rebac.Checker) *Handler {
+	h.checker = checker
 	return h
 }
 
@@ -317,6 +334,24 @@ func (h *Handler) HandleLogout(w http.ResponseWriter, r *http.Request) {
 	api.WriteJSON(w, http.StatusOK, map[string]string{"status": "logged out"})
 }
 
+// isPlatformAdmin reports whether the user holds platform:system#administer via
+// ReBAC (TM-004). Effective platform-admin authority is derived from this relation,
+// not the Keycloak platform-admins group claim. Fail-closed: a nil checker or any
+// check error yields false.
+func (h *Handler) isPlatformAdmin(ctx context.Context, userID uuid.UUID) bool {
+	if h.checker == nil {
+		return false
+	}
+	allowed, err := h.checker.Check(ctx, rebac.CheckRequest{
+		ResourceType: "platform",
+		ResourceID:   "system",
+		Permission:   "administer",
+		SubjectType:  "user",
+		SubjectID:    userID.String(),
+	})
+	return err == nil && allowed
+}
+
 // HandleMe returns the current authenticated user
 func (h *Handler) HandleMe(w http.ResponseWriter, r *http.Request) {
 	// Check session cookie directly (this route is outside auth middleware)
@@ -333,12 +368,15 @@ func (h *Handler) HandleMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Try to get full user from DB (uses session data if h.users is nil)
+	// Try to get full user from DB (uses session data if h.users is nil).
+	// platform_admin can only be derived from ReBAC when we have the internal user
+	// UUID; the session-only fallback paths report false (fail-closed).
 	if h.users == nil {
 		api.WriteJSON(w, http.StatusOK, map[string]interface{}{
-			"email":        session.Email,
-			"display_name": session.DisplayName,
-			"groups":       session.Groups,
+			"email":          session.Email,
+			"display_name":   session.DisplayName,
+			"groups":         session.Groups,
+			"platform_admin": false,
 		})
 		return
 	}
@@ -346,18 +384,20 @@ func (h *Handler) HandleMe(w http.ResponseWriter, r *http.Request) {
 	user, err := h.users.GetBySub(r.Context(), session.UserSub)
 	if err != nil {
 		api.WriteJSON(w, http.StatusOK, map[string]interface{}{
-			"email":        session.Email,
-			"display_name": session.DisplayName,
-			"groups":       session.Groups,
+			"email":          session.Email,
+			"display_name":   session.DisplayName,
+			"groups":         session.Groups,
+			"platform_admin": false,
 		})
 		return
 	}
 
 	api.WriteJSON(w, http.StatusOK, map[string]interface{}{
-		"id":           user.ID,
-		"email":        user.Email,
-		"display_name": user.DisplayName,
-		"groups":       session.Groups,
+		"id":             user.ID,
+		"email":          user.Email,
+		"display_name":   user.DisplayName,
+		"groups":         session.Groups,
+		"platform_admin": h.isPlatformAdmin(r.Context(), user.ID),
 	})
 }
 

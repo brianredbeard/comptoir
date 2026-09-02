@@ -11,7 +11,8 @@ import { useAuth } from '../auth/AuthProvider';
 
 export function HelpPage(): React.JSX.Element {
   const { user } = useAuth();
-  const isAdmin = user?.groups?.includes('platform-admins');
+  // Effective platform-admin authority from ReBAC (TM-004), not the group claim.
+  const isAdmin = user?.platform_admin;
 
   // Handle hash fragment scrolling on mount
   useEffect(() => {
@@ -493,8 +494,9 @@ export function HelpPage(): React.JSX.Element {
 
               <ExpandableSection toggleText="Who can access the admin panel?" style={{ marginTop: '0.5rem' }}>
                 <p>
-                  Only users in the <code>platform-admins</code> Keycloak group can access the Admin page.
-                  Contact your system administrator if you need admin access.
+                  Only users granted platform-admin authority can access the Admin page. Access is
+                  managed by your operators (via the platform-admin tooling), not by Keycloak group
+                  membership. Contact your system administrator if you need admin access.
                 </p>
               </ExpandableSection>
             </CardBody>

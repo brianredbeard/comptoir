@@ -12,14 +12,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// mockRebacChecker records WriteRelationships calls; other methods are no-ops.
+// mockRebacChecker records WriteRelationships calls; other methods are no-ops
+// unless configured. checkResult/checkErr control Check's return (used by the
+// HandleMe platform_admin tests).
 type mockRebacChecker struct {
-	updates  [][]rebac.RelationshipUpdate
-	writeErr error
+	updates     [][]rebac.RelationshipUpdate
+	writeErr    error
+	checkResult bool
+	checkErr    error
+	lastCheck   *rebac.CheckRequest
 }
 
 func (m *mockRebacChecker) Check(ctx context.Context, req rebac.CheckRequest) (bool, error) {
-	return false, nil
+	r := req
+	m.lastCheck = &r
+	return m.checkResult, m.checkErr
 }
 func (m *mockRebacChecker) CheckBulk(ctx context.Context, reqs []rebac.CheckRequest) ([]bool, error) {
 	return nil, nil

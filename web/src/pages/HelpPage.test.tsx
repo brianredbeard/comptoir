@@ -57,7 +57,7 @@ describe('HelpPage', () => {
 
   it('shows admin content for admin user', () => {
     mockedUseAuth.mockReturnValue({
-      user: { id: '1', email: 'admin@example.com', display_name: 'Admin', groups: ['platform-admins'] },
+      user: { id: '1', email: 'admin@example.com', display_name: 'Admin', groups: ['platform-admins'], platform_admin: true },
       loading: false,
       logout: vi.fn(),
     });

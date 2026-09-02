@@ -30,7 +30,8 @@ export function Layout({ sidebar, children }: LayoutProps) {
   const { capabilities } = useCapabilities();
   const currentPath = window.location.pathname;
 
-  const isAdmin = user?.groups?.includes('platform-admins');
+  // Effective platform-admin authority from ReBAC (TM-004), not the group claim.
+  const isAdmin = user?.platform_admin;
   const hasSidebar = !!sidebar;
 
   const masthead = (

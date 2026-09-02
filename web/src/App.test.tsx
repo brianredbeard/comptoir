@@ -62,7 +62,7 @@ describe('App', () => {
     // Override useAuth for this test to return an admin user
     const authMock = await import('./auth/AuthProvider');
     const spy = vi.spyOn(authMock, 'useAuth').mockReturnValue({
-      user: { id: '1', email: 'admin@example.com', display_name: 'Admin', groups: ['platform-admins'] },
+      user: { id: '1', email: 'admin@example.com', display_name: 'Admin', groups: ['platform-admins'], platform_admin: true },
       loading: false,
       logout: vi.fn(),
     } as any);
