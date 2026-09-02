@@ -16,46 +16,29 @@ type RowQuerier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-const platformAdminsGroup = "platform-admins"
-
-// EnsurePlatformAdmins reconciles platform-admin ReBAC tuples at startup (TM-004):
-//   - ensures the platform-admins team exists and touches
-//     platform:system#admin@team:<id>#member (group-derived admin);
-//   - reconciles break-glass platform:system#bootstrap_admin@user:<uuid> tuples to
-//     exactly the CHATPLATFORM_BOOTSTRAP_ADMINS set (create missing, delete removed).
+// EnsurePlatformAdmins reconciles platform-admin ReBAC tuples at startup (TM-004).
+//
+// Platform admin is granted out-of-band, never via a Keycloak group claim:
+//   - break-glass platform:system#bootstrap_admin@user:<uuid> from
+//     CHATPLATFORM_BOOTSTRAP_ADMINS (reconciled here to exactly that set), and
+//   - ops-granted platform:system#admin@user:<uuid> tuples (managed elsewhere).
+//
+// A Keycloak group no longer confers platform admin. Earlier builds wrote a
+// group-derived platform:system#admin@team:<id>#member tuple; this function
+// reconciles those away on every startup (idempotent). That admin@team form was
+// the ONLY place such tuples were created, so deleting them deterministically
+// strips group-derived platform admin from upgraded deployments.
 //
 // Invalid (non-UUID) config entries are logged and skipped. Reconciliation touches
-// ONLY the bootstrap_admin relation; admin grants from other workflows are left
-// alone.
+// ONLY the bootstrap_admin relation and the group-derived admin@team tuples;
+// ops-granted admin@user tuples are left alone.
 func EnsurePlatformAdmins(ctx context.Context, checker rebac.Checker, pool RowQuerier, bootstrapAdmins []string) error {
 	if checker == nil || pool == nil {
 		return fmt.Errorf("platform-admin bootstrap requires checker and pool")
 	}
 
-	// 1. Group-derived admin via the platform-admins team.
-	var teamID uuid.UUID
-	err := pool.QueryRow(ctx, `
-		INSERT INTO teams (name, keycloak_group)
-		VALUES ($1, $1)
-		ON CONFLICT (keycloak_group) DO UPDATE SET name = EXCLUDED.name
-		RETURNING id
-	`, platformAdminsGroup).Scan(&teamID)
-	if err != nil {
-		return fmt.Errorf("ensure platform-admins team: %w", err)
-	}
-	if err := checker.WriteRelationships(ctx, []rebac.RelationshipUpdate{{
-		Operation:       rebac.RelationshipCreate,
-		ResourceType:    PlatformResourceType,
-		ResourceID:      PlatformSystemID,
-		Relation:        "admin",
-		SubjectType:     "team",
-		SubjectID:       teamID.String(),
-		SubjectRelation: "member",
-	}}); err != nil {
-		return fmt.Errorf("touch platform admin team tuple: %w", err)
-	}
-
-	// 2. Reconcile break-glass bootstrap_admin@user tuples.
+	// Reconcile break-glass bootstrap_admin@user tuples and strip any legacy
+	// group-derived admin@team tuples.
 	desired := make(map[string]bool)
 	for _, raw := range bootstrapAdmins {
 		parsed, perr := uuid.Parse(raw)
@@ -81,6 +64,17 @@ func EnsurePlatformAdmins(ctx context.Context, checker rebac.Checker, pool RowQu
 	present := make(map[string]bool)
 	var updates []rebac.RelationshipUpdate
 	for _, rel := range existing {
+		// Strip legacy group-derived platform admin: admin@team tuples were only
+		// ever created with the "member" subject relation, so delete them by that
+		// exact form. Never touch ops-granted admin@user tuples.
+		if rel.Relation == "admin" && rel.SubjectType == "team" {
+			updates = append(updates, rebac.RelationshipUpdate{
+				Operation: rebac.RelationshipDelete, ResourceType: PlatformResourceType,
+				ResourceID: PlatformSystemID, Relation: "admin",
+				SubjectType: "team", SubjectID: rel.SubjectID, SubjectRelation: "member",
+			})
+			continue
+		}
 		if rel.Relation != "bootstrap_admin" || rel.SubjectType != "user" {
 			continue
 		}

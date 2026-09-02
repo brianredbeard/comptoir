@@ -37,27 +37,28 @@ func flatWrites(w [][]rebac.RelationshipUpdate) []rebac.RelationshipUpdate {
 
 func TestEnsurePlatformAdmins(t *testing.T) {
 	teamID := uuid.New()
-	keep := uuid.New().String()   // in config AND already present
-	add := uuid.New().String()    // in config, not present
-	remove := uuid.New().String() // present, not in config
+	opsAdmin := uuid.New().String() // ops-granted admin@user — must be preserved
+	keep := uuid.New().String()     // in config AND already present
+	add := uuid.New().String()      // in config, not present
+	remove := uuid.New().String()   // present, not in config
 
+	// The pool is no longer queried (no platform-admins team is ensured here); a
+	// bare mock with no expectations verifies we issue no SQL.
 	newPool := func(t *testing.T) pgxmock.PgxPoolIface {
 		mock, err := pgxmock.NewPool()
 		require.NoError(t, err)
-		mock.ExpectQuery("INSERT INTO teams").
-			WithArgs("platform-admins").
-			WillReturnRows(pgxmock.NewRows([]string{"id"}).AddRow(teamID))
 		return mock
 	}
 
-	t.Run("touches team tuple and reconciles break-glass admins", func(t *testing.T) {
+	t.Run("strips group admin, preserves ops admin, reconciles break-glass", func(t *testing.T) {
 		mock := newPool(t)
 		defer mock.Close()
 
 		rc := &recordingChecker{existing: []rebac.Relationship{
 			{Relation: "bootstrap_admin", SubjectType: "user", SubjectID: keep},
 			{Relation: "bootstrap_admin", SubjectType: "user", SubjectID: remove},
-			{Relation: "admin", SubjectType: "team", SubjectID: teamID.String()}, // untouched kind
+			{Relation: "admin", SubjectType: "team", SubjectID: teamID.String()}, // legacy group path
+			{Relation: "admin", SubjectType: "user", SubjectID: opsAdmin},        // ops grant
 		}}
 
 		err := EnsurePlatformAdmins(context.Background(), rc, mock, []string{keep, add, "not-a-uuid"})
@@ -65,11 +66,19 @@ func TestEnsurePlatformAdmins(t *testing.T) {
 		require.NoError(t, mock.ExpectationsWereMet())
 
 		w := flatWrites(rc.writes)
-		// team admin tuple touched (create/touch)
+
+		// Legacy group-derived admin@team tuple is deleted (with the member relation
+		// so SpiceDB matches the exact tuple that was written).
 		assert.Contains(t, w, rebac.RelationshipUpdate{
-			Operation: rebac.RelationshipCreate, ResourceType: "platform", ResourceID: "system",
+			Operation: rebac.RelationshipDelete, ResourceType: "platform", ResourceID: "system",
 			Relation: "admin", SubjectType: "team", SubjectID: teamID.String(), SubjectRelation: "member",
 		})
+		// No admin@team tuple is ever (re)created.
+		for _, u := range w {
+			if u.Operation == rebac.RelationshipCreate && u.Relation == "admin" && u.SubjectType == "team" {
+				t.Fatalf("must not create admin@team tuple: %+v", u)
+			}
+		}
 		// missing config admin created
 		assert.Contains(t, w, rebac.RelationshipUpdate{
 			Operation: rebac.RelationshipCreate, ResourceType: "platform", ResourceID: "system",
@@ -87,10 +96,10 @@ func TestEnsurePlatformAdmins(t *testing.T) {
 			}
 		}
 
-		// lock the never-delete-admin invariant
+		// Ops-granted admin@user is NEVER touched by reconciliation.
 		for _, u := range w {
-			if u.Operation == rebac.RelationshipDelete && u.Relation != "bootstrap_admin" {
-				t.Fatalf("reconciliation must never delete a %q tuple: %+v", u.Relation, u)
+			if u.Relation == "admin" && u.SubjectType == "user" {
+				t.Fatalf("reconciliation must never touch an ops admin@user tuple: %+v", u)
 			}
 		}
 	})
@@ -122,13 +131,14 @@ func TestEnsurePlatformAdmins(t *testing.T) {
 		}
 	})
 
-	t.Run("empty config no-op", func(t *testing.T) {
+	t.Run("empty config still strips group admin and clears break-glass", func(t *testing.T) {
 		mock := newPool(t)
 		defer mock.Close()
 
 		rc := &recordingChecker{existing: []rebac.Relationship{
 			{Relation: "bootstrap_admin", SubjectType: "user", SubjectID: keep},
 			{Relation: "admin", SubjectType: "team", SubjectID: teamID.String()},
+			{Relation: "admin", SubjectType: "user", SubjectID: opsAdmin},
 		}}
 
 		err := EnsurePlatformAdmins(context.Background(), rc, mock, nil)
@@ -136,9 +146,9 @@ func TestEnsurePlatformAdmins(t *testing.T) {
 		require.NoError(t, mock.ExpectationsWereMet())
 
 		w := flatWrites(rc.writes)
-		// team admin tuple IS still touched (create/touch with member relation)
+		// legacy group-derived admin@team tuple is deleted
 		assert.Contains(t, w, rebac.RelationshipUpdate{
-			Operation: rebac.RelationshipCreate, ResourceType: "platform", ResourceID: "system",
+			Operation: rebac.RelationshipDelete, ResourceType: "platform", ResourceID: "system",
 			Relation: "admin", SubjectType: "team", SubjectID: teamID.String(), SubjectRelation: "member",
 		})
 		// present bootstrap_admin@user tuple IS deleted
@@ -146,10 +156,10 @@ func TestEnsurePlatformAdmins(t *testing.T) {
 			Operation: rebac.RelationshipDelete, ResourceType: "platform", ResourceID: "system",
 			Relation: "bootstrap_admin", SubjectType: "user", SubjectID: keep,
 		})
-		// assert NO delete targets the admin relation
+		// ops admin@user preserved
 		for _, u := range w {
-			if u.Operation == rebac.RelationshipDelete && u.Relation != "bootstrap_admin" {
-				t.Fatalf("reconciliation must never delete a %q tuple: %+v", u.Relation, u)
+			if u.Relation == "admin" && u.SubjectType == "user" {
+				t.Fatalf("reconciliation must never touch an ops admin@user tuple: %+v", u)
 			}
 		}
 	})
