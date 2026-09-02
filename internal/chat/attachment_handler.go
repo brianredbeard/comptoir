@@ -125,6 +125,19 @@ func (h *AttachmentHandler) HandleUpload(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	// Get MIME type for image validation
+	mimeType := header.Header.Get("Content-Type")
+	if mimeType == "" {
+		mimeType = "application/octet-stream"
+	}
+
+	// Validate image dimensions for image uploads (TM-023)
+	if err := ValidateImageDimensions(content, mimeType); err != nil {
+		slog.Warn("image dimension validation failed", "filename", header.Filename, "error", err)
+		api.WriteError(w, http.StatusBadRequest, "IMAGE_INVALID", "image dimensions exceed allowed limits")
+		return
+	}
+
 	// Generate unique ID for this upload
 	attID := uuid.New()
 
@@ -159,12 +172,6 @@ func (h *AttachmentHandler) HandleUpload(w http.ResponseWriter, r *http.Request)
 		slog.Error("write file failed", "error", err)
 		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to write file")
 		return
-	}
-
-	// Get MIME type
-	mimeType := header.Header.Get("Content-Type")
-	if mimeType == "" {
-		mimeType = "application/octet-stream"
 	}
 
 	// Detect category and extract content

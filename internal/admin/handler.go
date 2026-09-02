@@ -438,7 +438,8 @@ func (h *Handler) HandleRefreshModels(w http.ResponseWriter, r *http.Request) {
 
 	modelIDs, err := h.wizard.tester.TestProviderCredentials(r.Context(), provider.Type, creds)
 	if err != nil {
-		api.WriteError(w, http.StatusBadGateway, "DISCOVERY_FAILED", err.Error())
+		slog.Error("provider model discovery failed", "error", err)
+		api.WriteError(w, http.StatusBadGateway, "DISCOVERY_FAILED", "failed to discover models")
 		return
 	}
 

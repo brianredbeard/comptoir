@@ -105,11 +105,20 @@ func (h *Handler) HandleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	mimeType := header.Header.Get("Content-Type")
+
+	// Validate image dimensions for image uploads (TM-023)
+	if err := validateDocumentImageDimensions(content, mimeType); err != nil {
+		slog.Warn("document image dimension validation failed", "filename", header.Filename, "error", err)
+		api.WriteError(w, http.StatusBadRequest, "IMAGE_INVALID", "image dimensions exceed allowed limits")
+		return
+	}
+
 	// UploadedBy is nil for service accounts (no local user row)
 	doc := &models.Document{
 		WorkspaceID: workspaceID,
 		Filename:    header.Filename,
-		MimeType:    header.Header.Get("Content-Type"),
+		MimeType:    mimeType,
 		SizeBytes:   header.Size,
 		Status:      "pending",
 	}

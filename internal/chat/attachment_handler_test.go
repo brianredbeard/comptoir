@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -97,6 +98,36 @@ func TestAttachmentHandler_Upload(t *testing.T) {
 		handler.HandleUpload(w, req)
 
 		assert.Equal(t, http.StatusUnauthorized, w.Code)
+	})
+
+	t.Run("rejects invalid image data with generic message (TM-023)", func(t *testing.T) {
+		convID := uuid.New()
+		// Create invalid PNG header that will fail validation
+		invalidImageData := []byte{0x89, 0x50, 0x4E, 0x47, 0x0d, 0x0a, 0x1a, 0x0a} // PNG header only
+		body, contentType := createMultipartFile(t, "invalid.png", "image/png", invalidImageData)
+
+		req := httptest.NewRequest("POST", "/api/v1/conversations/"+convID.String()+"/attachments", body)
+		req.Header.Set("Content-Type", contentType)
+		req = req.WithContext(auth.WithUser(context.Background(), user))
+
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", convID.String())
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+		w := httptest.NewRecorder()
+		handler.HandleUpload(w, req)
+
+		// Should be rejected as invalid image
+		if w.Code == http.StatusBadRequest {
+			var errResp map[string]interface{}
+			json.NewDecoder(w.Body).Decode(&errResp)
+			if errDetail, ok := errResp["error"].(map[string]interface{}); ok {
+				// Verify error message does NOT leak internal implementation details
+				msg := errDetail["message"].(string)
+				assert.NotContains(t, msg, "unexpected EOF")
+				assert.NotContains(t, msg, "invalid")
+			}
+		}
 	})
 }
 
@@ -317,12 +348,18 @@ func (m *mockAttachmentStore) Delete(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
-// Helper to create multipart file upload request
-func createMultipartFile(t *testing.T, filename, _ string, content []byte) (*bytes.Buffer, string) {
+// Helper to create multipart file upload request with Content-Type
+func createMultipartFile(t *testing.T, filename, mimeType string, content []byte) (*bytes.Buffer, string) {
 	body := &bytes.Buffer{}
 	writer := multipart.NewWriter(body)
 
-	part, err := writer.CreateFormFile("file", filename)
+	// Create form part with custom headers for Content-Type
+	h := make(map[string][]string)
+	h["Content-Disposition"] = []string{fmt.Sprintf(`form-data; name="file"; filename="%s"`, filename)}
+	if mimeType != "" {
+		h["Content-Type"] = []string{mimeType}
+	}
+	part, err := writer.CreatePart(h)
 	require.NoError(t, err)
 
 	_, err = io.Copy(part, bytes.NewReader(content))

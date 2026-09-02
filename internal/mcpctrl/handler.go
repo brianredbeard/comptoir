@@ -388,7 +388,7 @@ func (h *Handler) HandleInvoke(w http.ResponseWriter, r *http.Request) {
 
 	if err := ProxyRequest(w, r, *def.EndpointURL, principal.PrincipalID, proxyCfg); err != nil {
 		slog.Error("mcp proxy failed", "server", def.Name, "error", err)
-		api.WriteError(w, http.StatusBadGateway, "PROXY_ERROR", err.Error())
+		api.WriteError(w, http.StatusBadGateway, "PROXY_ERROR", "failed to proxy request to MCP server")
 	}
 }
 
@@ -436,8 +436,8 @@ func (h *Handler) HandleTestConnection(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		slog.Error("mcp test connection failed", "server", def.Name, "error", err)
 		// Persist failure
-		h.store.UpdateHealth(r.Context(), id, "offline", 0, err.Error())
-		api.WriteError(w, http.StatusBadGateway, "CONNECTION_FAILED", err.Error())
+		h.store.UpdateHealth(r.Context(), id, "offline", 0, "connection test failed")
+		api.WriteError(w, http.StatusBadGateway, "CONNECTION_FAILED", "failed to connect to MCP server")
 		return
 	}
 

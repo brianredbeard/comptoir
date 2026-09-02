@@ -85,7 +85,8 @@ func (h *Handler) HandleResponses(w http.ResponseWriter, r *http.Request) {
 				oaiproto.WriteError(w, http.StatusForbidden, "response belongs to different principal or workspace")
 				return
 			}
-			oaiproto.WriteError(w, http.StatusInternalServerError, "failed to retrieve previous response: "+err.Error())
+			slog.Error("failed to retrieve previous response", "error", err)
+			oaiproto.WriteError(w, http.StatusInternalServerError, "failed to retrieve previous response")
 			return
 		}
 
@@ -366,9 +367,10 @@ func (h *Handler) handleResponsesStreaming(w http.ResponseWriter, ctx context.Co
 				})
 			}
 
+			slog.Error("runtime stream error", "error", err)
 			failedEvent := map[string]any{
 				"response": failedResp,
-				"error":    err.Error(),
+				"error":    "internal error",
 			}
 			if writeErr := sseWriter.WriteTypedEvent("response.failed", failedEvent); writeErr != nil {
 				slog.Warn("failed to write response.failed", "error", writeErr)

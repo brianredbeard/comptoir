@@ -674,7 +674,7 @@ func (h *Handler) HandleCreateInstall(w http.ResponseWriter, r *http.Request) {
 
 	if err := h.store.CreateInstall(r.Context(), install); err != nil {
 		slog.Error("create install failed", "error", err, "workspace_id", wsID, "blueprint_id", bpID)
-		api.WriteError(w, http.StatusBadRequest, "INSTALL_FAILED", err.Error())
+		api.WriteError(w, http.StatusBadRequest, "INSTALL_FAILED", "failed to create install")
 		return
 	}
 
@@ -943,7 +943,7 @@ func (h *Handler) HandleUpdateInstallVersion(w http.ResponseWriter, r *http.Requ
 
 	if err := h.store.UpdateInstallVersion(r.Context(), wsID, installID, versionID); err != nil {
 		slog.Error("repin install failed", "error", err, "install_id", installID, "new_version_id", versionID)
-		api.WriteError(w, http.StatusBadRequest, "REPIN_FAILED", err.Error())
+		api.WriteError(w, http.StatusBadRequest, "REPIN_FAILED", "failed to repin install")
 		return
 	}
 

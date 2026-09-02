@@ -498,6 +498,51 @@ func withSpecificUserPrincipal(req *http.Request, userID uuid.UUID) *http.Reques
 	return req.WithContext(ctx)
 }
 
+func TestHandleResponses_ErrorMessageDoesNotLeak(t *testing.T) {
+	// TM-013: Verify that internal errors are logged server-side but
+	// return generic messages to the client (no detail leak).
+	rt := newTestRuntime(nil, nil, nil)
+
+	mockStore := &mockResponseStore{
+		getErr: fmt.Errorf("database connection error: connection refused on host:5432"),
+	}
+	handler := NewHandler(rt, WithResponseStore(mockStore))
+
+	testUserID := uuid.New()
+	reqBody := `{"model":"gpt-4","input":"test","previous_response_id":"resp_123"}`
+	req := httptest.NewRequest("POST", "/openai/v1/responses", strings.NewReader(reqBody))
+	req = withSpecificUserPrincipal(req, testUserID)
+
+	w := httptest.NewRecorder()
+	handler.HandleResponses(w, req)
+
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("Status: got %d, want 500", w.Code)
+	}
+
+	// Verify response body does NOT contain the internal error detail
+	body := w.Body.String()
+	if strings.Contains(body, "connection refused") {
+		t.Error("Response leaked internal error detail: 'connection refused' should not be in response")
+	}
+	if strings.Contains(body, "host:5432") {
+		t.Error("Response leaked internal error detail: 'host:5432' should not be in response")
+	}
+	if strings.Contains(body, "database connection error") {
+		t.Error("Response leaked internal error detail: 'database connection error' should not be in response")
+	}
+
+	// Verify we have a generic, stable message
+	var errResp map[string]interface{}
+	json.NewDecoder(strings.NewReader(body)).Decode(&errResp)
+	if errDetail, ok := errResp["error"].(map[string]interface{}); ok {
+		msg := errDetail["message"].(string)
+		if msg != "failed to retrieve previous response" {
+			t.Errorf("Message: got %q, want 'failed to retrieve previous response'", msg)
+		}
+	}
+}
+
 func TestResponsesRouteRegistration(t *testing.T) {
 	mockExec := &mockExecutor{
 		completion: &providers.ChatCompletion{
