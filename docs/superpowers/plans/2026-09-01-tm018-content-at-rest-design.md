@@ -42,9 +42,11 @@ When an attachment's `mode == "rag"`, `HandleUpload` calls `IngestAttachmentToRA
 
 ---
 
-## 3. Prerequisite A (BLOCKING) — authenticated, authorized download handler for attachment files
+## 3. Prerequisite A — authenticated, authorized download handler for attachment files
 
-**Why it gates encryption:** files are served by an unauthenticated public static handler (`routepolicies.go:33`, `router.go:284`, `serve.go:12-42`). If files on disk become ciphertext envelopes, the public handler would serve **unreadable bytes**; decrypting inside the public handler would put decryption behind an **unauthenticated** endpoint — leaking every file to any anonymous caller. Encryption of files is therefore **blocked** until serving moves behind authn+authz.
+> **STATUS: COMPLETED (landed on `security/authz-hardening-phase2b2`, commits `a8fd48e` + `46ad255`).** The authenticated, conversation-authorized download handler `AttachmentHandler.HandleDownload` is live (`internal/chat/attachment_handler.go:423`), registered as `Permission{ResourceType:"conversation", Perm:"view", IDParam:"id", Scopes:["chat:read"]}` in the route table (`cmd/server/routepolicies.go:150`); the public `/public/uploads/*` static entry was removed and the upload response `URL` now points at the authenticated download path (`attachment_handler.go:268`). It additionally hardened stored-XSS handling beyond this design (strict inline raster allowlist + `Content-Security-Policy: default-src 'none'; sandbox` + `Cache-Control: private, no-store`). **The remaining §3 text below is retained as the original rationale/spec; encryption of files (§5.3) is no longer blocked on serving and can proceed once the owner decisions in "Remaining for the human owner" (attachment storage form, dual-read window) are made.**
+
+**Why it gated encryption (historical):** files were served by an unauthenticated public static handler (`routepolicies.go:33`, `router.go:284`, `serve.go:12-42`). If files on disk become ciphertext envelopes, the public handler would serve **unreadable bytes**; decrypting inside the public handler would put decryption behind an **unauthenticated** endpoint — leaking every file to any anonymous caller. Encryption of files was therefore **blocked** until serving moved behind authn+authz — which it now has.
 
 **Design — replace static serving with a streaming, conversation-authorized download handler:**
 

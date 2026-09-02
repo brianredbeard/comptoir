@@ -383,6 +383,12 @@ func (h *Handler) HandleMe(w http.ResponseWriter, r *http.Request) {
 
 	user, err := h.users.GetBySub(r.Context(), session.UserSub)
 	if err != nil {
+		// Fail-closed but diagnosable: a user-store outage degrades to the
+		// session-only response with platform_admin=false, which silently hides
+		// admin UI. Log it so operators can distinguish a DB failure from a
+		// genuinely absent user (see TM-004 review).
+		slog.Error("HandleMe: user lookup failed, degrading to session-only response",
+			"error", err, "sub", session.UserSub)
 		api.WriteJSON(w, http.StatusOK, map[string]interface{}{
 			"email":          session.Email,
 			"display_name":   session.DisplayName,

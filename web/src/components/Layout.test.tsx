@@ -35,7 +35,7 @@ describe('Layout', () => {
     expect(screen.getByRole('link', { name: 'Tokens' })).toBeInTheDocument();
   });
 
-  it('shows admin link for platform-admins in STANDARD mode', () => {
+  it('shows admin link when platform_admin is true (STANDARD mode)', () => {
     mockUseAuth.mockReturnValue({
       user: mockAdminUser,
       loading: false,
@@ -67,6 +67,43 @@ describe('Layout', () => {
     renderWithAuth(<Layout><div>Content</div></Layout>);
 
     expect(screen.queryByRole('link', { name: 'Admin' })).not.toBeInTheDocument();
+  });
+
+  // TM-004 decoupling: admin gating must follow the ReBAC-derived platform_admin
+  // flag, NOT Keycloak group membership. These two cases fail if the UI ever
+  // reverts to group-based authorization.
+  it('hides admin link for a platform-admins group member without platform_admin', () => {
+    mockUseAuth.mockReturnValue({
+      user: { ...mockUser, groups: ['platform-admins'], platform_admin: false },
+      loading: false,
+      logout: vi.fn(),
+    });
+
+    mockUseCapabilities.mockReturnValue({
+      capabilities: { Documents: true, Admin: true, Collaboration: true },
+      loading: false,
+    });
+
+    renderWithAuth(<Layout><div>Content</div></Layout>);
+
+    expect(screen.queryByRole('link', { name: 'Admin' })).not.toBeInTheDocument();
+  });
+
+  it('shows admin link for platform_admin without the platform-admins group', () => {
+    mockUseAuth.mockReturnValue({
+      user: { ...mockUser, groups: ['engineering'], platform_admin: true },
+      loading: false,
+      logout: vi.fn(),
+    });
+
+    mockUseCapabilities.mockReturnValue({
+      capabilities: { Documents: true, Admin: true, Collaboration: true },
+      loading: false,
+    });
+
+    renderWithAuth(<Layout><div>Content</div></Layout>);
+
+    expect(screen.getByRole('link', { name: 'Admin' })).toBeInTheDocument();
   });
 
   it('hides documents link when capability disabled', () => {

@@ -89,6 +89,47 @@ describe('App', () => {
     });
   });
 
+  // TM-004 decoupling: /admin gating follows the ReBAC-derived platform_admin
+  // flag, NOT Keycloak group membership.
+  it('does not render AdminPage for a platform-admins group member without platform_admin', async () => {
+    window.location.pathname = '/admin';
+
+    const authMock = await import('./auth/AuthProvider');
+    const spy = vi.spyOn(authMock, 'useAuth').mockReturnValue({
+      user: { id: '1', email: 'x@example.com', display_name: 'X', groups: ['platform-admins'], platform_admin: false },
+      loading: false,
+      logout: vi.fn(),
+    } as any);
+
+    const { container } = render(<App />);
+
+    await waitFor(() => {
+      expect((container.textContent || '').includes('Administration')).toBe(false);
+    });
+
+    spy.mockRestore();
+  });
+
+  it('renders AdminPage for platform_admin without the platform-admins group', async () => {
+    window.location.pathname = '/admin';
+
+    const authMock = await import('./auth/AuthProvider');
+    const spy = vi.spyOn(authMock, 'useAuth').mockReturnValue({
+      user: { id: '1', email: 'admin@example.com', display_name: 'Admin', groups: ['engineering'], platform_admin: true },
+      loading: false,
+      logout: vi.fn(),
+    } as any);
+
+    render(<App />);
+
+    await waitFor(() => {
+      const content = document.body.textContent || '';
+      expect(content.includes('Provider') || content.includes('Admin') || content.includes('User')).toBe(true);
+    });
+
+    spy.mockRestore();
+  });
+
   it('renders DocumentsPage for /documents path', async () => {
     window.location.pathname = '/documents';
 

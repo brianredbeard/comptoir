@@ -68,6 +68,32 @@ describe('HelpPage', () => {
     expect(adminCard).toBeInTheDocument();
   });
 
+  // TM-004 decoupling: admin content follows the ReBAC-derived platform_admin
+  // flag, NOT Keycloak group membership.
+  it('hides admin content for a platform-admins group member without platform_admin', () => {
+    mockedUseAuth.mockReturnValue({
+      user: { id: '1', email: 'x@example.com', display_name: 'X', groups: ['platform-admins'], platform_admin: false },
+      loading: false,
+      logout: vi.fn(),
+    });
+
+    const { container } = render(<HelpPage />);
+
+    expect(container.querySelector('#administration')).not.toBeInTheDocument();
+  });
+
+  it('shows admin content for platform_admin without the platform-admins group', () => {
+    mockedUseAuth.mockReturnValue({
+      user: { id: '1', email: 'x@example.com', display_name: 'X', groups: ['engineering'], platform_admin: true },
+      loading: false,
+      logout: vi.fn(),
+    });
+
+    const { container } = render(<HelpPage />);
+
+    expect(container.querySelector('#administration')).toBeInTheDocument();
+  });
+
   it('renders FAQ section', () => {
     mockedUseAuth.mockReturnValue({
       user: { id: '1', email: 'test@example.com', display_name: 'Test', groups: [] },
