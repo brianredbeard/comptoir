@@ -274,6 +274,11 @@ func run(logger *slog.Logger) error {
 		// Postgres mode (STANDARD/SCALED)
 		userStore = auth.NewUserStore(rt.DB.Pool.Pool)
 		patStore = auth.NewPATStore(rt.DB.Pool.Pool)
+		// Wire the HMAC secret for fast PAT lookup (if available)
+		if hmacSecret != "" {
+			patStore = patStore.WithHMACSecret([]byte(hmacSecret))
+			slog.Info("PAT HMAC indexing enabled", "secret_source", hmacSrc)
+		}
 
 		// Group sync only in STANDARD/SCALED with SpiceDB
 		if spiceClient, ok := rt.AuthzChecker.(*appRebac.Client); ok {

@@ -2,7 +2,9 @@ package auth
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
@@ -50,12 +52,30 @@ type PATPoolInterface interface {
 
 // PATStore handles PAT persistence
 type PATStore struct {
-	pool PATPoolInterface
+	pool    PATPoolInterface
+	hmacKey []byte
 }
 
 // NewPATStore creates a new PAT store
 func NewPATStore(pool *pgxpool.Pool) *PATStore {
 	return &PATStore{pool: pool}
+}
+
+// WithHMACSecret sets the HMAC key for fast token lookup (chainable)
+func (s *PATStore) WithHMACSecret(key []byte) *PATStore {
+	s.hmacKey = key
+	return s
+}
+
+// tokenHMAC computes the HMAC-SHA256 of a plaintext token for indexed lookup.
+// Returns nil if hmacKey is empty (legacy mode).
+func (s *PATStore) tokenHMAC(plaintext string) []byte {
+	if len(s.hmacKey) == 0 {
+		return nil
+	}
+	h := hmac.New(sha256.New, s.hmacKey)
+	h.Write([]byte(plaintext))
+	return h.Sum(nil)
 }
 
 // Create generates a new PAT, stores its hash, returns plaintext once
@@ -75,14 +95,17 @@ func (s *PATStore) Create(ctx context.Context, userID uuid.UUID, name string, sc
 	// Store salt+hash together
 	storedHash := append(salt, hash...)
 
+	// Compute token HMAC for indexed lookup (nil if no HMAC key set)
+	tokenHmac := s.tokenHMAC(plaintext)
+
 	pat := &PATWithToken{}
 	pat.Token = plaintext
 
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO personal_access_tokens (user_id, name, token_hash, scopes, expires_at)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO personal_access_tokens (user_id, name, token_hash, token_hmac, scopes, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6)
 		RETURNING id, created_at
-	`, userID, name, storedHash, scopes, expiresAt).Scan(&pat.ID, &pat.CreatedAt)
+	`, userID, name, storedHash, tokenHmac, scopes, expiresAt).Scan(&pat.ID, &pat.CreatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("create PAT: %w", err)
 	}
@@ -129,15 +152,66 @@ func (s *PATStore) Delete(ctx context.Context, id, userID uuid.UUID) error {
 	return nil
 }
 
-// ValidateToken checks a plaintext PAT against stored hashes
+// ValidateToken checks a plaintext PAT against stored hashes.
+// If HMAC key is set: fast indexed lookup by token_hmac, then argon2 verify.
+// If no HMAC key (legacy mode): scans rows with token_hmac IS NULL and argon2-verifies.
 // Returns userID, scopes, and error
 func (s *PATStore) ValidateToken(ctx context.Context, plaintext string) (uuid.UUID, []string, error) {
+	// Fast path: HMAC-indexed lookup if key is set
+	if len(s.hmacKey) > 0 {
+		tokenHmac := s.tokenHMAC(plaintext)
+		rows, err := s.pool.Query(ctx, `
+			SELECT id, user_id, token_hash, scopes, expires_at
+			FROM personal_access_tokens
+			WHERE token_hmac = $1
+		`, tokenHmac)
+		if err != nil {
+			return uuid.Nil, nil, fmt.Errorf("query PATs by HMAC: %w", err)
+		}
+		defer rows.Close()
+
+		for rows.Next() {
+			var id, userID uuid.UUID
+			var storedHash []byte
+			var scopes []string
+			var expiresAt *time.Time
+
+			if err := rows.Scan(&id, &userID, &storedHash, &scopes, &expiresAt); err != nil {
+				continue
+			}
+
+			// Check expiry
+			if expiresAt != nil && time.Now().After(*expiresAt) {
+				continue
+			}
+
+			// Verify hash: first 16 bytes are salt, rest is hash
+			if len(storedHash) < 17 {
+				continue
+			}
+			salt := storedHash[:16]
+			expectedHash := storedHash[16:]
+
+			computed := argon2.IDKey([]byte(plaintext), salt, argon2Time, argon2Memory, argon2Threads, argon2KeyLen)
+
+			// Constant-time comparison to avoid a timing side channel.
+			if subtle.ConstantTimeCompare(computed, expectedHash) == 1 {
+				// Update last_used_at
+				s.pool.Exec(ctx, `UPDATE personal_access_tokens SET last_used_at = NOW() WHERE id = $1`, id)
+				return userID, scopes, nil
+			}
+		}
+		// HMAC lookup found no match; fall through to legacy scan
+	}
+
+	// Legacy fallback: scan rows with NULL token_hmac (pre-migration tokens)
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, user_id, token_hash, scopes, expires_at
 		FROM personal_access_tokens
+		WHERE token_hmac IS NULL
 	`)
 	if err != nil {
-		return uuid.Nil, nil, fmt.Errorf("query PATs: %w", err)
+		return uuid.Nil, nil, fmt.Errorf("query legacy PATs: %w", err)
 	}
 	defer rows.Close()
 
@@ -165,8 +239,7 @@ func (s *PATStore) ValidateToken(ctx context.Context, plaintext string) (uuid.UU
 
 		computed := argon2.IDKey([]byte(plaintext), salt, argon2Time, argon2Memory, argon2Threads, argon2KeyLen)
 
-		// Constant-time comparison to avoid a timing side channel. ConstantTimeCompare
-		// returns 0 (not 1) when the lengths differ, so the length check is implicit.
+		// Constant-time comparison to avoid a timing side channel.
 		if subtle.ConstantTimeCompare(computed, expectedHash) == 1 {
 			// Update last_used_at
 			s.pool.Exec(ctx, `UPDATE personal_access_tokens SET last_used_at = NOW() WHERE id = $1`, id)

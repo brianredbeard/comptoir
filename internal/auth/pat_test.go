@@ -2,7 +2,9 @@ package auth
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"regexp"
 	"strings"
@@ -26,6 +28,13 @@ func makeStoredHash(t *testing.T, plaintext string) []byte {
 	require.NoError(t, err)
 	hash := argon2.IDKey([]byte(plaintext), salt, argon2Time, argon2Memory, argon2Threads, argon2KeyLen)
 	return append(salt, hash...)
+}
+
+// makeTokenHMAC computes the HMAC-SHA256 of a token using the given key.
+func makeTokenHMAC(key []byte, plaintext string) []byte {
+	h := hmac.New(sha256.New, key)
+	h.Write([]byte(plaintext))
+	return h.Sum(nil)
 }
 
 func TestPATStore_ValidateToken_Success(t *testing.T) {
@@ -91,12 +100,13 @@ func TestPATStore_ValidateToken_QueryError(t *testing.T) {
 
 	store := &PATStore{pool: mock}
 
+	// Without HMAC key, should only query WHERE token_hmac IS NULL
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT id, user_id, token_hash, scopes, expires_at`)).
 		WillReturnError(errors.New("db down"))
 
 	_, _, err = store.ValidateToken(context.Background(), "cpat_anything")
 	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "query PATs")
+	assert.Contains(t, err.Error(), "query legacy PATs")
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
@@ -120,9 +130,9 @@ func TestPATStore_Create(t *testing.T) {
 		AddRow(patID, now)
 
 	// The Create method generates token_hash internally, so we use AnyArg()
-	// Also use AnyArg for expiresAt since nil type checking is strict
+	// Also use AnyArg for token_hmac and expiresAt since nil type checking is strict
 	mock.ExpectQuery(regexp.QuoteMeta(`INSERT INTO personal_access_tokens`)).
-		WithArgs(userID, "My Token", pgxmock.AnyArg(), []string{"read", "write"}, pgxmock.AnyArg()).
+		WithArgs(userID, "My Token", pgxmock.AnyArg(), pgxmock.AnyArg(), []string{"read", "write"}, pgxmock.AnyArg()).
 		WillReturnRows(rows)
 
 	pat, err := store.Create(ctx, userID, "My Token", []string{"read", "write"}, nil)
@@ -244,6 +254,145 @@ func TestPATStore_ValidateToken(t *testing.T) {
 		// Testing the expiry logic requires setting up a token that's expired
 		// This is tested via the logic in ValidateToken checking expiresAt
 		// The actual hash validation is crypto - we trust argon2
+	})
+}
+
+func TestPATStore_Create_WithHMACKey(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	require.NoError(t, err)
+	defer mock.Close()
+
+	hmacKey := []byte("test-hmac-secret-32-bytes-long!")
+	store := NewPATStore(nil)
+	store.pool = mock
+	store = store.WithHMACSecret(hmacKey)
+	ctx := context.Background()
+
+	userID := uuid.New()
+	patID := uuid.New()
+	now := time.Now()
+
+	rows := pgxmock.NewRows([]string{"id", "created_at"}).
+		AddRow(patID, now)
+
+	// The CREATE should include the token_hmac argument
+	mock.ExpectQuery(regexp.QuoteMeta(`INSERT INTO personal_access_tokens`)).
+		WithArgs(userID, "Test Token", pgxmock.AnyArg(), pgxmock.AnyArg(), []string{"read", "write"}, pgxmock.AnyArg()).
+		WillReturnRows(rows)
+
+	pat, err := store.Create(ctx, userID, "Test Token", []string{"read", "write"}, nil)
+	require.NoError(t, err)
+	assert.NotNil(t, pat)
+	assert.Equal(t, patID, pat.ID)
+	assert.True(t, strings.HasPrefix(pat.Token, "cpat_"))
+
+	err = mock.ExpectationsWereMet()
+	assert.NoError(t, err)
+}
+
+func TestPATStore_ValidateToken_WithHMACKey(t *testing.T) {
+	t.Run("fast path: HMAC lookup and argon2 verify", func(t *testing.T) {
+		mock, err := pgxmock.NewPool()
+		require.NoError(t, err)
+		defer mock.Close()
+
+		hmacKey := []byte("test-hmac-secret-32-bytes-long!")
+		store := NewPATStore(nil)
+		store.pool = mock
+		store = store.WithHMACSecret(hmacKey)
+		ctx := context.Background()
+
+		plaintext := "cpat_realvalidtoken"
+		userID := uuid.New()
+		patID := uuid.New()
+		storedHash := makeStoredHash(t, plaintext)
+		tokenHmac := makeTokenHMAC(hmacKey, plaintext)
+
+		// HMAC lookup should use WHERE token_hmac = $1
+		mock.ExpectQuery(regexp.QuoteMeta(`SELECT id, user_id, token_hash, scopes, expires_at`)).
+			WithArgs(tokenHmac).
+			WillReturnRows(pgxmock.NewRows([]string{"id", "user_id", "token_hash", "scopes", "expires_at"}).
+				AddRow(patID, userID, storedHash, []string{"read", "write"}, nil))
+
+		mock.ExpectExec(regexp.QuoteMeta(`UPDATE personal_access_tokens SET last_used_at = NOW()`)).
+			WithArgs(patID).
+			WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+
+		gotUser, gotScopes, err := store.ValidateToken(ctx, plaintext)
+		require.NoError(t, err)
+		assert.Equal(t, userID, gotUser)
+		assert.Equal(t, []string{"read", "write"}, gotScopes)
+		assert.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("legacy fallback: NULL token_hmac rows", func(t *testing.T) {
+		mock, err := pgxmock.NewPool()
+		require.NoError(t, err)
+		defer mock.Close()
+
+		hmacKey := []byte("test-hmac-secret-32-bytes-long!")
+		store := NewPATStore(nil)
+		store.pool = mock
+		store = store.WithHMACSecret(hmacKey)
+		ctx := context.Background()
+
+		plaintext := "cpat_legacytoken"
+		userID := uuid.New()
+		patID := uuid.New()
+		storedHash := makeStoredHash(t, plaintext)
+		tokenHmac := makeTokenHMAC(hmacKey, plaintext)
+
+		// First query (HMAC lookup) returns no rows
+		mock.ExpectQuery(regexp.QuoteMeta(`SELECT id, user_id, token_hash, scopes, expires_at`)).
+			WithArgs(tokenHmac).
+			WillReturnRows(pgxmock.NewRows([]string{"id", "user_id", "token_hash", "scopes", "expires_at"}))
+
+		// Second query (legacy fallback) scans NULL token_hmac rows
+		mock.ExpectQuery(regexp.QuoteMeta(`SELECT id, user_id, token_hash, scopes, expires_at`)).
+			WillReturnRows(pgxmock.NewRows([]string{"id", "user_id", "token_hash", "scopes", "expires_at"}).
+				AddRow(patID, userID, storedHash, []string{"read"}, nil))
+
+		mock.ExpectExec(regexp.QuoteMeta(`UPDATE personal_access_tokens SET last_used_at = NOW()`)).
+			WithArgs(patID).
+			WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+
+		gotUser, gotScopes, err := store.ValidateToken(ctx, plaintext)
+		require.NoError(t, err)
+		assert.Equal(t, userID, gotUser)
+		assert.Equal(t, []string{"read"}, gotScopes)
+		assert.NoError(t, mock.ExpectationsWereMet())
+	})
+}
+
+func TestPATStore_ValidateToken_NoHMACKey(t *testing.T) {
+	t.Run("legacy mode: scans only NULL token_hmac rows", func(t *testing.T) {
+		mock, err := pgxmock.NewPool()
+		require.NoError(t, err)
+		defer mock.Close()
+
+		store := NewPATStore(nil)
+		store.pool = mock // no HMAC key set
+		ctx := context.Background()
+
+		plaintext := "cpat_legacytoken"
+		userID := uuid.New()
+		patID := uuid.New()
+		storedHash := makeStoredHash(t, plaintext)
+
+		// Without HMAC key, should only query WHERE token_hmac IS NULL
+		mock.ExpectQuery(regexp.QuoteMeta(`SELECT id, user_id, token_hash, scopes, expires_at`)).
+			WillReturnRows(pgxmock.NewRows([]string{"id", "user_id", "token_hash", "scopes", "expires_at"}).
+				AddRow(patID, userID, storedHash, []string{"read"}, nil))
+
+		mock.ExpectExec(regexp.QuoteMeta(`UPDATE personal_access_tokens SET last_used_at = NOW()`)).
+			WithArgs(patID).
+			WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+
+		gotUser, gotScopes, err := store.ValidateToken(ctx, plaintext)
+		require.NoError(t, err)
+		assert.Equal(t, userID, gotUser)
+		assert.Equal(t, []string{"read"}, gotScopes)
+		assert.NoError(t, mock.ExpectationsWereMet())
 	})
 }
 
