@@ -19,6 +19,9 @@ type fakeChecker struct {
 	writeErr  error
 	readErr   error
 	readCalls int
+	// order, when set, records the relative ordering of audit/mutation calls so
+	// tests can assert the durable intent event precedes the ReBAC write.
+	order *[]string
 }
 
 func (f *fakeChecker) Check(context.Context, rebac.CheckRequest) (bool, error) {
@@ -34,6 +37,9 @@ func (f *fakeChecker) LookupSubjects(context.Context, rebac.LookupRequest) ([]st
 	panic("LookupSubjects not expected")
 }
 func (f *fakeChecker) WriteRelationships(_ context.Context, u []rebac.RelationshipUpdate) error {
+	if f.order != nil {
+		*f.order = append(*f.order, "write")
+	}
 	if f.writeErr != nil {
 		return f.writeErr
 	}
@@ -48,9 +54,14 @@ func (f *fakeChecker) ReadRelationships(context.Context, rebac.ReadRelationships
 	return f.existing, nil
 }
 
-// recordingAudit captures AuditFunc invocations.
+// recordingAudit captures AuditFunc invocations. failOn, when set, makes the
+// returned AuditFunc return the mapped error for a given action (simulating a
+// durable-audit write failure); order, when set, records call ordering shared
+// with a fakeChecker.
 type recordingAudit struct {
-	calls []auditCall
+	calls  []auditCall
+	failOn map[string]error
+	order  *[]string
 }
 
 type auditCall struct {
@@ -60,8 +71,17 @@ type auditCall struct {
 }
 
 func (r *recordingAudit) fn() AuditFunc {
-	return func(action, resourceID string, detail map[string]any) {
+	return func(action, resourceID string, detail map[string]any) error {
 		r.calls = append(r.calls, auditCall{action, resourceID, detail})
+		if r.order != nil {
+			*r.order = append(*r.order, "audit:"+action)
+		}
+		if r.failOn != nil {
+			if err, ok := r.failOn[action]; ok {
+				return err
+			}
+		}
+		return nil
 	}
 }
 
@@ -71,8 +91,9 @@ func TestGrant(t *testing.T) {
 	const upper = "5F9E4A2B-1C3D-4E5F-8A9B-0C1D2E3F4A5B"
 	const canonical = "5f9e4a2b-1c3d-4e5f-8a9b-0c1d2e3f4a5b"
 
-	checker := &fakeChecker{}
-	audit := &recordingAudit{}
+	order := []string{}
+	checker := &fakeChecker{order: &order}
+	audit := &recordingAudit{order: &order}
 
 	require.NoError(t, Grant(context.Background(), checker, audit.fn(), upper))
 
@@ -88,17 +109,23 @@ func TestGrant(t *testing.T) {
 		SubjectID:    canonical,
 	}, checker.writes[0][0])
 
-	// Exactly one audit event with the grant action, targeting the canonical user.
-	require.Len(t, audit.calls, 1)
-	assert.Equal(t, ActionGrant, audit.calls[0].action)
-	assert.Equal(t, "system", audit.calls[0].resourceID)
-	assert.Equal(t, canonical, audit.calls[0].detail["subject_id"])
+	// Two audit events: durable intent (attempt) then success (grant), both
+	// targeting the canonical user.
+	require.Len(t, audit.calls, 2)
+	assert.Equal(t, ActionGrantAttempt, audit.calls[0].action)
+	assert.Equal(t, ActionGrant, audit.calls[1].action)
+	assert.Equal(t, "system", audit.calls[1].resourceID)
+	assert.Equal(t, canonical, audit.calls[1].detail["subject_id"])
+
+	// The durable intent MUST be written before the ReBAC mutation.
+	assert.Equal(t, []string{"audit:" + ActionGrantAttempt, "write", "audit:" + ActionGrant}, order)
 }
 
 func TestRevoke(t *testing.T) {
 	const id = "5f9e4a2b-1c3d-4e5f-8a9b-0c1d2e3f4a5b"
-	checker := &fakeChecker{}
-	audit := &recordingAudit{}
+	order := []string{}
+	checker := &fakeChecker{order: &order}
+	audit := &recordingAudit{order: &order}
 
 	require.NoError(t, Revoke(context.Background(), checker, audit.fn(), id))
 
@@ -113,9 +140,11 @@ func TestRevoke(t *testing.T) {
 		SubjectID:    id,
 	}, checker.writes[0][0])
 
-	require.Len(t, audit.calls, 1)
-	assert.Equal(t, ActionRevoke, audit.calls[0].action)
-	assert.Equal(t, id, audit.calls[0].detail["subject_id"])
+	require.Len(t, audit.calls, 2)
+	assert.Equal(t, ActionRevokeAttempt, audit.calls[0].action)
+	assert.Equal(t, ActionRevoke, audit.calls[1].action)
+	assert.Equal(t, id, audit.calls[1].detail["subject_id"])
+	assert.Equal(t, []string{"audit:" + ActionRevokeAttempt, "write", "audit:" + ActionRevoke}, order)
 }
 
 func TestGrantInvalidUUID(t *testing.T) {
@@ -144,7 +173,17 @@ func TestGrantPropagatesWriteError(t *testing.T) {
 
 	err := Grant(context.Background(), checker, audit.fn(), "5f9e4a2b-1c3d-4e5f-8a9b-0c1d2e3f4a5b")
 	require.Error(t, err)
-	assert.Empty(t, audit.calls, "no audit event when the write fails")
+	assert.Empty(t, checker.writes, "no successful ReBAC write recorded on failure")
+
+	// The attempt intent is recorded before the mutation, and a best-effort
+	// failed event is recorded after; no success event is emitted.
+	require.Len(t, audit.calls, 2)
+	assert.Equal(t, ActionGrantAttempt, audit.calls[0].action)
+	assert.Equal(t, ActionGrantFailed, audit.calls[1].action)
+	assert.Contains(t, audit.calls[1].detail["error"], "spicedb down")
+	for _, c := range audit.calls {
+		assert.NotEqual(t, ActionGrant, c.action, "no success event when the write fails")
+	}
 }
 
 func TestList(t *testing.T) {
@@ -189,55 +228,59 @@ func TestListReadError(t *testing.T) {
 	require.Error(t, err)
 }
 
-// failingAudit is an AuditFunc that always fails, for testing the guarantee that
-// a successful ReBAC mutation followed by a failed audit insert results in a
-// non-zero error.
-func failingAudit(action, resourceID string, detail map[string]any) {
-	// This should be called by Grant/Revoke after the ReBAC write succeeds, and
-	// the caller (main.go) is responsible for checking the audit error and
-	// returning it as a hard failure.
-}
-
-// TestGrantAuditFailureGuarantee verifies that a successful ReBAC mutation
-// followed by an audit failure must be surfaced as a hard error in the CLI
-// (not silently swallowed). This is enforced by main.go's auditFunc which
-// captures errors in a pointer and returns them if non-nil.
-//
-// Here we test the core guarantee: adminctl.Grant doesn't suppress the audit
-// error — it calls the AuditFunc and lets the caller (main.go) decide what to
-// do with audit failures. The caller is responsible for the hard-error contract.
-func TestGrantAuditFailureContract(t *testing.T) {
+// TestGrantAbortsOnIntentFailure verifies the durable-intent guarantee: if the
+// pre-mutation intent audit write fails, Grant aborts BEFORE any ReBAC write, so
+// authority is never changed without a durable record of the attempt.
+func TestGrantAbortsOnIntentFailure(t *testing.T) {
 	const userID = "5f9e4a2b-1c3d-4e5f-8a9b-0c1d2e3f4a5b"
 	checker := &fakeChecker{}
-	audit := &recordingAudit{}
+	audit := &recordingAudit{failOn: map[string]error{
+		ActionGrantAttempt: errors.New("audit db down"),
+	}}
 
-	// Grant succeeds and calls the audit function.
 	err := Grant(context.Background(), checker, audit.fn(), userID)
-	require.NoError(t, err)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "audit intent")
+	assert.Empty(t, checker.writes, "no ReBAC write when the intent audit fails")
 
-	// The audit function is called even if it were to fail (the caller handles
-	// errors captured in the auditErr pointer in main.go).
+	// Only the attempt was tried; no success or failed event.
 	require.Len(t, audit.calls, 1)
-	assert.Equal(t, ActionGrant, audit.calls[0].action)
-
-	// The contract is that an audit failure doesn't prevent the ReBAC write from
-	// happening — the write succeeds first, audit is attempted second. The CLI
-	// main() wires this via auditFunc which captures errors in a *error pointer
-	// and returns them at the end (line 137–139 of main.go).
-	//
-	// A different way to verify this: a test in main_test.go (if one existed)
-	// could invoke the full CLI with a failing audit sink and verify exit code != 0.
+	assert.Equal(t, ActionGrantAttempt, audit.calls[0].action)
 }
 
-// TestRevokeAuditFailureContract mirrors TestGrantAuditFailureContract for Revoke.
-func TestRevokeAuditFailureContract(t *testing.T) {
+// TestRevokeAbortsOnIntentFailure mirrors the intent-failure guarantee for Revoke.
+func TestRevokeAbortsOnIntentFailure(t *testing.T) {
 	const userID = "5f9e4a2b-1c3d-4e5f-8a9b-0c1d2e3f4a5b"
 	checker := &fakeChecker{}
-	audit := &recordingAudit{}
+	audit := &recordingAudit{failOn: map[string]error{
+		ActionRevokeAttempt: errors.New("audit db down"),
+	}}
 
 	err := Revoke(context.Background(), checker, audit.fn(), userID)
-	require.NoError(t, err)
-
+	require.Error(t, err)
+	assert.Empty(t, checker.writes, "no ReBAC write when the intent audit fails")
 	require.Len(t, audit.calls, 1)
-	assert.Equal(t, ActionRevoke, audit.calls[0].action)
+	assert.Equal(t, ActionRevokeAttempt, audit.calls[0].action)
+}
+
+// TestGrantSuccessAuditFailureIsHardError verifies that when the ReBAC change is
+// live but the post-mutation success audit fails, Grant returns a hard error so
+// the CLI exits non-zero. The durable intent row already records the attempt, so
+// the change is never silently unaudited.
+func TestGrantSuccessAuditFailureIsHardError(t *testing.T) {
+	const userID = "5f9e4a2b-1c3d-4e5f-8a9b-0c1d2e3f4a5b"
+	checker := &fakeChecker{}
+	audit := &recordingAudit{failOn: map[string]error{
+		ActionGrant: errors.New("audit db down"),
+	}}
+
+	err := Grant(context.Background(), checker, audit.fn(), userID)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "success audit")
+
+	// The ReBAC write DID happen, and both intent and success were attempted.
+	require.Len(t, checker.writes, 1)
+	require.Len(t, audit.calls, 2)
+	assert.Equal(t, ActionGrantAttempt, audit.calls[0].action)
+	assert.Equal(t, ActionGrant, audit.calls[1].action)
 }

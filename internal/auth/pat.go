@@ -8,6 +8,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -89,7 +90,9 @@ func (s *PATStore) Create(ctx context.Context, userID uuid.UUID, name string, sc
 
 	// Hash with argon2
 	salt := make([]byte, 16)
-	rand.Read(salt)
+	if _, err := rand.Read(salt); err != nil {
+		return nil, fmt.Errorf("generate salt: %w", err)
+	}
 	hash := argon2.IDKey([]byte(plaintext), salt, argon2Time, argon2Memory, argon2Threads, argon2KeyLen)
 
 	// Store salt+hash together
@@ -243,6 +246,26 @@ func (s *PATStore) ValidateToken(ctx context.Context, plaintext string) (uuid.UU
 		if subtle.ConstantTimeCompare(computed, expectedHash) == 1 {
 			// Update last_used_at
 			s.pool.Exec(ctx, `UPDATE personal_access_tokens SET last_used_at = NOW() WHERE id = $1`, id)
+
+			// Opportunistic migration: if an HMAC key is configured, backfill
+			// token_hmac for this legacy row so a repeatedly-used token migrates to
+			// the indexed fast path and stops hitting the full-table legacy scan.
+			// Best-effort: a failure here must NOT fail validation.
+			//
+			// NOTE (operational follow-up): legacy (token_hmac IS NULL) rows should
+			// be given an expiry/revocation deadline so the legacy scan path can be
+			// retired. Rotating the gateway HMAC key requires a dual-key migration
+			// (validate against old+new, rewrite token_hmac with the new key) — that
+			// is documented here but intentionally NOT implemented in this path.
+			if len(s.hmacKey) > 0 {
+				if tokenHmac := s.tokenHMAC(plaintext); tokenHmac != nil {
+					if _, err := s.pool.Exec(ctx,
+						`UPDATE personal_access_tokens SET token_hmac = $1 WHERE id = $2`,
+						tokenHmac, id); err != nil {
+						slog.Warn("PAT legacy token_hmac backfill failed", "id", id, "error", err)
+					}
+				}
+			}
 			return userID, scopes, nil
 		}
 	}

@@ -338,6 +338,8 @@ func TestAttachmentHandler_Download(t *testing.T) {
 		assert.Equal(t, "text/plain", w.Header().Get("Content-Type"))
 		assert.Contains(t, w.Header().Get("Content-Disposition"), "attachment")
 		assert.Contains(t, w.Header().Get("Content-Disposition"), "doc.txt")
+		// Authorized content must not be cached by shared caches/proxies.
+		assert.Equal(t, "private, no-store", w.Header().Get("Cache-Control"))
 		assert.Equal(t, "hello world", w.Body.String())
 	})
 

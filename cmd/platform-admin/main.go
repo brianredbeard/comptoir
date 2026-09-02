@@ -126,24 +126,17 @@ func run(args []string) error {
 
 	store := audit.NewStore(pool.Pool)
 	actorID, actorType := operatorIdentity()
-	auditErr := new(error)
-	af := auditFunc(ctx, store, actorID, actorType, auditErr)
+	af := auditFunc(ctx, store, actorID, actorType)
 
 	switch cmd {
 	case "grant":
 		if err := adminctl.Grant(ctx, checker, af, args[1]); err != nil {
 			return err
 		}
-		if *auditErr != nil {
-			return fmt.Errorf("granted platform admin but FAILED to write audit row: %w", *auditErr)
-		}
 		fmt.Printf("granted platform admin to user:%s (actor %s)\n", args[1], actorID)
 	case "revoke":
 		if err := adminctl.Revoke(ctx, checker, af, args[1]); err != nil {
 			return err
-		}
-		if *auditErr != nil {
-			return fmt.Errorf("revoked platform admin but FAILED to write audit row: %w", *auditErr)
 		}
 		fmt.Printf("revoked platform admin from user:%s (actor %s)\n", args[1], actorID)
 	}
@@ -151,19 +144,20 @@ func run(args []string) error {
 }
 
 // auditFunc returns an AuditFunc that writes the audit event SYNCHRONOUSLY via
-// audit.Store.Insert (a single blocking SQL INSERT). A short-lived CLI cannot
-// rely on audit.Logger's async, best-effort background writer — its buffer may
-// not flush before the process exits. Insert commits the row inline, so a
-// successful mutation always leaves a durable audit trail; any insert error is
-// captured in outErr for the caller to surface as a hard failure.
-func auditFunc(ctx context.Context, store *audit.Store, actorID, actorType string, outErr *error) adminctl.AuditFunc {
-	return func(action, resourceID string, detail map[string]any) {
+// audit.Store.Insert (a single blocking SQL INSERT) and returns any error. A
+// short-lived CLI cannot rely on audit.Logger's async, best-effort background
+// writer — its buffer may not flush before the process exits. Insert commits the
+// row inline, so a successful mutation always leaves a durable audit trail.
+// Returning the error lets adminctl enforce its atomic-ish ordering: a failed
+// intent write aborts before the mutation, and a failed success write surfaces
+// as a hard, non-zero-exit error.
+func auditFunc(ctx context.Context, store *audit.Store, actorID, actorType string) adminctl.AuditFunc {
+	return func(action, resourceID string, detail map[string]any) error {
 		var raw json.RawMessage
 		if detail != nil {
 			b, err := json.Marshal(detail)
 			if err != nil {
-				*outErr = fmt.Errorf("marshal audit detail: %w", err)
-				return
+				return fmt.Errorf("marshal audit detail: %w", err)
 			}
 			raw = b
 		}
@@ -177,8 +171,9 @@ func auditFunc(ctx context.Context, store *audit.Store, actorID, actorType strin
 			Detail:       raw,
 		}
 		if err := store.Insert(ctx, ev); err != nil {
-			*outErr = fmt.Errorf("insert audit event: %w", err)
+			return fmt.Errorf("insert audit event: %w", err)
 		}
+		return nil
 	}
 }
 

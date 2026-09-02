@@ -64,6 +64,9 @@ Environment=CHATPLATFORM_EXTERNAL_URL=${EXTERNAL_URL}
 # Bootstrap admins (comma-separated UUIDs) — from operator config
 Environment=CHATPLATFORM_BOOTSTRAP_ADMINS=${BOOTSTRAP_ADMINS}
 
+# Admin MFA step-up minimum ACR — REQUIRED in standard/scaled (fails closed if unset)
+Environment=CHATPLATFORM_ADMIN_STEPUP_MIN_ACR=${ADMIN_STEPUP_MIN_ACR}
+
 HealthCmd=wget -qO- http://localhost:8080/healthz || exit 1
 HealthInterval=10s
 HealthRetries=5

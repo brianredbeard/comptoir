@@ -244,12 +244,13 @@ func TestValidateSecurity(t *testing.T) {
 	// A fully-hardened config used as the baseline for "secure" cases.
 	secure := func() *Config {
 		return &Config{
-			Mode:          "standard",
-			EncryptionKey: strings.Repeat("ab", 32), // valid 32-byte (64 hex) key
-			DB:            DatabaseConfig{Password: "s3cret", SSLMode: "require"},
-			Keycloak:      KeycloakConfig{URL: "https://kc.example.com", ClientSecret: "real-secret"},
-			SpiceDB:       SpiceDBConfig{Token: "real-token", Insecure: false},
-			Vault:         VaultConfig{Token: "real-vault-token"},
+			Mode:              "standard",
+			EncryptionKey:     strings.Repeat("ab", 32), // valid 32-byte (64 hex) key
+			DB:                DatabaseConfig{Password: "s3cret", SSLMode: "require"},
+			Keycloak:          KeycloakConfig{URL: "https://kc.example.com", ClientSecret: "real-secret"},
+			SpiceDB:           SpiceDBConfig{Token: "real-token", Insecure: false},
+			Vault:             VaultConfig{Token: "real-vault-token"},
+			AdminStepUpMinACR: "aal2", // required in non-dev (TM-004)
 		}
 	}
 
@@ -377,10 +378,10 @@ func TestAdminStepUpMinACR(t *testing.T) {
 	})
 }
 
-func TestValidateSecurity_StepUpWarning(t *testing.T) {
-	// The warning path: AdminStepUpMinACR is empty in non-dev mode, which should
-	// not error but should emit a warning. This test verifies the path doesn't
-	// error when AdminStepUpMinACR is unset.
+func TestValidateSecurity_StepUp(t *testing.T) {
+	// Mandatory MFA step-up (TM-004): in non-dev modes an unset AdminStepUpMinACR
+	// fails closed (fatal config error) so sensitive admin actions can never run
+	// without MFA. In dev mode it is permissive.
 	secure := func() *Config {
 		return &Config{
 			Mode:              "standard",
@@ -389,16 +390,26 @@ func TestValidateSecurity_StepUpWarning(t *testing.T) {
 			Keycloak:          KeycloakConfig{URL: "https://kc.example.com", ClientSecret: "real-secret"},
 			SpiceDB:           SpiceDBConfig{Token: "real-token", Insecure: false},
 			Vault:             VaultConfig{Token: "real-vault-token"},
-			AdminStepUpMinACR: "", // unset — should warn but not error
+			AdminStepUpMinACR: "", // unset — should be a fatal error in non-dev
 		}
 	}
 
-	t.Run("unset AdminStepUpMinACR in standard mode warns but does not error", func(t *testing.T) {
+	t.Run("unset AdminStepUpMinACR in standard mode is a fatal error", func(t *testing.T) {
 		c := secure()
-		assert.NoError(t, c.ValidateSecurity())
+		err := c.ValidateSecurity()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "CHATPLATFORM_ADMIN_STEPUP_MIN_ACR")
 	})
 
-	t.Run("set AdminStepUpMinACR in standard mode does not warn", func(t *testing.T) {
+	t.Run("unset AdminStepUpMinACR in scaled mode is a fatal error", func(t *testing.T) {
+		c := secure()
+		c.Mode = "scaled"
+		err := c.ValidateSecurity()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "CHATPLATFORM_ADMIN_STEPUP_MIN_ACR")
+	})
+
+	t.Run("set AdminStepUpMinACR in standard mode is OK", func(t *testing.T) {
 		c := secure()
 		c.AdminStepUpMinACR = "aal2"
 		assert.NoError(t, c.ValidateSecurity())

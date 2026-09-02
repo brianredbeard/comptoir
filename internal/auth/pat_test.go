@@ -356,11 +356,59 @@ func TestPATStore_ValidateToken_WithHMACKey(t *testing.T) {
 			WithArgs(patID).
 			WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 
+		// Opportunistic migration: a successful legacy validation with an HMAC key
+		// configured backfills token_hmac so the token moves to the indexed path.
+		mock.ExpectExec(regexp.QuoteMeta(`UPDATE personal_access_tokens SET token_hmac = $1 WHERE id = $2`)).
+			WithArgs(tokenHmac, patID).
+			WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+
 		gotUser, gotScopes, err := store.ValidateToken(ctx, plaintext)
 		require.NoError(t, err)
 		assert.Equal(t, userID, gotUser)
 		assert.Equal(t, []string{"read"}, gotScopes)
 		assert.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("legacy validation with HMAC key backfills token_hmac (best-effort UPDATE)", func(t *testing.T) {
+		mock, err := pgxmock.NewPool()
+		require.NoError(t, err)
+		defer mock.Close()
+
+		hmacKey := []byte("test-hmac-secret-32-bytes-long!")
+		store := NewPATStore(nil)
+		store.pool = mock
+		store = store.WithHMACSecret(hmacKey)
+		ctx := context.Background()
+
+		plaintext := "cpat_backfillme"
+		userID := uuid.New()
+		patID := uuid.New()
+		storedHash := makeStoredHash(t, plaintext)
+		tokenHmac := makeTokenHMAC(hmacKey, plaintext)
+
+		// HMAC fast-path lookup misses (token not yet migrated).
+		mock.ExpectQuery(regexp.QuoteMeta(`SELECT id, user_id, token_hash, scopes, expires_at`)).
+			WithArgs(tokenHmac).
+			WillReturnRows(pgxmock.NewRows([]string{"id", "user_id", "token_hash", "scopes", "expires_at"}))
+
+		// Legacy scan matches the row.
+		mock.ExpectQuery(regexp.QuoteMeta(`SELECT id, user_id, token_hash, scopes, expires_at`)).
+			WillReturnRows(pgxmock.NewRows([]string{"id", "user_id", "token_hash", "scopes", "expires_at"}).
+				AddRow(patID, userID, storedHash, []string{"read"}, nil))
+
+		mock.ExpectExec(regexp.QuoteMeta(`UPDATE personal_access_tokens SET last_used_at = NOW()`)).
+			WithArgs(patID).
+			WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+
+		// The backfill UPDATE is issued with the computed HMAC and the row id.
+		mock.ExpectExec(regexp.QuoteMeta(`UPDATE personal_access_tokens SET token_hmac = $1 WHERE id = $2`)).
+			WithArgs(tokenHmac, patID).
+			WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+
+		gotUser, _, err := store.ValidateToken(ctx, plaintext)
+		require.NoError(t, err)
+		assert.Equal(t, userID, gotUser)
+		assert.NoError(t, mock.ExpectationsWereMet(), "backfill UPDATE must be issued")
 	})
 }
 

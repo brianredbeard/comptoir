@@ -3,7 +3,6 @@ package config
 import (
 	"encoding/hex"
 	"fmt"
-	"log/slog"
 	"os"
 	"strconv"
 	"strings"
@@ -269,17 +268,19 @@ func (c *Config) ValidateSecurity() error {
 		problems = append(problems, "CHATPLATFORM_ENCRYPTION_KEY must be 64 hex characters (32-byte AES-256 key)")
 	}
 
+	// Mandatory MFA step-up for sensitive admin actions. The chosen posture is
+	// "both": platform admin authority is granted out-of-band AND privileged admin
+	// operations require a fresh, high-ACR (MFA) step-up. Outside dev this fails
+	// closed — an unset required ACR would silently let admin actions run without
+	// MFA, so a missing value is a fatal config error rather than a warning
+	// (TM-004). Dev mode returned nil above, so local stacks stay permissive.
+	if c.AdminStepUpMinACR == "" {
+		problems = append(problems, "CHATPLATFORM_ADMIN_STEPUP_MIN_ACR is not set (required in non-dev modes so sensitive admin actions demand MFA step-up)")
+	}
+
 	if len(problems) > 0 {
 		return fmt.Errorf("insecure configuration in %q mode (set real values or use CHATPLATFORM_MODE=dev for local development): %s",
 			c.Mode, strings.Join(problems, "; "))
-	}
-
-	// Posture warning: MFA step-up is recommended for sensitive admin actions but
-	// not required. If not configured, log a warning so operators can assess their
-	// risk posture (TM-004 Phase B).
-	if c.AdminStepUpMinACR == "" {
-		slog.Warn("CHATPLATFORM_ADMIN_STEPUP_MIN_ACR is not set; sensitive admin actions will not require MFA step-up",
-			"mode", c.Mode)
 	}
 
 	return nil

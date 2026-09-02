@@ -22,18 +22,28 @@ import (
 	"github.com/redhat/chatplatform/internal/rebac"
 )
 
-// Audit actions recorded for platform-admin mutations.
+// Audit actions recorded for platform-admin mutations. Each mutation records a
+// durable INTENT (*.attempt) BEFORE the ReBAC change, then either a success
+// (bare action) or a best-effort failure (*.failed) afterwards, so an authority
+// change is never silently unaudited.
 const (
 	ActionGrant  = "platform.admin.grant"
 	ActionRevoke = "platform.admin.revoke"
+
+	ActionGrantAttempt  = "platform.admin.grant.attempt"
+	ActionGrantFailed   = "platform.admin.grant.failed"
+	ActionRevokeAttempt = "platform.admin.revoke.attempt"
+	ActionRevokeFailed  = "platform.admin.revoke.failed"
 )
 
-// AuditFunc records an audit event for a platform-admin mutation. resourceID is
-// the platform singleton ID (PlatformSystemID); detail carries structured
-// context such as the target user and the operation. Implementations must
-// persist the row synchronously (or flush before process exit) so the audit
-// trail survives a short-lived CLI.
-type AuditFunc func(action, resourceID string, detail map[string]any)
+// AuditFunc records an audit event for a platform-admin mutation and returns an
+// error if the event could not be durably persisted. resourceID is the platform
+// singleton ID (PlatformSystemID); detail carries structured context such as the
+// target user and the operation. Implementations must persist the row
+// synchronously (or flush before process exit) so the audit trail survives a
+// short-lived CLI. Grant/Revoke rely on the returned error to keep authority
+// changes from running unaudited.
+type AuditFunc func(action, resourceID string, detail map[string]any) error
 
 // AdminEntry is a single relationship tuple on platform:system, describing one
 // element of the effective platform-admin authority.
@@ -43,66 +53,89 @@ type AdminEntry struct {
 	SubjectID   string
 }
 
-// Grant creates the ops-managed platform:system#admin@user:<uuid> tuple and
-// records a platform.admin.grant audit event. The UUID is parsed and
-// canonicalized (uuid.Parse then .String()) so the SpiceDB subject matches the
-// canonical form runtime user subjects are written in; an invalid UUID returns
-// an error and performs no ReBAC write and no audit.
+// Grant creates the ops-managed platform:system#admin@user:<uuid> tuple. The
+// UUID is parsed and canonicalized (uuid.Parse then .String()) so the SpiceDB
+// subject matches the canonical form runtime user subjects are written in; an
+// invalid UUID returns an error and performs no ReBAC write and no audit.
+//
+// Audit is atomic-ish so authority changes are never silently unaudited: a
+// durable intent event (platform.admin.grant.attempt) is written BEFORE the
+// mutation — if that write fails, Grant aborts with no ReBAC change. On mutation
+// failure a best-effort platform.admin.grant.failed event is recorded. On
+// success platform.admin.grant is written, and if THAT post-audit fails Grant
+// returns a hard error (the durable intent already records the attempt).
 func Grant(ctx context.Context, checker rebac.Checker, audit AuditFunc, userUUID string) error {
-	canonical, err := canonicalUUID(userUUID)
-	if err != nil {
-		return err
-	}
-	if checker == nil {
-		return fmt.Errorf("grant: nil checker")
-	}
-	if err := checker.WriteRelationships(ctx, []rebac.RelationshipUpdate{{
-		Operation:    rebac.RelationshipCreate,
-		ResourceType: authz.PlatformResourceType,
-		ResourceID:   authz.PlatformSystemID,
-		Relation:     "admin",
-		SubjectType:  "user",
-		SubjectID:    canonical,
-	}}); err != nil {
-		return fmt.Errorf("grant: write relationship: %w", err)
-	}
-	if audit != nil {
-		audit(ActionGrant, authz.PlatformSystemID, map[string]any{
-			"relation":     "admin",
-			"subject_type": "user",
-			"subject_id":   canonical,
-		})
-	}
-	return nil
+	return mutate(ctx, checker, audit, userUUID, rebac.RelationshipCreate,
+		ActionGrantAttempt, ActionGrant, ActionGrantFailed, "grant")
 }
 
-// Revoke deletes the ops-managed platform:system#admin@user:<uuid> tuple and
-// records a platform.admin.revoke audit event. Like Grant it canonicalizes the
-// UUID and performs no ReBAC write and no audit on an invalid UUID.
+// Revoke deletes the ops-managed platform:system#admin@user:<uuid> tuple. Like
+// Grant it canonicalizes the UUID (no ReBAC write and no audit on an invalid
+// UUID) and applies the same durable-intent-then-outcome audit ordering:
+// platform.admin.revoke.attempt before the mutation, then platform.admin.revoke
+// on success or platform.admin.revoke.failed (best-effort) on failure.
 func Revoke(ctx context.Context, checker rebac.Checker, audit AuditFunc, userUUID string) error {
+	return mutate(ctx, checker, audit, userUUID, rebac.RelationshipDelete,
+		ActionRevokeAttempt, ActionRevoke, ActionRevokeFailed, "revoke")
+}
+
+// mutate is the shared Grant/Revoke core. It enforces the audit ordering that
+// keeps a platform-admin authority change from ever being silently unaudited:
+//
+//  1. Write the durable INTENT (attemptAction) BEFORE mutating. If it fails,
+//     abort — no ReBAC write happens.
+//  2. Perform the ReBAC WriteRelationships. If it fails, record failedAction
+//     (best-effort) and return the ReBAC error.
+//  3. On success, write successAction. If THIS post-audit fails, return a hard
+//     error — the intent row already durably records that a change was attempted.
+func mutate(ctx context.Context, checker rebac.Checker, audit AuditFunc, userUUID string,
+	op rebac.RelationshipOp, attemptAction, successAction, failedAction, verb string) error {
 	canonical, err := canonicalUUID(userUUID)
 	if err != nil {
 		return err
 	}
 	if checker == nil {
-		return fmt.Errorf("revoke: nil checker")
+		return fmt.Errorf("%s: nil checker", verb)
 	}
+
+	detail := func() map[string]any {
+		return map[string]any{
+			"relation":     "admin",
+			"subject_type": "user",
+			"subject_id":   canonical,
+		}
+	}
+
+	// (1) Durable intent BEFORE the mutation. Abort on failure — no ReBAC change.
+	if audit != nil {
+		if err := audit(attemptAction, authz.PlatformSystemID, detail()); err != nil {
+			return fmt.Errorf("%s: write audit intent (aborted before mutation): %w", verb, err)
+		}
+	}
+
+	// (2) ReBAC mutation.
 	if err := checker.WriteRelationships(ctx, []rebac.RelationshipUpdate{{
-		Operation:    rebac.RelationshipDelete,
+		Operation:    op,
 		ResourceType: authz.PlatformResourceType,
 		ResourceID:   authz.PlatformSystemID,
 		Relation:     "admin",
 		SubjectType:  "user",
 		SubjectID:    canonical,
 	}}); err != nil {
-		return fmt.Errorf("revoke: write relationship: %w", err)
+		if audit != nil {
+			d := detail()
+			d["error"] = err.Error()
+			// Best-effort: the intent row already records the attempt.
+			_ = audit(failedAction, authz.PlatformSystemID, d)
+		}
+		return fmt.Errorf("%s: write relationship: %w", verb, err)
 	}
+
+	// (3) Success post-audit. Hard error on failure (intent already durable).
 	if audit != nil {
-		audit(ActionRevoke, authz.PlatformSystemID, map[string]any{
-			"relation":     "admin",
-			"subject_type": "user",
-			"subject_id":   canonical,
-		})
+		if err := audit(successAction, authz.PlatformSystemID, detail()); err != nil {
+			return fmt.Errorf("%s: write success audit (authority change IS live; intent recorded): %w", verb, err)
+		}
 	}
 	return nil
 }

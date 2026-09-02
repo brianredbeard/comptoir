@@ -472,6 +472,9 @@ func (h *AttachmentHandler) HandleDownload(w http.ResponseWriter, r *http.Reques
 	// (scripts in SVG/HTML/XML) if it is ever rendered in a browser context.
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	// Authorized attachment content is per-user; keep it out of shared caches and
+	// proxies so it is never served to an unauthorized client.
+	w.Header().Set("Cache-Control", "private, no-store")
 
 	// Only a strict allowlist of inert raster image types render inline. Everything
 	// else — notably image/svg+xml, text/html, application/xhtml+xml, and any
