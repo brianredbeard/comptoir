@@ -24,7 +24,6 @@ import (
 	appRebac "github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/internal/saved"
 	"github.com/redhat/chatplatform/internal/sharing"
-	"github.com/redhat/chatplatform/internal/uploads"
 	"github.com/redhat/chatplatform/internal/usage"
 	"github.com/redhat/chatplatform/pkg/api"
 )
@@ -279,9 +278,6 @@ func buildRouter(r *chi.Mux, deps RouterDeps) *chi.Mux {
 	if sharingHandler != nil {
 		r.Get("/public/conversations/{token}", sharingHandler.HandlePublicView)
 	}
-
-	// Serve uploaded files BEFORE the SPA wildcard catch-all
-	r.Handle("/public/uploads/*", http.StripPrefix("/public/uploads", uploads.Handler(cfg.Upload.Dir)))
 
 	// A2A Agent Card discovery (public, no auth required) - BEFORE SPA catch-all
 	if agentDiscoveryStore != nil {

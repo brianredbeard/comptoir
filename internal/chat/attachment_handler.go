@@ -397,10 +397,83 @@ func (h *AttachmentHandler) HandleUpdateMode(w http.ResponseWriter, r *http.Requ
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// HandleDownload handles GET /conversations/{id}/attachments/{attachmentId}/download.
+//
+// Conversation view authorization is enforced by the route dispatcher (the
+// Permission policy keyed on {id}); this handler does NOT repeat the ReBAC check.
+// It DOES enforce sub-resource binding — the attachment must belong to the
+// conversation named in the path — and re-validates the resolved on-disk path
+// stays within the upload directory before streaming (defence-in-depth against
+// path traversal, mirroring HandleUpload). Any lookup/binding/traversal/missing-file
+// failure returns 404 (not 403) so we never disclose an attachment's existence
+// under another conversation.
+func (h *AttachmentHandler) HandleDownload(w http.ResponseWriter, r *http.Request) {
+	convID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_ID", "invalid conversation ID")
+		return
+	}
+
+	attID, err := uuid.Parse(chi.URLParam(r, "attachmentId"))
+	if err != nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_ATTACHMENT_ID", "invalid attachment ID")
+		return
+	}
+
+	att, err := h.store.GetByID(r.Context(), attID)
+	if err != nil || att == nil || att.ConversationID != convID {
+		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "attachment not found")
+		return
+	}
+
+	// Re-validate the resolved path is within the upload directory. StoragePath is
+	// server-generated as <conv>/<att>/<filename>, but never trust stored data.
+	fullPath := filepath.Join(h.uploadDir, att.StoragePath)
+	absUploadDir, _ := filepath.Abs(h.uploadDir)
+	absFullPath, _ := filepath.Abs(fullPath)
+	if !strings.HasPrefix(absFullPath, absUploadDir+string(filepath.Separator)) {
+		slog.Error("attachment path escapes upload dir, refusing download", "path", att.StoragePath)
+		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "attachment not found")
+		return
+	}
+
+	f, err := os.Open(absFullPath)
+	if err != nil {
+		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "attachment not found")
+		return
+	}
+	defer f.Close()
+
+	info, err := f.Stat()
+	if err != nil || info.IsDir() {
+		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "attachment not found")
+		return
+	}
+
+	mimeType := att.MimeType
+	if mimeType == "" {
+		mimeType = "application/octet-stream"
+	}
+	w.Header().Set("Content-Type", mimeType)
+	// Prevent MIME sniffing regardless of disposition.
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+
+	if strings.HasPrefix(mimeType, "image/") {
+		w.Header().Set("Content-Disposition", "inline")
+	} else {
+		safeName := filepath.Base(att.Filename)
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", safeName))
+	}
+
+	// ServeContent respects the Content-Type we set and adds Range/ETag support.
+	http.ServeContent(w, r, att.Filename, info.ModTime(), f)
+}
+
 // RegisterAttachmentRoutes mounts attachment routes
 func (h *AttachmentHandler) RegisterAttachmentRoutes(r chi.Router) {
 	r.With(auth.RequireScope("chat:write")).Post("/conversations/{id}/attachments", h.HandleUpload)
 	r.With(auth.RequireScope("chat:read")).Get("/conversations/{id}/attachments", h.HandleList)
+	r.With(auth.RequireScope("chat:read")).Get("/conversations/{id}/attachments/{attachmentId}/download", h.HandleDownload)
 	r.With(auth.RequireScope("chat:write")).Delete("/conversations/{id}/attachments/{attachmentId}", h.HandleDelete)
 	r.With(auth.RequireScope("chat:write")).Patch("/conversations/{id}/attachments/{attachmentId}/mode", h.HandleUpdateMode)
 }

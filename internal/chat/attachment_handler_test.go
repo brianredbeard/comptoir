@@ -301,6 +301,131 @@ func TestAttachmentHandler_UpdateMode_Authz(t *testing.T) {
 	})
 }
 
+// HandleDownload streams an attachment that belongs to the conversation, enforces
+// the sub-resource binding (att.ConversationID == {id}), and guards path traversal.
+// Conversation-view authz is enforced by the dispatcher and tested separately;
+// these cases focus on the handler's belongs-to + streaming + traversal behaviour.
+func TestAttachmentHandler_Download(t *testing.T) {
+	newReq := func(convID, attID uuid.UUID) *http.Request {
+		req := httptest.NewRequest("GET", "/api/v1/conversations/"+convID.String()+"/attachments/"+attID.String()+"/download", nil)
+		req = req.WithContext(auth.WithUser(context.Background(), &models.User{ID: uuid.New()}))
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", convID.String())
+		rctx.URLParams.Add("attachmentId", attID.String())
+		return req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	}
+
+	t.Run("streams file for attachment belonging to conversation", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		convID := uuid.New()
+		attID := uuid.New()
+		storagePath := filepath.Join(convID.String(), attID.String(), "doc.txt")
+		full := filepath.Join(tmpDir, storagePath)
+		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0755))
+		require.NoError(t, os.WriteFile(full, []byte("hello world"), 0644))
+
+		store := &mockAttachmentStore{atts: map[uuid.UUID]*models.Attachment{
+			attID: {ID: attID, ConversationID: convID, Filename: "doc.txt", MimeType: "text/plain", StoragePath: storagePath},
+		}}
+		handler := NewAttachmentHandler(store, newMockChecker(), tmpDir)
+
+		w := httptest.NewRecorder()
+		handler.HandleDownload(w, newReq(convID, attID))
+
+		assert.Equal(t, http.StatusOK, w.Code)
+		assert.Equal(t, "text/plain", w.Header().Get("Content-Type"))
+		assert.Contains(t, w.Header().Get("Content-Disposition"), "attachment")
+		assert.Contains(t, w.Header().Get("Content-Disposition"), "doc.txt")
+		assert.Equal(t, "hello world", w.Body.String())
+	})
+
+	t.Run("serves images inline", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		convID := uuid.New()
+		attID := uuid.New()
+		storagePath := filepath.Join(convID.String(), attID.String(), "pic.png")
+		full := filepath.Join(tmpDir, storagePath)
+		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0755))
+		require.NoError(t, os.WriteFile(full, []byte("PNGDATA"), 0644))
+
+		store := &mockAttachmentStore{atts: map[uuid.UUID]*models.Attachment{
+			attID: {ID: attID, ConversationID: convID, Filename: "pic.png", MimeType: "image/png", StoragePath: storagePath},
+		}}
+		handler := NewAttachmentHandler(store, newMockChecker(), tmpDir)
+
+		w := httptest.NewRecorder()
+		handler.HandleDownload(w, newReq(convID, attID))
+
+		assert.Equal(t, http.StatusOK, w.Code)
+		assert.Equal(t, "image/png", w.Header().Get("Content-Type"))
+		assert.Equal(t, "inline", w.Header().Get("Content-Disposition"))
+	})
+
+	t.Run("returns 404 when attachment belongs to a different conversation", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		convID := uuid.New()
+		otherConv := uuid.New()
+		attID := uuid.New()
+		storagePath := filepath.Join(otherConv.String(), attID.String(), "secret.txt")
+		full := filepath.Join(tmpDir, storagePath)
+		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0755))
+		require.NoError(t, os.WriteFile(full, []byte("secret"), 0644))
+
+		store := &mockAttachmentStore{atts: map[uuid.UUID]*models.Attachment{
+			attID: {ID: attID, ConversationID: otherConv, Filename: "secret.txt", MimeType: "text/plain", StoragePath: storagePath},
+		}}
+		handler := NewAttachmentHandler(store, newMockChecker(), tmpDir)
+
+		w := httptest.NewRecorder()
+		// Request under convID even though the attachment lives under otherConv.
+		handler.HandleDownload(w, newReq(convID, attID))
+
+		assert.Equal(t, http.StatusNotFound, w.Code)
+		assert.NotContains(t, w.Body.String(), "secret")
+	})
+
+	t.Run("returns 404 when the file is missing on disk", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		convID := uuid.New()
+		attID := uuid.New()
+		storagePath := filepath.Join(convID.String(), attID.String(), "gone.txt")
+
+		store := &mockAttachmentStore{atts: map[uuid.UUID]*models.Attachment{
+			attID: {ID: attID, ConversationID: convID, Filename: "gone.txt", MimeType: "text/plain", StoragePath: storagePath},
+		}}
+		handler := NewAttachmentHandler(store, newMockChecker(), tmpDir)
+
+		w := httptest.NewRecorder()
+		handler.HandleDownload(w, newReq(convID, attID))
+
+		assert.Equal(t, http.StatusNotFound, w.Code)
+	})
+
+	t.Run("rejects path-traversal StoragePath", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		// Write a sensitive file OUTSIDE the upload dir.
+		secretDir := t.TempDir()
+		secretFile := filepath.Join(secretDir, "passwd")
+		require.NoError(t, os.WriteFile(secretFile, []byte("root:x:0:0"), 0644))
+
+		convID := uuid.New()
+		attID := uuid.New()
+		// Malicious StoragePath escaping the upload dir.
+		traversal := filepath.Join("..", filepath.Base(secretDir), "passwd")
+
+		store := &mockAttachmentStore{atts: map[uuid.UUID]*models.Attachment{
+			attID: {ID: attID, ConversationID: convID, Filename: "passwd", MimeType: "text/plain", StoragePath: traversal},
+		}}
+		handler := NewAttachmentHandler(store, newMockChecker(), tmpDir)
+
+		w := httptest.NewRecorder()
+		handler.HandleDownload(w, newReq(convID, attID))
+
+		assert.Equal(t, http.StatusNotFound, w.Code)
+		assert.NotContains(t, w.Body.String(), "root:x:0:0")
+	})
+}
+
 // Mock AttachmentStore for testing
 type mockAttachmentStore struct {
 	atts    map[uuid.UUID]*models.Attachment

@@ -14,7 +14,6 @@ const imageAttachment: Attachment = {
   category: 'image',
   mode: 'full',
   created_at: '2026-04-18T00:00:00Z',
-  url: '/public/uploads/screenshot.png',
 };
 
 const documentAttachment: Attachment = {
@@ -27,7 +26,6 @@ const documentAttachment: Attachment = {
   category: 'document',
   mode: 'full',
   created_at: '2026-04-18T00:00:00Z',
-  url: '/public/uploads/report.pdf',
 };
 
 describe('AttachmentDisplay', () => {
@@ -36,7 +34,7 @@ describe('AttachmentDisplay', () => {
 
     const img = screen.getByRole('img', { name: 'screenshot.png' });
     expect(img).toBeInTheDocument();
-    expect(img).toHaveAttribute('src', '/public/uploads/screenshot.png');
+    expect(img).toHaveAttribute('src', '/api/v1/conversations/conv-1/attachments/att-img/download');
   });
 
   it('renders non-image as metadata strip with download link', () => {
@@ -46,7 +44,7 @@ describe('AttachmentDisplay', () => {
     expect(screen.getByText('2.0 MB')).toBeInTheDocument();
 
     const link = screen.getByRole('link', { name: /download/i });
-    expect(link).toHaveAttribute('href', '/public/uploads/report.pdf');
+    expect(link).toHaveAttribute('href', '/api/v1/conversations/conv-1/attachments/att-doc/download');
   });
 
   it('handles empty attachments array', () => {

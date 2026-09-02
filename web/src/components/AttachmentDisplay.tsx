@@ -23,8 +23,12 @@ function formatSize(bytes: number): string {
 }
 
 function getAttachmentUrl(att: Attachment): string {
-  if (att.url) return att.url;
-  if (att.storage_path) return '/public/uploads/' + att.storage_path;
+  // Authenticated, conversation-authorized download endpoint. A same-origin
+  // browser GET (img src / anchor href) carries the session cookie, so no
+  // fetch/blob is needed. The legacy public /public/uploads/ path is gone.
+  if (att.conversation_id && att.id) {
+    return `/api/v1/conversations/${att.conversation_id}/attachments/${att.id}/download`;
+  }
   return '';
 }
 

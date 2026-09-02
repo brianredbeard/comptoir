@@ -30,8 +30,6 @@ type RoutePolicyEntry struct {
 var infraRoutes = []RoutePolicyEntry{
 	{Method: "*", Pattern: "/*", Policy: routeauthz.Policy{Authz: routeauthz.Public},
 		Justify: "SPA static-asset fallback; serves no principal data"},
-	{Method: "*", Pattern: "/public/uploads/*", Policy: routeauthz.Policy{Authz: routeauthz.Public},
-		Justify: "static uploaded files served by the uploads handler"},
 	{Method: "*", Pattern: "/metrics", Policy: routeauthz.Policy{Authz: routeauthz.HandlerEnforced},
 		Justify: "TM-010: handler gates via observabilityAllowed (metrics-token or loopback/RFC1918) in non-dev",
 		Test:    "TestObservabilityAllowed"},
@@ -149,6 +147,7 @@ var routePolicies = []RoutePolicyEntry{
 	{Method: "POST", Pattern: "/api/v1/conversations/{id}/attachments", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "edit", IDParam: "id", Scopes: []string{"chat:write"}}},
 	{Method: "DELETE", Pattern: "/api/v1/conversations/{id}/attachments/{attachmentId}", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "edit", IDParam: "id", Scopes: []string{"chat:write"}}},
 	{Method: "PATCH", Pattern: "/api/v1/conversations/{id}/attachments/{attachmentId}/mode", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "edit", IDParam: "id", Scopes: []string{"chat:write"}}},
+	{Method: "GET", Pattern: "/api/v1/conversations/{id}/attachments/{attachmentId}/download", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "view", IDParam: "id", Scopes: []string{"chat:read"}}},
 	{Method: "GET", Pattern: "/api/v1/conversations/{id}/usage", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "view", IDParam: "id"}},
 	{Method: "POST", Pattern: "/api/v1/conversations/{id}/share", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "edit", IDParam: "id"}},
 	{Method: "GET", Pattern: "/api/v1/conversations/{id}/shares", Policy: routeauthz.Policy{Authz: routeauthz.Permission, ResourceType: "conversation", Perm: "view", IDParam: "id"}},
