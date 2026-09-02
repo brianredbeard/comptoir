@@ -389,5 +389,3 @@ Suggested order: 1→2→3→4 (signing works, dev-safe); 5 (completeness); 6→
 - HMAC pattern to mirror: `internal/auth/pat.go:64-79,159-205`
 - Secret resolution / key install / log-export pipeline: `internal/platform/vault/secrets.go:16-28`; `internal/platform/vault/crypto.go:23-50`; `cmd/server/main.go:145-161,222-224`; `cmd/secrets-init/main.go:63-69`
 - Audit store/logger wiring: `cmd/server/main.go:351-355`
-</content>
-</invoke>

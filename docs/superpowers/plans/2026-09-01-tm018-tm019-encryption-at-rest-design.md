@@ -272,5 +272,3 @@ Tasks 1–3 are the reusable foundation TM-018 consumes; 5–7 are the TM-019 cl
 ## 6. Summary
 
 Encrypt the whole `SessionData` blob with a new **contextual AEAD envelope** (`{kid,purpose,nonce,ct}`) from a **keyring** with **HKDF-derived, per-purpose keys** and **kid-keyed dual-read rotation** (`internal/platform/crypto`, §3). Store it in the existing `JSONB` column via the JSON framing (no migration). Centralize encode/decode in one `SessionCodec` and call it from **both** `PostgresSessionStore.Create/Get` **and** `PostgresStepUpStore.Complete` so a step-up cannot silently rewrite the row as plaintext (§4.1). AAD binds the session id, so a session blob cannot be moved to another row. No backfill (15-min TTL); dual-read fallback for legacy rows. The foundation (§3) is the prerequisite for the TM-018 content-at-rest design (`2026-09-01-tm018-content-at-rest-design.md`).
-</content>
-</invoke>

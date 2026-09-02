@@ -194,4 +194,3 @@ TM-018 is a **storage-encryption design with two blocking prerequisites**, not a
 3. **Per-tenant keys?** Single master + HKDF per-purpose now (foundation §3.3) vs per-workspace keys (blast-radius isolation + crypto-shred delete, a key-hierarchy project). If per-tenant is required, it changes AAD/keyring and must be designed before the content backfill (§8).
 4. **Attachment files (§5.3):** confirm in-place `uploadDir` envelope encryption vs moving to an encrypting object store.
 5. **Dual-read window length** before legacy-plaintext branches and backfill scaffolding are removed.
-</content>

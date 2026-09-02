@@ -267,5 +267,3 @@ If only the input-side scanning ships, **TM-006 is NOT resolved** — it is mere
 - `/home/bharring/Projects/redhat/chatui/chatplatform/pkg/aigateway/policy/policy.go` — `policy.Request`, `Stage` (:14-38)
 - `/home/bharring/Projects/redhat/chatui/chatplatform/pkg/aigateway/runtime/runtime.go` — user-only content extraction; add `IndirectContent` (:120-126, :510-516)
 - `/home/bharring/Projects/redhat/chatui/chatplatform/cmd/server/gateway.go` — preflight pipeline wiring (:129-145)
-</content>
-</invoke>
