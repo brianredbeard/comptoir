@@ -75,6 +75,8 @@ Two interchangeable serializations over the same struct (pick per storage type):
   `{"kid":"sess-2026-09","p":"session","n":"<b64>","ct":"<b64>"}`.
   A legacy row is bare `SessionData` JSON with no `kid` key → distinguishable.
 
+**One envelope = one AES-GCM authentication over the whole value.** Both framings above seal a value as a **single** GCM ciphertext+tag; the tag authenticates the entire payload, so `Open` must read the whole envelope before releasing any plaintext. This is fine for the bounded values here (sessions, message text, ≤32 MB attachments — buffer and `Open` whole). It is **not** a streaming format: you cannot emit plaintext from one envelope chunk-wise without releasing unauthenticated bytes. For any future case that must encrypt a value too large to buffer, use a distinct **chunked-record AEAD container** (per-record nonce + AAD binding `{file id, chunk index, total length}`), specified in the TM-018 content-at-rest doc §3.5 — do **not** stretch this single-envelope format to stream.
+
 ### 3.2 AAD context binding
 
 The AAD is the **domain separator + location tuple**, passed as GCM additional data. Because GCM authenticates (but does not encrypt) the AAD, a ciphertext sealed for one location fails to open at any other — it cannot be moved between rows, columns, tenants, or object types.

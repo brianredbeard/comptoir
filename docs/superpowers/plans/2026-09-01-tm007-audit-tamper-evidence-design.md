@@ -227,8 +227,14 @@ This narrows — deliberately — the rev-1 non-goal "preserve fire-and-forget s
 
 ## 3. Least-privilege DB role (append-only)
 
-### The Postgres constraint that drives the whole design
-A table's **owner** has implicit privileges that `REVOKE` cannot strip — owner can always `UPDATE`/`DELETE`/`DROP`/`TRUNCATE` and re-`GRANT`. Today the **runtime role owns the tables** (it runs migrations, §0). Revoking `UPDATE/DELETE` from the runtime role has **no effect** until it is **not the owner**. A `BEFORE UPDATE/DELETE` trigger doesn't help — the owner drops it. **Real append-only requires a role split.**
+### Two Postgres constraints that drive the whole design
+
+**(1) Ownership beats REVOKE.** A table's **owner** has implicit privileges that `REVOKE` cannot strip — owner can always `UPDATE`/`DELETE`/`DROP`/`TRUNCATE` and re-`GRANT`. Today the **runtime role owns the tables** (it runs migrations, §0). Revoking `UPDATE/DELETE` from the runtime role has **no effect** until it is **not the owner**. A `BEFORE UPDATE/DELETE` trigger doesn't help — the owner drops it. **Real append-only requires a role split** (owner = `chatplatform_migrator`; runtime = non-owner `chatplatform_app`).
+
+**(2) A partitioned table is not one table — privileges do NOT reliably propagate to partitions, and partitions are directly reachable.** `audit_log` is `PARTITION BY RANGE (timestamp)` with monthly partitions auto-created 0..3 months ahead (`000008…:16-33`). Each partition `audit_log_YYYY_MM` is **its own table with its own privilege set (`relacl`)**. Two consequences the naive "grant on the parent" / "`ALTER DEFAULT PRIVILEGES`" language gets wrong:
+- **Grants on the parent are the routing surface, not a guarantee for partitions.** A `GRANT`/`REVOKE` on the parent `audit_log` does **not** retroactively rewrite the `relacl` of partitions that already exist, and a partition can carry privileges the parent does not. Relying on parent grants "propagating" is imprecise — each existing partition needs its **own** explicit `GRANT`/`REVOKE`.
+- **Partitions are directly addressable → a bypass surface.** An attacker holding the `chatplatform_app` role can issue `UPDATE audit.audit_log_2026_09 SET …` or `DELETE FROM audit.audit_log_2026_09 …` **against the partition table directly**, never mentioning the parent. If a partition's own `relacl` still permits `UPDATE`/`DELETE` (e.g. because it inherited a broad default or was created before the lockdown), the parent-level REVOKE is silently bypassed. The design must therefore lock down **every partition individually**, not just the parent.
+- **Future partitions are the moving target.** The partition-maintenance path keeps creating new partition tables at runtime. Each new partition is born with whatever `relacl` the creation context implies. Its privileges must be pinned **at creation time**; see "Future partitions" below.
 
 ### Roles
 
@@ -241,35 +247,76 @@ A table's **owner** has implicit privileges that `REVOKE` cannot strip — owner
 
 Separating checkpoint/verify from the app means the runtime role **cannot forge checkpoints** (no INSERT on `audit.audit_checkpoints`) and the verifier holds read-only creds.
 
-### Dedicated `audit` schema (so future partitions can never inherit UPDATE/DELETE)
-Put `audit_log` (+ all its partitions) and `audit_checkpoints` in a dedicated **`audit`** schema, owned by `chatplatform_migrator`. This is the clean fix for the review's warning that a blanket `ALTER DEFAULT PRIVILEGES … GRANT ALL … ON TABLES` (as in `init.sql:22`) would auto-grant on **future** audit partitions:
-- `public` keeps its broad default privileges for the (out-of-scope) rest of the app — those defaults **do not reach the `audit` schema**.
-- `audit` schema default privileges grant `chatplatform_app` only `SELECT, INSERT` on tables and `USAGE, SELECT` on sequences. Every future monthly partition created by the migrator/partition-job in `audit` therefore inherits **exactly** `SELECT, INSERT` — never `UPDATE`/`DELETE`/`TRUNCATE`.
-- Implementation notes: migrate the existing table via `ALTER TABLE audit_log SET SCHEMA audit` (moves parent + partitions); the partition auto-create routine (`000008…:16-33` pattern) creates future partitions in `audit`; the app connects with `search_path` including `audit` (or `store.go` schema-qualifies `audit.audit_log`). Read/query SQL otherwise unchanged.
+### Dedicated `audit` schema (isolates the default-privilege blast radius)
+Put `audit_log` (+ all its partitions) and `audit_checkpoints` in a dedicated **`audit`** schema, owned by `chatplatform_migrator`. This isolates the review's warning that a blanket `ALTER DEFAULT PRIVILEGES … GRANT ALL … ON TABLES` (as in `init.sql:22`) would auto-grant on **future** audit partitions:
+- `public` keeps its broad default privileges for the (out-of-scope) rest of the app — those defaults **do not reach the `audit` schema** (default privileges are scoped per-schema per-creating-role).
+- Implementation notes: migrate the existing table via `ALTER TABLE audit_log SET SCHEMA audit` (moves parent + all existing partitions + the owned sequence); the partition auto-create routine (`000008…:16-33` pattern) creates future partitions in `audit`; the app connects with `search_path` including `audit` (or `store.go` schema-qualifies `audit.audit_log`). Read/query SQL otherwise unchanged.
 
-### Privilege matrix (explicit; each cell is a test in §5)
+### Future partitions: default privileges alone are INSUFFICIENT — pin grants at creation
+The schema move plus `ALTER DEFAULT PRIVILEGES IN SCHEMA audit FOR ROLE chatplatform_migrator` is **necessary but not sufficient**, and relying on it alone is **error-prone**:
+- Default privileges only apply to objects created **by the specific role named in `FOR ROLE`**. If any future partition is ever created by a different role, a superuser, or a `SECURITY DEFINER` maintenance function running as someone else, the default-privilege GRANT silently does **not** fire and the new partition is born with only owner privileges (app INSERT breaks) **or**, worse, with a broad `relacl` if created under a context that carries one — a silent `UPDATE`/`DELETE` hole on the new partition.
+- Default privileges cannot express a **REVOKE**. They can only add grants; they cannot guarantee the *absence* of `UPDATE`/`DELETE`/`TRUNCATE` on a partition that acquired them by another path.
 
-`M` = `chatplatform_migrator`, `A` = `chatplatform_app`, `C` = `chatplatform_checkpoint`, `V` = `chatplatform_verify`.
+**Therefore the partition-maintenance code path (the routine that runs `CREATE TABLE … PARTITION OF audit.audit_log …`) MUST, in the same transaction as each partition create, explicitly issue the exact per-partition grant/revoke** (belt: `ALTER DEFAULT PRIVILEGES` for the common case; suspenders: explicit statements so correctness does not depend on *who* created the partition):
+```sql
+-- run atomically with each new partition create, as the owner (migrator)
+REVOKE ALL         ON audit.audit_log_YYYY_MM FROM PUBLIC, chatplatform_app, chatplatform_checkpoint, chatplatform_verify;
+GRANT  SELECT, INSERT ON audit.audit_log_YYYY_MM TO chatplatform_app;
+GRANT  SELECT         ON audit.audit_log_YYYY_MM TO chatplatform_checkpoint, chatplatform_verify;
+-- no UPDATE/DELETE/TRUNCATE granted to any non-owner; sequence USAGE is on the shared parent sequence, below
+```
+This makes each future partition's `relacl` **exactly** `SELECT, INSERT` for the app regardless of creation context, and provably free of `UPDATE`/`DELETE`/`TRUNCATE`. §5 adds a dedicated test (5.11) that creates a future partition and asserts the resulting per-partition `relacl` (and that INSERT works while UPDATE/DELETE fail), because "default privileges will handle it" is exactly the assumption that fails silently.
 
-| Object | M (owner) | A (runtime) | C (checkpoint) | V (verify) |
-|--------|-----------|-------------|----------------|------------|
-| `audit.audit_log` (parent) | owner (full) | `SELECT, INSERT` | `SELECT` | `SELECT` |
-| `audit.audit_log_YYYY_MM` (each **existing** partition) | owner (full) | `SELECT, INSERT` | `SELECT` | `SELECT` |
-| **future** `audit.audit_log_*` partitions | owner (full) | `SELECT, INSERT` (via `audit`-schema default privs) | `SELECT` | `SELECT` |
-| `audit.audit_log_id_seq` | owner | `USAGE, SELECT` (needed for INSERT) | — | — |
-| `audit.audit_checkpoints` | owner (full) | **none** (cannot read or forge) | `SELECT, INSERT` | `SELECT` |
-| `step_up_states` (public) | owner (full) | `SELECT, INSERT, DELETE` (**no UPDATE**) | — | — |
-| all other `public` tables | owner (full) | broad (unchanged; out of scope) | — | — |
-| `ALTER DEFAULT PRIVILEGES … IN SCHEMA audit` (FOR ROLE M) | — | `SELECT, INSERT` on TABLES; `USAGE, SELECT` on SEQUENCES → A only | `SELECT` on TABLES → C | `SELECT` on TABLES → V |
-| `ALTER DEFAULT PRIVILEGES … IN SCHEMA public` | — | broad (unchanged) — **does not touch `audit`** | — | — |
+### Exact grant/revoke matrix (each cell is a test in §5)
+
+`M` = `chatplatform_migrator` (owner), `A` = `chatplatform_app` (runtime), `C` = `chatplatform_checkpoint`, `V` = `chatplatform_verify`. Owner (`M`) privileges are implicit and **cannot be revoked**; the point of the split is that only `M` owns.
+
+| Object (individual table/sequence) | M | A (runtime) | C | V | REVOKE from A (must be absent) |
+|--------|---|-------------|---|---|-------------------------------|
+| `audit.audit_log` (**parent**) | owner (full, implicit) | `SELECT, INSERT` | `SELECT` | `SELECT` | `UPDATE, DELETE, TRUNCATE` |
+| `audit.audit_log_YYYY_MM` — **each existing partition, individually** | owner (full, implicit) | `SELECT, INSERT` | `SELECT` | `SELECT` | `UPDATE, DELETE, TRUNCATE` (per-partition; parent REVOKE does **not** cover it) |
+| `audit.audit_log_*` — **each future partition** | owner (full, implicit) | `SELECT, INSERT` (pinned at create, above) | `SELECT` | `SELECT` | `UPDATE, DELETE, TRUNCATE` (pinned at create) |
+| `audit.audit_log_id_seq` (**shared BIGSERIAL sequence**) | owner | `USAGE` (required for `nextval()` on INSERT) | — | — | `UPDATE, SELECT` and all else beyond `USAGE` |
+| `audit.audit_checkpoints` | owner (full, implicit) | **none** (cannot read or forge) | `SELECT, INSERT` | `SELECT` | **all** (incl. `SELECT, INSERT, UPDATE, DELETE`) |
+| `step_up_states` (public) | owner (full, implicit) | `SELECT, INSERT, DELETE` | — | — | `UPDATE, TRUNCATE` |
+| all other `public` tables | owner (full, implicit) | broad (unchanged; out of scope) | — | — | — |
+
+Concrete statements (run in the least-privilege migration, as owner `M`), covering the parent, **every** existing partition, the sequence, and the schema default for future partitions:
+```sql
+-- parent + every existing partition: revoke first, then grant exactly
+REVOKE ALL ON ALL TABLES IN SCHEMA audit FROM PUBLIC, chatplatform_app, chatplatform_checkpoint, chatplatform_verify;
+GRANT  SELECT, INSERT ON audit.audit_log TO chatplatform_app;                 -- parent (routing target)
+GRANT  SELECT         ON audit.audit_log TO chatplatform_checkpoint, chatplatform_verify;
+-- REVOKE ALL ON ALL TABLES already stripped the partitions; re-grant each partition explicitly:
+--   (enumerate current partitions from pg_inherits/pg_partition_tree and GRANT SELECT,INSERT → A / SELECT → C,V)
+-- shared sequence: USAGE only (needed so nextval() works inside the app's INSERT)
+REVOKE ALL   ON SEQUENCE audit.audit_log_id_seq FROM PUBLIC, chatplatform_app, chatplatform_checkpoint, chatplatform_verify;
+GRANT  USAGE ON SEQUENCE audit.audit_log_id_seq TO chatplatform_app;          -- NOT SELECT, NOT UPDATE
+-- checkpoints
+REVOKE ALL ON audit.audit_checkpoints FROM chatplatform_app;                  -- app has zero access
+GRANT  SELECT, INSERT ON audit.audit_checkpoints TO chatplatform_checkpoint;
+GRANT  SELECT         ON audit.audit_checkpoints TO chatplatform_verify;
+-- schema default for FUTURE partitions created by M (belt; the create-path GRANT/REVOKE above is suspenders)
+ALTER DEFAULT PRIVILEGES FOR ROLE chatplatform_migrator IN SCHEMA audit
+  GRANT SELECT, INSERT ON TABLES TO chatplatform_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE chatplatform_migrator IN SCHEMA audit
+  GRANT SELECT ON TABLES TO chatplatform_checkpoint, chatplatform_verify;
+ALTER DEFAULT PRIVILEGES FOR ROLE chatplatform_migrator IN SCHEMA audit
+  GRANT USAGE ON SEQUENCES TO chatplatform_app;
+-- NOTE: no ALTER DEFAULT PRIVILEGES … GRANT … UPDATE/DELETE anywhere in schema audit;
+--       and public-schema defaults are unchanged and do NOT reach schema audit.
+```
 
 Notes / evidence:
+- **`USAGE` (not `SELECT`) is the exact sequence privilege for INSERT.** `nextval()`/`BIGSERIAL` default assignment needs `USAGE`; `SELECT` on the sequence would additionally expose `currval`/`last_value` and is not required — grant `USAGE` only.
+- **Ownership is the crux.** `A` must own **no** `audit.*` object; every `audit.*` object is owned by `M`. Otherwise `A` (as owner) could re-`GRANT` itself `UPDATE`/`DELETE` and the whole matrix is void. This is why the role split is load-bearing, not cosmetic (5.13 asserts `relowner` for every `audit.*` object incl. every partition and the sequence).
+- **Direct-partition bypass is closed by per-partition grants**, not by the parent grant. The parent `REVOKE UPDATE, DELETE` does not touch a partition's `relacl`; only the per-partition `REVOKE`/`GRANT` (existing partitions in the migration, future partitions at create) does. 5.10 and 5.11 assert this directly against a partition table.
 - `audit.audit_log` A grants: `INSERT` for writes (`store.go:30-72`), `SELECT` for the admin query (`handler.go:279`). **No `UPDATE`/`DELETE`/`TRUNCATE`.**
 - A has **no** privilege on `audit.audit_checkpoints` at all — checkpoints are written by `C` and read by `V`; the app never touches them, so it cannot forge or tamper.
 - `step_up_states`: store needs `SELECT, INSERT, DELETE` and **no `UPDATE`**. Evidence: `Begin` does `DELETE … WHERE expires_at < now()`, `DELETE … WHERE session_id`, `INSERT` (`internal/auth/stepup_store_postgres.go:38-58`); `Complete` does `DELETE … RETURNING` (`:75-77`) and `SELECT … FOR UPDATE` (`:90-92`). The `UPDATE` in `Complete` (`:122-124`) is on **`sessions`**, not `step_up_states`.
 
 ### Where the grants live
-Grants must run **as the owner** (migrator), so put REVOKE/GRANT + `ALTER DEFAULT PRIVILEGES` in a **migration** (migrations run as owner, §0), not only in `init.sql`. Guard role references with `DO $$ … IF EXISTS (SELECT FROM pg_roles WHERE rolname='chatplatform_app') $$` so the migration is a no-op where a role isn't provisioned (keeps single-role dev/test migrating cleanly).
+Grants must run **as the owner** (migrator), so put REVOKE/GRANT + `ALTER DEFAULT PRIVILEGES` in a **migration** (migrations run as owner, §0), not only in `init.sql`. The migration must **enumerate and grant each existing partition** (via `pg_inherits` / `pg_partition_tree(‘audit.audit_log’)`), not assume the parent grant suffices. Guard role references with `DO $$ … IF EXISTS (SELECT FROM pg_roles WHERE rolname='chatplatform_app') $$` so the migration is a no-op where a role isn't provisioned (keeps single-role dev/test migrating cleanly). The per-partition GRANT/REVOKE for **future** partitions lives in the partition-maintenance code path (above), which also runs as `M`.
 
 ### Dev (`init.sql`) vs. production
 - **Dev — do the split so the property is tested.** `deploy/dev/postgres/init.sql` (`:8-23`) currently creates one `chatplatform` with `GRANT ALL`. Update it to create `chatplatform` (owner/migrator) plus `chatplatform_app` (runtime), and `chatplatform_checkpoint`/`chatplatform_verify` for the operator binaries. The dev server connects as `chatplatform_app`; `cmd/migrate`/startup-migration connects as `chatplatform`. Document the distinct connection identities.
@@ -309,13 +356,13 @@ Document in `deploy/` that operators create the four roles above (only `chatplat
 7. `LogSync` for a durable action returns an error when the store insert fails, and the caller fails closed (no silent success); the durable-failure counter increments; a drop/fail alarm record is emitted to the anchor exporter (assert via a fake exporter).
 8. Best-effort drop still increments `chatplatform_audit_events_dropped_total` and is surfaced to the exporter.
 
-**Least-privilege tests (integration, real Postgres — cf. `internal/platform/db/db_integration_test.go`):** each row of the §3 matrix is a test.
-9. As `chatplatform_app`: `INSERT` into `audit.audit_log` succeeds; `UPDATE`/`DELETE`/`TRUNCATE` on `audit.audit_log` **fail** (insufficient privilege).
-10. As `chatplatform_app`: `UPDATE`/`DELETE` **directly on a specific partition** `audit.audit_log_YYYY_MM` **fail** (proves the parent grant isn't bypassable via the partition).
-11. As `chatplatform_app`: `SELECT` on `audit.audit_log` succeeds (admin query intact); **any** access to `audit.audit_checkpoints` **fails**.
-12. **Ownership:** assert `pg_class.relowner` for every `audit.*` object = `chatplatform_migrator`, and `chatplatform_app` owns no `audit.*` object.
-13. **Sequence privileges:** `chatplatform_app` has `USAGE` on `audit.audit_log_id_seq` (INSERT works) and nothing more.
-14. **`ALTER DEFAULT PRIVILEGES` scope (load-bearing):** as `chatplatform_migrator`, create a **new future partition** in `audit`; assert `chatplatform_app` got `SELECT, INSERT` and **NOT** `UPDATE`/`DELETE`/`TRUNCATE`; and assert `public`'s broad default privileges did **not** reach it.
+**Least-privilege tests (integration, real Postgres — cf. `internal/platform/db/db_integration_test.go`):** each row/cell of the §3 matrix is a test. All run as `chatplatform_app` unless stated.
+9. **Parent, no mutation:** `INSERT` into `audit.audit_log` succeeds; `UPDATE`/`DELETE`/`TRUNCATE` on the parent `audit.audit_log` **fail** (insufficient privilege).
+10. **Existing partition, direct-bypass closed:** `INSERT` **directly** into an existing partition `audit.audit_log_YYYY_MM` succeeds, but `UPDATE`/`DELETE`/`TRUNCATE` **directly** on that partition **fail** — proving the parent grant is not bypassable by targeting the partition, and that the per-partition REVOKE landed on the partition's own `relacl`.
+11. **Future partition, at creation:** as `chatplatform_migrator`, create a **new future partition** in `audit` via the partition-maintenance code path; then as `chatplatform_app` assert `INSERT` into the new partition **succeeds** while `UPDATE`/`DELETE`/`TRUNCATE` on it **fail**; assert its `relacl` is exactly `SELECT, INSERT` for A (and `SELECT` for C/V), that `public`'s broad default privileges did **not** reach it, and that this holds even though `ALTER DEFAULT PRIVILEGES` alone is not the sole mechanism (the create-path GRANT/REVOKE is what guarantees it). *Load-bearing test for the partitioned-table gap.*
+12. **Sequence — USAGE only:** `chatplatform_app` has `USAGE` on the shared `audit.audit_log_id_seq` (so `INSERT`/`nextval()` works) and **nothing more** — assert no `SELECT`/`UPDATE` on the sequence (e.g. `SELECT last_value FROM audit.audit_log_id_seq` is denied).
+13. **Ownership:** assert `pg_class.relowner` = `chatplatform_migrator` for **every** `audit.*` object — the parent, **every** partition (existing and the newly-created one from 11), the sequence, and `audit_checkpoints` — and that `chatplatform_app` owns **no** `audit.*` object (owner bypass of REVOKE is thus impossible).
+14. **Checkpoints isolation:** `SELECT` on `audit.audit_log` succeeds (admin query intact); **any** access (`SELECT`/`INSERT`/`UPDATE`/`DELETE`) to `audit.audit_checkpoints` **fails** for A.
 15. `step_up_states`: as `chatplatform_app`, `SELECT`/`INSERT`/`DELETE` succeed, `UPDATE` fails — and run the existing `stepup_store_postgres_test.go` scenarios under the restricted role end-to-end.
 16. **Migration/startup identity:** migrations apply cleanly as `chatplatform_migrator`; startup `RunMigrations` as `chatplatform_app` is gated off in non-dev (or fails visibly), per §3.
 
