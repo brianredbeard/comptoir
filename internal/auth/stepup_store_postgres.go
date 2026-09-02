@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"time"
 
@@ -19,7 +18,8 @@ type StepUpTxPool interface {
 
 // PostgresStepUpStore backs step-up authentication using Postgres with transactions.
 type PostgresStepUpStore struct {
-	pool StepUpTxPool
+	pool  StepUpTxPool
+	codec *SessionCodec
 }
 
 // NewPostgresStepUpStore creates a new Postgres step-up store from a pgxpool.Pool.
@@ -31,6 +31,11 @@ func NewPostgresStepUpStore(pool *pgxpool.Pool) *PostgresStepUpStore {
 func NewPostgresStepUpStoreWithPool(pool StepUpTxPool) *PostgresStepUpStore {
 	return &PostgresStepUpStore{pool: pool}
 }
+
+// SetCodec installs the SAME SessionCodec used by PostgresSessionStore so
+// Complete reads and re-writes sessions.data through the identical seal/open
+// path (TM-019 BLOCKING fix). If never set, falls back to plaintext (dev).
+func (p *PostgresStepUpStore) SetCodec(c *SessionCodec) { p.codec = c }
 
 // Begin persists a single-use state bound to sessionID + expectedSub with a TTL.
 func (p *PostgresStepUpStore) Begin(ctx context.Context, state, sessionID, expectedSub, returnTo string, ttl time.Duration) error {
@@ -95,10 +100,12 @@ func (p *PostgresStepUpStore) Complete(ctx context.Context, state, freshSub stri
 		return "", ErrStepUpInvalid
 	}
 
-	// Unmarshal session data.
-	sess := &SessionData{}
-	if err := json.Unmarshal(data, sess); err != nil {
-		return "", fmt.Errorf("unmarshal session: %w", err)
+	// Open (dual-read) the session data bound to its row id, via the SAME codec
+	// the session store uses — so an encrypted row is read correctly and the
+	// re-write below cannot silently downgrade it to plaintext.
+	sess, err := effectiveSessionCodec(p.codec).Decode(sessionID, data)
+	if err != nil {
+		return "", fmt.Errorf("decode session: %w", err)
 	}
 
 	// Check that UserSub in session matches freshSub.
@@ -112,10 +119,10 @@ func (p *PostgresStepUpStore) Complete(ctx context.Context, state, freshSub stri
 	sess.StepUpAt = authTime
 	sess.Acr = acr
 
-	// Marshal back to JSON.
-	newData, err := json.Marshal(sess)
+	// Re-seal (bound to the same row id) before writing back.
+	newData, err := effectiveSessionCodec(p.codec).Encode(sessionID, sess)
 	if err != nil {
-		return "", fmt.Errorf("marshal session: %w", err)
+		return "", fmt.Errorf("encode session: %w", err)
 	}
 
 	// UPDATE the session with new data.

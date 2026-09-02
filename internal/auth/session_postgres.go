@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"time"
@@ -20,7 +19,8 @@ type SessionPoolInterface interface {
 
 // PostgresSessionStore stores sessions in a PostgreSQL database
 type PostgresSessionStore struct {
-	pool SessionPoolInterface
+	pool  SessionPoolInterface
+	codec *SessionCodec
 }
 
 // NewPostgresSessionStore creates a postgres-backed session store
@@ -33,6 +33,11 @@ func NewPostgresSessionStoreWithPool(pool SessionPoolInterface) *PostgresSession
 	return &PostgresSessionStore{pool: pool}
 }
 
+// SetCodec installs the SessionCodec used to seal/open sessions.data. Wired at
+// boot from the platform keyring (TM-019). If never set, the store falls back to
+// plaintext JSON (dev / legacy).
+func (s *PostgresSessionStore) SetCodec(c *SessionCodec) { s.codec = c }
+
 // Create generates a new session ID and stores the data in the database
 func (s *PostgresSessionStore) Create(ctx context.Context, data *SessionData) (string, error) {
 	id, err := generateSessionID()
@@ -43,10 +48,10 @@ func (s *PostgresSessionStore) Create(ctx context.Context, data *SessionData) (s
 	data.CreatedAt = time.Now()
 	expiresAt := data.CreatedAt.Add(time.Duration(sessionMaxAge) * time.Second)
 
-	// Serialize session data to JSON
-	jsonData, err := json.Marshal(data)
+	// Seal (or, in dev, plaintext-encode) the session data bound to id.
+	jsonData, err := effectiveSessionCodec(s.codec).Encode(id, data)
 	if err != nil {
-		return "", fmt.Errorf("marshal session data: %w", err)
+		return "", err
 	}
 
 	_, err = s.pool.Exec(ctx, `
@@ -77,12 +82,12 @@ func (s *PostgresSessionStore) Get(ctx context.Context, id string) (*SessionData
 		return nil, false
 	}
 
-	var data SessionData
-	if err := json.Unmarshal(jsonData, &data); err != nil {
+	data, err := effectiveSessionCodec(s.codec).Decode(id, jsonData)
+	if err != nil {
 		return nil, false
 	}
 
-	return &data, true
+	return data, true
 }
 
 // Delete removes a session from the database.

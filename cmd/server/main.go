@@ -34,6 +34,7 @@ import (
 	"github.com/redhat/chatplatform/internal/openaicompat"
 	"github.com/redhat/chatplatform/internal/platform/aigateway"
 	"github.com/redhat/chatplatform/internal/platform/config"
+	appCrypto "github.com/redhat/chatplatform/internal/platform/crypto"
 	"github.com/redhat/chatplatform/internal/platform/db"
 	"github.com/redhat/chatplatform/internal/platform/llm"
 	appOtel "github.com/redhat/chatplatform/internal/platform/otel"
@@ -156,8 +157,24 @@ func run(logger *slog.Logger) error {
 	// Install the validated encryption key for credential-at-rest crypto (TM-008).
 	// In dev the key may be empty (validation is skipped); crypto then falls back
 	// to the env var.
+	//
+	// The same master key seeds the enveloped keyring (TM-019) whose HKDF-derived
+	// per-purpose keys encrypt sessions at rest. When the key is absent (dev), the
+	// keyring is nil and the SessionCodec falls back to plaintext (dual-read).
+	var sessionCodec *auth.SessionCodec
 	if key, derr := hex.DecodeString(cfg.EncryptionKey); derr == nil && len(key) == 32 {
 		vault.SetEncryptionKey(key)
+		kr, kerr := appCrypto.LoadKeyring(appCrypto.KeyringConfig{
+			Master:     key,
+			MasterKid:  "m1",
+			RequireKey: cfg.Mode != "dev",
+		})
+		if kerr != nil {
+			return fmt.Errorf("load encryption keyring: %w", kerr)
+		}
+		sessionCodec = auth.NewSessionCodec(kr)
+	} else {
+		sessionCodec = auth.NewSessionCodec(nil)
 	}
 
 	// Force Secure cookies / unconditional HSTS outside dev mode (TM-026).
@@ -264,6 +281,11 @@ func run(logger *slog.Logger) error {
 	// Extract providers from runtime
 	sessions := rt.SessionStore
 
+	// Wire the session codec so sessions.data is sealed at rest (TM-019).
+	if ps, ok := sessions.(*auth.PostgresSessionStore); ok {
+		ps.SetCodec(sessionCodec)
+	}
+
 	// Initialize stores based on DB provider
 	var userStore *auth.UserStore
 	var patStore *auth.PATStore
@@ -326,7 +348,11 @@ func run(logger *slog.Logger) error {
 	// Construct step-up store (postgres if available, else memory)
 	var stepUpStore auth.StepUpStore
 	if rt.DB.Pool != nil {
-		stepUpStore = auth.NewPostgresStepUpStore(rt.DB.Pool.Pool)
+		psu := auth.NewPostgresStepUpStore(rt.DB.Pool.Pool)
+		// Same codec as the session store: Complete must read/re-write
+		// sessions.data through the identical seal/open path (TM-019).
+		psu.SetCodec(sessionCodec)
+		stepUpStore = psu
 	} else {
 		// Memory mode requires *MemorySessionStore for freshness updates (fail closed)
 		ms, ok := sessions.(*auth.MemorySessionStore)
