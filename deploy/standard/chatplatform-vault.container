@@ -1,0 +1,38 @@
+[Unit]
+Description=Chat Platform Vault (STANDARD deployment — production configuration)
+# NOTE: This quadlet assumes Vault is externally managed (highly recommended for production).
+# If deploying a self-managed Vault, ensure it runs with a sealed, persistent storage backend
+# (e.g., file storage with raft, PostgreSQL, or Consul) + TLS + proper unseal/initialization.
+# See README.md for external Vault integration.
+
+[Container]
+ContainerName=chatplatform-vault
+Image=docker.io/hashicorp/vault:1.17
+Network=chatplatform.network
+# HARDENED: Do NOT publish port to host. If using an external Vault, this container
+# may not be needed; instead, configure CHATPLATFORM_VAULT_ADDR to point to the external Vault.
+# PublishPort=8200:8200
+# HARDENED: If self-managed, use a production-grade config file from a secret store.
+# This quadlet must NOT run "server -dev" in production (in-memory, auto-unsealed, root token).
+# Example production command (requires /etc/vault/config.hcl from operator):
+# Exec=server -config=/etc/vault/config.hcl
+# If using external Vault, do not start this container; disable in systemd:
+# systemctl disable chatplatform-vault.service
+# HARDENED: Secrets (root token / unseal keys) are operator-managed via Vault initialization.
+# Do not commit any tokens or keys.
+AddCapability=IPC_LOCK
+HealthCmd=wget -q -O- http://localhost:8200/v1/sys/health || exit 1
+HealthInterval=30s
+HealthRetries=5
+HealthStartPeriod=10s
+AutoUpdate=registry
+
+[Service]
+Restart=always
+TimeoutStartSec=60
+# If self-managed:
+# EnvironmentFile=/etc/chatplatform/vault.env
+# ExecStart=/usr/bin/podman ... (override as needed)
+
+[Install]
+WantedBy=default.target

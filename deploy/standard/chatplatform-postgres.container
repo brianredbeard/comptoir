@@ -1,0 +1,36 @@
+[Unit]
+Description=Chat Platform PostgreSQL + pgvector (STANDARD deployment — hardened)
+After=chatplatform-network.service
+Requires=chatplatform-network.service
+
+[Container]
+ContainerName=chatplatform-postgres
+Image=docker.io/pgvector/pgvector:pg16
+Network=chatplatform.network
+# HARDENED: Do NOT publish port to host — reach via internal network only.
+# PublishPort=5432:5432
+Volume=chatplatform-postgres-data.volume:/var/lib/postgresql/data:Z
+# HARDENED: Secrets sourced from EnvironmentFile (operator-provided, NOT committed).
+# Example EnvironmentFile path:
+# EnvironmentFiles=/etc/chatplatform/postgres.env
+# Contents (operator-provided, never committed):
+#   POSTGRES_USER=<username>
+#   POSTGRES_PASSWORD=<strong-password>
+#   POSTGRES_DB=<database-name>
+Environment=POSTGRES_USER=${POSTGRES_USER}
+Environment=POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+Environment=POSTGRES_DB=${POSTGRES_DB:-postgres}
+HealthCmd=pg_isready -U ${POSTGRES_USER}
+HealthInterval=30s
+HealthRetries=5
+HealthStartPeriod=10s
+AutoUpdate=registry
+
+[Service]
+Restart=always
+TimeoutStartSec=120
+# Load secrets from operator-provided environment file
+# EnvironmentFile=/etc/chatplatform/postgres.env
+
+[Install]
+WantedBy=default.target

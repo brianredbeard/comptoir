@@ -1,0 +1,42 @@
+[Unit]
+Description=Chat Platform Keycloak Identity Provider (STANDARD deployment — hardened)
+After=chatplatform-network.service
+Requires=chatplatform-network.service
+
+[Container]
+ContainerName=chatplatform-keycloak
+Image=quay.io/keycloak/keycloak:latest
+Network=chatplatform.network
+# HARDENED: TLS-only; expose on internal network and via TLS ingress/reverse proxy.
+# For STANDARD deployment, Keycloak is typically proxied behind a TLS ingress;
+# the internal port is NOT published to the host.
+# PublishPort=8180:8080
+# HARDENED: Operator provides admin credentials and database config.
+# EnvironmentFiles=/etc/chatplatform/keycloak.env
+# Contents (operator-provided):
+#   KEYCLOAK_ADMIN=<admin-username>
+#   KEYCLOAK_ADMIN_PASSWORD=<strong-password>
+#   KC_DB=postgres (or other persistent backend)
+#   KC_DB_URL_HOST=<postgres-host>
+#   KC_DB_URL_DATABASE=keycloak
+#   KC_DB_USERNAME=<db-user>
+#   KC_DB_PASSWORD=<db-password>
+#   KC_HTTPS_CERTIFICATE_FILE=/etc/chatplatform/certs/keycloak.crt
+#   KC_HTTPS_CERTIFICATE_KEY_FILE=/etc/chatplatform/certs/keycloak.key
+Environment=KEYCLOAK_ADMIN=${KEYCLOAK_ADMIN}
+Environment=KEYCLOAK_ADMIN_PASSWORD=${KEYCLOAK_ADMIN_PASSWORD}
+# Use production start (TLS, persistent backend required):
+Exec=start --db=postgres
+HealthCmd=exec 3<>/dev/tcp/localhost/8080 && echo -e 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 && cat <&3 | grep -q '200'
+HealthInterval=30s
+HealthRetries=10
+HealthStartPeriod=60s
+AutoUpdate=registry
+
+[Service]
+Restart=always
+TimeoutStartSec=180
+# EnvironmentFile=/etc/chatplatform/keycloak.env
+
+[Install]
+WantedBy=default.target

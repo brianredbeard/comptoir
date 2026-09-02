@@ -1,0 +1,35 @@
+[Unit]
+Description=Chat Platform SpiceDB Authorization Service (STANDARD deployment — hardened)
+After=chatplatform-postgres.service
+Requires=chatplatform-postgres.service
+
+[Container]
+ContainerName=chatplatform-spicedb
+Image=docker.io/authzed/spicedb:latest
+Network=chatplatform.network
+# HARDENED: Do NOT publish gRPC port (50051) to host.
+# Metrics (9090) and health (8443) are also internal-only.
+# PublishPort=50051:50051
+# PublishPort=8443:8443
+# PublishPort=9090:9090
+# HARDENED: Connection URI and token sourced from environment file.
+# EnvironmentFiles=/etc/chatplatform/spicedb.env
+# Contents (operator-provided):
+#   SPICEDB_DATASTORE_CONN_URI=postgres://user:pass@chatplatform-postgres:5432/chatplatform_spicedb?sslmode=require
+#   SPICEDB_GRPC_PRESHARED_KEY=<strong-secret-token>
+#   SPICEDB_GRPC_TLS_CERT_PATH=/etc/chatplatform/certs/spicedb.crt
+#   SPICEDB_GRPC_TLS_KEY_PATH=/etc/chatplatform/certs/spicedb.key
+Exec=serve --datastore-engine=postgres --datastore-conn-uri=${SPICEDB_DATASTORE_CONN_URI} --grpc-preshared-key=${SPICEDB_GRPC_PRESHARED_KEY}
+HealthCmd=wget -q -O- http://localhost:8443/healthz || exit 1
+HealthInterval=30s
+HealthRetries=5
+HealthStartPeriod=15s
+AutoUpdate=registry
+
+[Service]
+Restart=always
+TimeoutStartSec=120
+# EnvironmentFile=/etc/chatplatform/spicedb.env
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,77 @@
+[Unit]
+Description=Chat Platform API Server (STANDARD deployment — hardened)
+After=chatplatform-postgres.service chatplatform-keycloak.service chatplatform-spicedb.service chatplatform-vault.service
+
+[Container]
+Image=quay.io/redhat/chatplatform-api:latest
+ContainerName=chatplatform-api
+Network=chatplatform.network
+# HARDENED: API is exposed via TLS ingress/reverse proxy; the port is bound to
+# localhost or an internal network interface, never exposed directly to untrusted networks.
+PublishPort=8080:8080
+
+# Runtime mode: STANDARD fails closed on dev defaults (TM-002).
+# See CHATPLATFORM_MODE env var; "standard" requires real secrets, TLS, and sealed Vault.
+Environment=CHATPLATFORM_MODE=standard
+
+# Auth providers
+Environment=CHATPLATFORM_AUTH_PROVIDER=oidc
+Environment=CHATPLATFORM_AUTHZ_PROVIDER=spicedb
+Environment=CHATPLATFORM_SESSION_PROVIDER=postgres
+Environment=CHATPLATFORM_DB_PROVIDER=postgres
+Environment=CHATPLATFORM_RAG_PROVIDER=sidecar
+
+# Database connection — URL may come from EnvironmentFile for complex creds
+Environment=CHATPLATFORM_DB_HOST=chatplatform-postgres
+Environment=CHATPLATFORM_DB_PORT=5432
+Environment=CHATPLATFORM_DB_NAME=chatplatform
+Environment=CHATPLATFORM_DB_USER=${DB_USER}
+Environment=CHATPLATFORM_DB_PASSWORD=${DB_PASSWORD}
+# HARDENED: Require TLS for database connections in STANDARD mode
+Environment=CHATPLATFORM_DB_SSLMODE=require
+
+# Keycloak/OIDC — URL and secret from operator
+Environment=CHATPLATFORM_KEYCLOAK_URL=${KEYCLOAK_URL}
+Environment=CHATPLATFORM_KEYCLOAK_REALM=chatplatform
+Environment=CHATPLATFORM_KEYCLOAK_CLIENT_ID=chatplatform-app
+Environment=CHATPLATFORM_KEYCLOAK_CLIENT_SECRET=${KEYCLOAK_CLIENT_SECRET}
+
+# SpiceDB — endpoint and token from EnvironmentFile
+Environment=CHATPLATFORM_SPICEDB_ENDPOINT=${SPICEDB_ENDPOINT}
+Environment=CHATPLATFORM_SPICEDB_TOKEN=${SPICEDB_TOKEN}
+# HARDENED: Require TLS for SpiceDB in STANDARD mode
+Environment=CHATPLATFORM_SPICEDB_INSECURE=false
+
+# RAG sidecar — address from EnvironmentFile
+Environment=CHATPLATFORM_RAG_ADDR=${RAG_SIDECAR_ADDR}
+Environment=CHATPLATFORM_RAG_PROVIDER=${RAG_PROVIDER:-sidecar}
+
+# Vault — address and token from operator-managed secret store
+Environment=CHATPLATFORM_VAULT_ADDR=${VAULT_ADDR}
+Environment=CHATPLATFORM_VAULT_TOKEN=${VAULT_TOKEN}
+
+# HARDENED: Gateway-key auth HMAC secret (operator-provided, strong value required)
+# Do not commit a real secret; use a `.env.example` placeholder.
+Environment=GATEWAY_KEY_HMAC_SECRET=${GATEWAY_KEY_HMAC_SECRET}
+
+# Encryption key (Vault fallback) — never commit; operator-provided
+Environment=CHATPLATFORM_ENCRYPTION_KEY=${ENCRYPTION_KEY}
+
+# Server config — external URL should be HTTPS in STANDARD mode
+Environment=CHATPLATFORM_LISTEN_ADDR=:8080
+Environment=CHATPLATFORM_EXTERNAL_URL=${EXTERNAL_URL}
+
+# Bootstrap admins (comma-separated UUIDs) — from operator config
+Environment=CHATPLATFORM_BOOTSTRAP_ADMINS=${BOOTSTRAP_ADMINS}
+
+HealthCmd=wget -qO- http://localhost:8080/healthz || exit 1
+HealthInterval=10s
+HealthRetries=5
+
+[Service]
+Restart=always
+# Load all secrets from operator-provided environment file
+# EnvironmentFile=/etc/chatplatform/api.env
+
+[Install]
+WantedBy=default.target

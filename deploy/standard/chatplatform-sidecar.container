@@ -1,0 +1,38 @@
+[Unit]
+Description=Chat Platform AI Sidecar (STANDARD deployment — hardened, RAG optional)
+After=chatplatform-postgres.service
+
+[Container]
+Image=quay.io/redhat/chatplatform-ai-sidecar:latest
+ContainerName=chatplatform-sidecar
+Network=chatplatform.network
+# HARDENED: The sidecar port is NOT published to the host — it is reachable only
+# over the internal chatplatform.network by the API container.
+# PublishPort=50052:50052
+
+# Port configuration
+Environment=CHATPLATFORM_SIDECAR_PORT=50052
+
+# HARDENED: Database URL from secure EnvironmentFile (operator-provided)
+# EnvironmentFiles=/etc/chatplatform/sidecar.env
+# Contents (operator-provided):
+#   CHATPLATFORM_DATABASE_URL=postgresql://user:password@chatplatform-postgres:5432/chatplatform?sslmode=require
+#   CHATPLATFORM_SIDECAR_AUTH_TOKEN=<strong-auth-token>
+#   CHATPLATFORM_SIDECAR_TLS_CERT_PATH=/etc/chatplatform/certs/sidecar.crt
+#   CHATPLATFORM_SIDECAR_TLS_KEY_PATH=/etc/chatplatform/certs/sidecar.key
+Environment=CHATPLATFORM_DATABASE_URL=${SIDECAR_DATABASE_URL}
+Environment=CHATPLATFORM_SIDECAR_AUTH_TOKEN=${SIDECAR_AUTH_TOKEN}
+
+# RAG embedding provider — local or external
+Environment=CHATPLATFORM_RAG_EMBEDDING_PROVIDER=${RAG_EMBEDDING_PROVIDER:-local}
+
+# The sidecar requires authentication: CHATPLATFORM_SIDECAR_AUTH_TOKEN must be set
+# on both this unit and the API container. Without a token, the sidecar refuses to start.
+# Optionally enable mTLS via CHATPLATFORM_SIDECAR_TLS_* paths.
+
+[Service]
+Restart=always
+# EnvironmentFile=/etc/chatplatform/sidecar.env
+
+[Install]
+WantedBy=default.target
