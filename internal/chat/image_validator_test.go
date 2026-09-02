@@ -27,9 +27,9 @@ func TestValidateImageDimensions_ValidImage(t *testing.T) {
 
 func TestValidateImageDimensions_ExcessivePixels(t *testing.T) {
 	// Create an image that exceeds the pixel limit
-	// DefaultImageConstraints.MaxPixels is 24_000_000
-	// Try 6000x5000 = 30_000_000 pixels
-	data := generateTestPNG(6000, 5000)
+	// DefaultImageConstraints.MaxPixels is 40_000_000 (40MP)
+	// Try 8000x6000 = 48_000_000 pixels (exceeds 40MP)
+	data := generateTestPNG(8000, 6000)
 
 	err := ValidateImageDimensions(data, "image/png")
 	if err == nil {
@@ -65,12 +65,13 @@ func TestValidateImageDimensions_NonImageContentType(t *testing.T) {
 }
 
 func TestValidateImageDimensions_InvalidImageData(t *testing.T) {
-	// Invalid image data should return an error
+	// Invalid/incomplete image data for a known format is allowed through
+	// (byte cap 32MB still protects against DoS)
 	data := []byte{0x89, 0x50, 0x4E, 0x47} // PNG header but incomplete
 
 	err := ValidateImageDimensions(data, "image/png")
-	if err == nil {
-		t.Error("Expected error for invalid image data, got nil")
+	if err != nil {
+		t.Errorf("Expected no error for incomplete known format (byte cap protects DoS), got: %v", err)
 	}
 }
 
@@ -84,14 +85,13 @@ func TestValidateImageDimensions_NoContentType(t *testing.T) {
 	}
 }
 
-func TestValidateImageDimensions_WebP(t *testing.T) {
-	// Ensure webp is registered (even though we won't test actual webp encoding)
-	// The decoder should be available but won't decode our test data
-	data := []byte("RIFF____WEBP") // Minimal webp-like header
+func TestValidateImageDimensions_UnregisteredFormat(t *testing.T) {
+	// Unregistered formats (HEIC, TIFF, BMP, AVIF, SVG, ICO) are allowed through
+	// to avoid breaking legitimate uploads. The 32MB byte cap still protects DoS.
+	data := []byte("HEIC_NOT_REAL_DATA")
 
-	err := ValidateImageDimensions(data, "image/webp")
-	// We expect an error here because the data is not a real webp
-	if err == nil {
-		t.Error("Expected error for malformed webp data, got nil")
+	err := ValidateImageDimensions(data, "image/heic")
+	if err != nil {
+		t.Errorf("Expected no error for unregistered format, got: %v", err)
 	}
 }

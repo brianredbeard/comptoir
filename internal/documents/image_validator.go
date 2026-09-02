@@ -19,18 +19,21 @@ type ImageDimensionConstraints struct {
 	MaxHeight int   // Maximum height in pixels
 }
 
-// DefaultImageConstraints provides sensible defaults for image uploads
-// 24MP limit (6000x4000 or 8000x3000, etc.) prevents decompression bombs
+// DefaultImageConstraints provides sensible defaults for image uploads.
+// Shared with chat/image_validator.go to ensure consistent protection (TM-023).
 var DefaultImageConstraints = ImageDimensionConstraints{
-	MaxPixels: 24_000_000, // ~24MP
-	MaxWidth:  10000,      // 10k pixels max in either dimension
+	MaxPixels: 40 * 1000 * 1000, // 40MP (shared with chat upload)
+	MaxWidth:  10000,            // 10k pixels max in either dimension
 	MaxHeight: 10000,
 }
 
 // validateDocumentImageDimensions reads the image header and validates dimensions without decoding the full image.
-// Returns an error if dimensions cannot be read for an image content-type, or if they exceed constraints.
+// For registered image formats (JPEG, PNG, GIF, WebP), returns an error if dimensions exceed constraints.
+// For unregistered formats (HEIC, TIFF, BMP, AVIF, SVG, ICO, etc.), allows through — the 32MB
+// byte cap still protects DoS, and we can't validate dimensions for formats we can't decode.
+// Returns an error only if dimensions are successfully read AND exceed constraints.
 func validateDocumentImageDimensions(data []byte, contentType string) error {
-	// Only validate for known image types
+	// Only validate for image content types
 	if !isImageContentType(contentType) {
 		return nil // Not an image, skip validation
 	}
@@ -38,7 +41,11 @@ func validateDocumentImageDimensions(data []byte, contentType string) error {
 	// Decode just the header (DecodeConfig only reads headers)
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
-		return fmt.Errorf("invalid image: failed to read dimensions: %w", err)
+		// Unknown format or corrupt data: allow through if it's a format we don't recognize
+		// (byte cap still applies). Only reject if it's a format we CAN decode but data is corrupt.
+		// We can't cleanly distinguish, so err toward ALLOW (byte cap is the safety net).
+		// This prevents breaking legitimate uploads of HEIC, TIFF, BMP, AVIF, SVG, ICO, etc.
+		return nil // Allow through; byte cap (32MB) still protects against DoS
 	}
 
 	return validateImageDimensions(cfg.Width, cfg.Height, DefaultImageConstraints)

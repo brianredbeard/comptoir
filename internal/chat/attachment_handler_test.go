@@ -100,11 +100,12 @@ func TestAttachmentHandler_Upload(t *testing.T) {
 		assert.Equal(t, http.StatusUnauthorized, w.Code)
 	})
 
-	t.Run("rejects invalid image data with generic message (TM-023)", func(t *testing.T) {
+	t.Run("allows unregistered image formats through (TM-023)", func(t *testing.T) {
 		convID := uuid.New()
-		// Create invalid PNG header that will fail validation
-		invalidImageData := []byte{0x89, 0x50, 0x4E, 0x47, 0x0d, 0x0a, 0x1a, 0x0a} // PNG header only
-		body, contentType := createMultipartFile(t, "invalid.png", "image/png", invalidImageData)
+		// HEIC is a valid image/* type but Go has no built-in decoder
+		// Should be allowed through (byte cap still applies)
+		heicData := []byte("HEIC_HEADER_PLACEHOLDER_NOT_REAL")
+		body, contentType := createMultipartFile(t, "iphone.heic", "image/heic", heicData)
 
 		req := httptest.NewRequest("POST", "/api/v1/conversations/"+convID.String()+"/attachments", body)
 		req.Header.Set("Content-Type", contentType)
@@ -117,15 +118,13 @@ func TestAttachmentHandler_Upload(t *testing.T) {
 		w := httptest.NewRecorder()
 		handler.HandleUpload(w, req)
 
-		// Should be rejected as invalid image
+		// Should NOT be rejected for being an unregistered format
+		// It may fail for other reasons (invalid file), but not IMAGE_INVALID
 		if w.Code == http.StatusBadRequest {
 			var errResp map[string]interface{}
 			json.NewDecoder(w.Body).Decode(&errResp)
 			if errDetail, ok := errResp["error"].(map[string]interface{}); ok {
-				// Verify error message does NOT leak internal implementation details
-				msg := errDetail["message"].(string)
-				assert.NotContains(t, msg, "unexpected EOF")
-				assert.NotContains(t, msg, "invalid")
+				assert.NotEqual(t, "IMAGE_INVALID", errDetail["code"], "unregistered format should not trigger IMAGE_INVALID")
 			}
 		}
 	})
