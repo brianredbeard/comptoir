@@ -1,14 +1,17 @@
 # TM-007 — Audit tamper-evidence + least-privilege DB role (design)
 
-**Status:** design (read-only research; no code changed). Awaiting decisions on the open questions in §7 before implementation.
+**Status:** design (read-only research; no code changed). **Revised (rev 2)** to address an architecture review that identified two blocking flaws (checkpoints in the same deletion domain as the data; unstable `up_to_id` boundary under concurrency) and two gaps (lossy delivery vs completeness; missing concrete privilege matrix).
+
+**Verdict / readiness:** the **per-row HMAC** authenticity primitive (§1) was assessed sound and is unchanged. The tamper-evidence design is **ready for implementation once the rev-2 changes land**: (1) checkpoint *digests* are now **exported to a separate credential/domain** (external anchor, §1.6) so deletion of the in-DB suffix is provable; (2) the coverage boundary is now a **settled, immutable time-epoch** (§1.4–1.5) that cannot change after signing; (3) **security-critical event classes get durable/synchronous write semantics** with an externally-monitored drop signal (§2); (4) the least-privilege model now has an **explicit privilege matrix and required tests**, including a dedicated `audit` schema so broad default privileges can never auto-grant `UPDATE`/`DELETE` on *future* audit partitions (§3). Remaining items are deployment-profile decisions (§9), not correctness blockers.
 
 **Finding (TM-007, with TM-034 grant sub-item):** the audit log has no tamper-evidence, and the dev application DB role holds blanket `GRANT ALL` (`deploy/dev/postgres/init.sql:11,21-23`). A compromised app DB role can silently `UPDATE`/`DELETE` audit history. The new `step_up_states` table (`internal/platform/db/migrations/000055_step_up_states.up.sql`) inherits the same over-privilege.
 
-**Two independent problems, two independent mitigations:**
-1. **Detect** tampering after the fact even if the attacker has write access → cryptographic tamper-evidence on rows (§1).
-2. **Prevent** the app role from mutating/deleting audit rows in the first place → least-privilege, append-only DB grants (§2).
+**Three independent problems, three independent mitigations:**
+1. **Detect** tampering after the fact even if the attacker has write access → cryptographic tamper-evidence on rows + externally-anchored checkpoints (§1).
+2. **Prevent** the app role from mutating/deleting audit rows in the first place → least-privilege, append-only DB grants (§3).
+3. **Guarantee completeness** for security-critical events so authenticity is meaningful → durable write semantics for admin/auth classes (§2).
 
-They are complementary: (2) raises the bar (attacker needs more than the runtime role), (1) makes any successful tamper *provable* (detects the case where the attacker escalated past the role, e.g. compromised the owner/migration role or the DB superuser). Ship both.
+They are complementary: (2) raises the bar (attacker needs more than the runtime role), (1) makes any successful tamper *provable* even against the owner/migrator role or the DB superuser, and (3) closes the "the row was never written, so there is nothing to sign" hole. Ship all three.
 
 ---
 
@@ -25,23 +28,34 @@ audit_log (
   PRIMARY KEY (id, timestamp)
 ) PARTITION BY RANGE (timestamp);
 ```
-Monthly partitions auto-created 0..3 months ahead. `id` is a `BIGSERIAL` on the **parent** table, so all partitions share one sequence → a single global monotonic order. (Note: sequence values are assigned at INSERT time but a txn can commit *after* a later-id txn, and rolled-back txns leave gaps — relevant to chaining, §1.)
+Monthly partitions auto-created 0..3 months ahead (`:16-33`). `id` is a `BIGSERIAL` on the **parent** table, so all partitions share one sequence.
 
-**Write path** — `internal/audit/audit.go`:
-- `Logger.Log` (`:44-60`) is **fire-and-forget, non-blocking**; drops on full buffer (`chatplatform_audit_events_dropped_total`).
+**⚠ Sequence/commit-order hazard (drives §1.4).** A `BIGSERIAL` value is assigned by `nextval()` at INSERT time, but the transaction **commits later** — and possibly *after* a transaction that was assigned a **larger** id. Concretely: txn A gets `id=100` and stays open; txn B gets `id=101` and commits. `SELECT max(id)` returns `101` while `id=100` is not yet visible. A checkpoint "covering `max(id)=101`" signed now will *change meaning* when A commits, because `id=100 <= 101` retroactively joins the covered set. Rolled-back txns also leave permanent gaps. **Consequence: `id` (or `max(id)`) is NOT a stable coverage boundary; a consistent snapshot alone does not fix this** because the snapshot only hides A's row *temporarily*. The boundary must be defined so a late commit can never fall below an already-signed watermark (§1.4).
+
+**Write path (intentionally lossy — drives §2)** — `internal/audit/audit.go`:
+- `Logger.Log` (`:44-60`) is **fire-and-forget, non-blocking**; **drops on full buffer** (`chatplatform_audit_events_dropped_total`, `:14-17,57`).
 - `processEvents` (`:72-102`) is a **single background goroutine per process**: buffers, flushes at 100 events or every 1s.
-- `flush` (`:104-115`) calls `Store.BatchInsert`, retries once, then drops.
+- `flush` (`:104-115`) calls `Store.BatchInsert`, **retries once, then drops** ("events lost", `:112`).
 - `Store.Insert` / `BatchInsert` (`internal/audit/store.go:30-72`) are plain multi-row INSERTs of the 9 columns.
 - Wiring: `cmd/server/main.go:351-355` — one `audit.NewStore` + one `audit.NewLogger(store, 1000)` per process.
+- **Implication:** a full buffer or a failed+retried flush makes events **disappear before they are ever signed**. HMAC proves authenticity of rows that *exist*; it says nothing about ones that were dropped. Security-critical events must not use the drop-tolerant path (§2).
 
-**Read path (must not break)** — `internal/audit/store.go:74-144` `Query`, exposed at `internal/admin/handler.go:264-286` `HandleQueryAudit`; the admin `AuditStoreInterface.Query` returns `[]*audit.Event` (`:61-63`). Reads `SELECT` that 9-column set ordered by `timestamp DESC`.
+**Security-critical event call sites (must be durable, §2):**
+- `auth.login` — `internal/auth/handler.go:182`.
+- `admin.provider.create` — `internal/admin/handler.go:151,398`; `admin.user.suspend` — `:227`; `admin.user.delete` — `:245`; `admin.model.update` — `:565`.
+- `admin.user.update_cost_center` — `internal/admin/profile_handler.go:90`.
+- `platform.admin.grant` / `platform.admin.revoke` — `internal/authz/adminctl/adminctl.go:47,80` (TM-004 ReBAC, via injected `AuditFunc`).
+- Step-up / re-auth flows around `internal/auth/stepup_store_postgres.go`.
 
-**Migrations run as the runtime role.** `cmd/server/main.go:206-220` runs `db.RunMigrations` on startup using `cfg.DB.User` (default `chatplatform`); `cmd/migrate/main.go:23-33` uses `CHATPLATFORM_DB_USER` (default `chatplatform`). `db.RunMigrations` (`internal/platform/db/db.go:66-82`) is golang-migrate `m.Up()`. **Consequence:** today the runtime role *owns* every table it created → in Postgres the owner has implicit full privileges that `REVOKE` cannot remove. This is the crux of §2.
+**Read path (must not break)** — `internal/audit/store.go:74-144` `Query`, exposed at `internal/admin/handler.go:264-286` `HandleQueryAudit`; the admin `AuditStoreInterface.Query` returns `[]*audit.Event` (`:61-63`). Reads `SELECT` the 9-column set ordered by `timestamp DESC`.
+
+**Migrations run as the runtime role.** `cmd/server/main.go:206-220` runs `db.RunMigrations` on startup using `cfg.DB.User` (default `chatplatform`); `cmd/migrate/main.go:23-33` uses `CHATPLATFORM_DB_USER` (default `chatplatform`). `db.RunMigrations` (`internal/platform/db/db.go:66-82`) is golang-migrate `m.Up()`. **Consequence:** today the runtime role *owns* every table it created → the owner has implicit full privileges that `REVOKE` cannot remove. This is the crux of §3.
 
 **Existing crypto/key infra we can reuse:**
 - HMAC-SHA256 pattern already in-tree — `internal/auth/pat.go:70-79`: `h := hmac.New(sha256.New, key); h.Write(...); h.Sum(nil)`.
-- Secret resolution — `internal/platform/vault/secrets.go:16-28` `ResolveSecret(reader, path, field, envVar)` (Vault-preferred, env fallback). `gateway_hmac_secret` already resolved at `cmd/server/main.go:149`; `encryption_key` installed via `vault.SetEncryptionKey` (`:159-161`, `internal/platform/vault/crypto.go:23-27`).
+- Secret resolution — `internal/platform/vault/secrets.go:16-28` `ResolveSecret(reader, path, field, envVar)` (Vault-preferred, env fallback). `gateway_hmac_secret` resolved at `cmd/server/main.go:149`; `encryption_key` installed via `vault.SetEncryptionKey` (`:159-161`, `internal/platform/vault/crypto.go:23-27`).
 - `cmd/secrets-init/main.go:63-69` writes `encryption_key` + `gateway_hmac_secret` into Vault — the natural place to add an `audit_hmac_secret`.
+- Structured logging/OTLP export pipeline (`cmd/server/main.go:222-224`, `appOtel.Setup`) — the transport the external anchor reuses (§1.6).
 
 ---
 
@@ -50,210 +64,330 @@ Monthly partitions auto-created 0..3 months ahead. `id` is a `BIGSERIAL` on the 
 ### Alternatives
 
 **(a) Hash chain (`prev_hash = H(canonical(prev_row))`).**
-Each row stores a hash binding it to its predecessor; deletion/modification is found by re-walking the chain and recomputing. Detects modification *and* deletion (chain breaks / links dangle).
-- *Cost:* every insert must read the current tail hash, then write — a read-before-write that must be **serialized** or the chain forks. Our writer is single-goroutine *per process* (`audit.go:72`) but production is multi-replica → concurrent writers to one table → naive chaining races. Serializing (advisory lock around read-tail+insert) throttles all audit writes through one lock; conflicts with the batched, high-volume, drop-on-backpressure design.
-- *Keyless* → an attacker who can write rows can *recompute* a consistent chain over their edited history (unless the chain is anchored by something they can't forge). Plain H() chains only prove *internal consistency*, not authenticity; you need an external anchor (a signed checkpoint) anyway.
+Each row binds to its predecessor; deletion/modification breaks the chain.
+- *Cost:* every insert must read the current tail hash, then write — a read-before-write that must be **serialized** or the chain forks. Production is multi-replica → concurrent writers → naive chaining races. Serializing throttles all audit writes through one lock; conflicts with the batched, drop-on-backpressure design.
+- *Keyless* → an attacker who can write rows can *recompute* a consistent chain over their edited history unless anchored by something unforgeable. Plain H() chains prove only internal consistency, not authenticity; you still need an external anchor.
 
 **(b) HMAC-signed rows (server-keyed MAC per row).**
-Each row stores `row_hmac = HMAC-K(canonical(row))` where `K` lives in the app/Vault, **not in the DB**. Detects modification *and forgery of new rows*: an attacker with only the DB role cannot compute a valid MAC (no key), so any edited or injected row fails verification.
+Each row stores `row_hmac = HMAC-K(canonical(row))` where `K` lives in the app/Vault, **not in the DB**. Detects modification *and forgery of new rows*: a DB-role attacker cannot compute a valid MAC, so any edited/injected row fails verification.
 - *Cost:* zero ordering constraint, no read-before-write, works with batching and multiple replicas. Cheap (one SHA256 per row at insert).
-- *Gap:* does **not** detect *deletion* — remove a row and its MAC and nothing dangles. Needs a companion mechanism for deletion.
+- *Gap:* does **not** detect *deletion* — remove a row and its MAC and nothing dangles. Needs a companion mechanism (checkpoints, §1.5) whose digest is **anchored outside the DB** (§1.6).
 
 **(c) Append-only + periodic signed checkpoints.**
-Periodically write a signed checkpoint summarizing the log so far (max id, row count, and a rolling MAC over row identities/MACs up to that id). Detects deletion/truncation of anything *before* the last checkpoint (count/rolling-MAC mismatch). Alone it gives coarse, delayed detection and no per-row authenticity.
+Periodically write a signed checkpoint summarizing the log (boundary, count, rolling MAC over covered rows). Detects deletion/truncation *before* the last checkpoint — **but only if the checkpoint itself cannot be deleted alongside the data.** In the same DB, it can (see BLOCKING-1 fix, §1.6).
 
-### Recommendation: **(b) + (c)** — per-row HMAC as the core, periodic signed checkpoints for deletion detection
+### Recommendation: **(b) + (c)** — per-row HMAC as the core; **externally-anchored** signed epoch checkpoints for deletion detection
 
-Rationale: (b) fits this codebase's async, batched, multi-replica, drop-tolerant write path with no serialization penalty and gives strong per-row authenticity even against a DB-role attacker; its only weakness (deletion) is closed by (c). We reject (a) as the *primary* scheme because chaining forces serialization of a deliberately-unserialized hot path. (A keyed MAC-chain — folding `prev_hmac` into each row's MAC — is noted as a future upgrade in §7 if per-row+checkpoint deletion latency proves unacceptable.)
+Rationale unchanged from rev 1: (b) fits this codebase's async, batched, multi-replica, drop-tolerant path with no serialization penalty and gives strong per-row authenticity even against a DB-role attacker. Its only weakness (deletion) is closed by (c) — **provided** the checkpoint boundary is stable (§1.4) and the checkpoint *digest* is exported to a domain the DB attacker cannot reach (§1.6). We reject (a) as the primary scheme because chaining serializes a deliberately-unserialized hot path. (A keyed MAC-chain remains a future upgrade, §9.)
 
 #### 1.1 New columns / table
 
 Migration adds to `audit_log` (parent; inherited by partitions):
 ```sql
-ALTER TABLE audit_log ADD COLUMN row_hmac BYTEA;   -- HMAC-SHA256 = 32 bytes; nullable for backfill (§3)
--- optional: ADD COLUMN hmac_key_id SMALLINT;       -- key-rotation tag (see §1.5)
+ALTER TABLE audit_log ADD COLUMN row_hmac BYTEA;    -- HMAC-SHA256 = 32 bytes; nullable for backfill (§4)
+ALTER TABLE audit_log ADD COLUMN epoch    BIGINT;   -- immutable coverage label, assigned at INSERT (§1.4)
+-- optional: ADD COLUMN hmac_key_id SMALLINT;        -- key-rotation tag (§1.7)
+CREATE INDEX idx_audit_log_epoch ON audit_log (epoch);  -- checkpoint fold scans one epoch
 ```
-New checkpoint table (own migration):
+New checkpoint table (own migration, in the `audit` schema — §3):
 ```sql
-CREATE TABLE audit_checkpoints (
-  id           BIGSERIAL PRIMARY KEY,
-  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
-  up_to_id     BIGINT NOT NULL,     -- max audit_log.id covered
-  row_count    BIGINT NOT NULL,     -- COUNT(*) where id <= up_to_id
-  rolling_hmac BYTEA NOT NULL,      -- HMAC-K over the ordered (id || row_hmac) of covered rows
-  hmac_key_id  SMALLINT,
-  checkpoint_hmac BYTEA NOT NULL    -- HMAC-K over (up_to_id||row_count||rolling_hmac) — self-authenticating
+CREATE TABLE audit.audit_checkpoints (
+  epoch            BIGINT PRIMARY KEY,     -- monotonic epoch number; the STABLE coverage boundary (§1.4)
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  row_count        BIGINT NOT NULL,        -- COUNT(*) of rows WHERE epoch = this.epoch (may be 0 for idle epochs)
+  rolling_hmac     BYTEA NOT NULL,         -- HMAC-K over prev_rolling || ordered (id || row_hmac) of THIS epoch's rows
+  prev_epoch       BIGINT,                 -- epoch of the immediately-preceding checkpoint (NULL only at genesis)
+  prev_rolling     BYTEA,                  -- rolling_hmac carried in from prev checkpoint (chaining)
+  hmac_key_id      SMALLINT,
+  checkpoint_hmac  BYTEA NOT NULL,         -- HMAC-K over (epoch||prev_epoch||row_count||prev_rolling||rolling_hmac) — the exported digest
+  anchored_at      TIMESTAMPTZ,            -- set once the digest is confirmed written to the external anchor (§1.6)
+  anchor_ref       TEXT                    -- external anchor locator (SIEM cursor / WORM object key / ledger seq)
 );
 ```
+Epochs are **contiguous and gapless**: every epoch from genesis to the latest closed epoch has exactly one checkpoint row, even if `row_count = 0`. This contiguity is what makes "idle period" distinguishable from "deleted suffix" (§1.6).
 
 #### 1.2 Canonical row bytes (stable ordering — the load-bearing detail)
 
 The MAC input MUST be byte-stable across write and verify. Two traps:
 1. **Field order/format** — define one canonical serialization; do not use Go struct/JSON marshalling of the whole row (map/JSON key order is not guaranteed).
-2. **`detail` is `JSONB`** — Postgres re-orders keys and strips whitespace, so the bytes read back are *not* the bytes written. The MAC must be computed over a **canonicalized** form of `detail` (sorted keys, no insignificant whitespace — RFC 8785 JCS or an equivalent deterministic encoder) at **both** write time and verify time. Do not MAC the raw client-supplied `detail` bytes.
+2. **`detail` is `JSONB`** — Postgres re-orders keys and strips whitespace, so bytes read back ≠ bytes written. MAC over a **canonicalized** form of `detail` (sorted keys, no insignificant whitespace — RFC 8785 JCS or equivalent) at **both** write and verify. Do not MAC the raw client-supplied `detail` bytes.
 
-Proposed canonical encoding (length-prefixed fields to avoid delimiter-injection ambiguity, all in a fixed order):
+Proposed canonical encoding (length-prefixed fields, fixed order):
 ```
 canonical(row) =
-  u64(id) ||
+  u64(epoch) ||                            -- bind the epoch label so a row cannot be moved between epochs
   bytes(timestamp as RFC3339Nano, UTC, fixed precision) ||
   lp(actor_id) || lp(actor_type) || lp(action) ||
   lp(resource_type) || lp(resource_id) ||
-  lp(canonicalJSON(detail))  ||          -- empty detail -> empty string, canonically
+  lp(canonicalJSON(detail))  ||            -- empty detail -> empty string, canonically
   lp(ip_address as canonical text or "") ||
   lp(trace_id)
 ```
-where `lp(x) = u32(len(x)) || x`. Implement as a single exported helper (e.g. `audit.CanonicalBytes(*Event)` — note `Event` must carry `id`; add an `ID int64` field to the struct, or pass id explicitly). `row_hmac = HMAC-SHA256(K, canonical(row))`.
+where `lp(x) = u32(len(x)) || x`. `row_hmac = HMAC-SHA256(K, canonical(row))`. Implement as one exported helper `audit.CanonicalBytes(*Event)` + `audit.RowHMAC(key, *Event)`. **`id` is deliberately excluded** from `row_hmac` (it is DB-assigned; see §1.3); ordering/id integrity is bound by the checkpoint rolling MAC (`id || row_hmac`, §1.5). **`epoch` IS included** so an attacker cannot relabel a row into another epoch without invalidating its per-row MAC.
 
 #### 1.3 Where the MAC is computed (concurrency / ordering)
 
 The MAC is a **pure function of the row's own bytes** — no dependency on other rows, so concurrent inserts and multiple replicas are fine. Compute it in the writer:
-- `Store.Insert` / `BatchInsert` (`internal/audit/store.go`) compute `row_hmac` per event and add it to the INSERT column list. But those methods need `id` and the key. Two options:
-  - **Preferred:** compute `row_hmac` *inside* the INSERT using `INSERT ... RETURNING id`, i.e. the app assigns id? No — `id` is DB-assigned. So: use a CTE `INSERT ... RETURNING id` is not enough because we need id *inside* the MAC before commit. Instead **assign the sequence in the app is wrong**; keep DB-assigned id but compute the MAC in a DB-side generated column is impossible (no key in DB).
-  - **Chosen approach:** make `id` MAC-independent — i.e. MAC over the row *excluding* `id`, and include `id` in the checkpoint's rolling hash for ordering. This lets `row_hmac` be computed in Go *before* the INSERT (no round-trip), preserving the batch path. `canonical(row)` in §1.2 then omits `u64(id)`; the checkpoint (§1.4) binds id→row_hmac. (Trade-off: per-row MAC no longer binds the id, so an attacker could swap two rows' ids; the checkpoint's ordered `(id||row_hmac)` rolling MAC detects reordering/renumbering. Acceptable.)
-- Inject `K` into the `Store` via a chainable setter mirroring `PATStore.WithHMACSecret` (`internal/auth/pat.go:65`): `func (s *Store) WithHMACSecret(key []byte) *Store`. Wire in `cmd/server/main.go:353` from `ResolveSecret(..., "audit_hmac_secret", "AUDIT_HMAC_SECRET")`. If unset (dev without the secret), skip MAC (write NULL) and log once — mirrors PAT legacy-mode behavior so dev keeps working.
+- **`id` is MAC-independent** (excluded from `canonical(row)`), so `row_hmac` is computed in Go *before* the INSERT — no `RETURNING id` round-trip, batch path preserved. `epoch` is likewise computed in Go at enqueue (§1.4) and is part of the MAC input. `Store.Insert`/`BatchInsert` (`internal/audit/store.go:30-72`) add `row_hmac` and `epoch` to the INSERT column list.
+- Inject `K` via a chainable setter mirroring `PATStore.WithHMACSecret` (`internal/auth/pat.go:65`): `func (s *Store) WithHMACSecret(key []byte) *Store`. Wire in `cmd/server/main.go:353` from `ResolveSecret(..., "audit_hmac_secret", "AUDIT_HMAC_SECRET")`. If unset (dev without the secret), skip MAC (write NULL) and log once — mirrors PAT legacy-mode behavior so dev keeps working.
 
-#### 1.4 Checkpointing
+#### 1.4 The coverage boundary: settled time-epochs (BLOCKING-2 fix)
 
-A periodic job (in-process ticker in the `Logger`, or a separate `cmd/audit-checkpoint`) every N minutes:
-1. `SELECT max(id), count(*) FROM audit_log` (optionally `WHERE id > last_checkpoint.up_to_id` for incremental rolling).
-2. Compute `rolling_hmac` incrementally: `rolling = HMAC-K(prev_rolling || id || row_hmac)` folded over new rows in `id` order (store `prev_rolling` = last checkpoint's `rolling_hmac`; genesis = `HMAC-K("audit-genesis")`).
-3. Insert a checkpoint row with `checkpoint_hmac`.
-Deletion window = checkpoint interval (rows deleted after the last checkpoint but before the next aren't yet covered). Interval is the latency-vs-overhead knob (§7).
+**Problem restated.** `id`/`max(id)` is unstable: a late commit can retroactively add a row *below* an already-signed watermark (§0 hazard). A consistent snapshot only hides the in-flight row temporarily; it does not stop it from joining the covered id-range after commit.
 
-#### 1.5 Key management
+**Chosen boundary: fixed-length wall-clock epochs, assigned at enqueue, checkpointed only after a settle delay.** This is the review's option "time-based epochs with a settle/watermark delay past the longest in-flight txn."
 
-Reuse the existing pattern, do **not** invent new infra:
+- **Epoch label is immutable and self-contained.** At enqueue, `Logger.Log` already stamps `event.Timestamp = time.Now()` if zero (`internal/audit/audit.go:45-47`). The writer computes `epoch = floor(event.Timestamp.UTC().Unix() / EPOCH_SECONDS)` and stores it in the `epoch` column. The label depends **only on the row's own enqueue time**, fixed at INSERT — it never changes on commit, and no later transaction can produce a row stamped with an already-closed epoch (because `time.Now()` only moves forward). `EPOCH_SECONDS` default = 3600 (hourly); it is the latency-vs-overhead knob (§9).
+- **Settle delay `D` before signing.** The checkpoint for epoch `E` is created only at wall time `≥ epoch_end(E) + D`, where `D` must exceed the **maximum enqueue→commit latency plus max inter-replica clock skew**. Bound from the current writer: flush fires within ≤1s or at 100 events, `BatchInsert` runs under a 10s context timeout with **one retry** (`audit.go:104-114`) → worst-case ≈21s enqueue→commit. Default `D = 300s` gives a wide margin. By `epoch_end(E) + D`, every row whose enqueue-timestamp falls in `E` has either committed (and is visible) or been permanently dropped; none can still be in flight.
+- **Why this is immune to late commits.** A "late commit" is a transaction that commits after we sign `E`. Its rows were stamped with the epoch of *their own* enqueue time. If that enqueue time was in `E`, the commit happened within `D` of `epoch_end(E)` (that is the definition of `D`), so it is already visible when we sign — no lateness. If the enqueue time was after `E` closed, the row's `epoch > E` and it belongs to a later checkpoint, never to `E`. Either way, **the set `{rows WHERE epoch = E}` is final at signing time and can never grow afterward.** The rolling fold orders that fixed set by `id` ASC (order is deterministic because the set is fixed), so `id` gaps from aborted/other-epoch transactions are irrelevant.
+- **Defensive watermark guard (belt-and-suspenders).** Before signing `E`, the checkpoint job asserts no transaction that started before `epoch_end(E)` is still running that could write audit rows: `SELECT max(now() - xact_start) FROM pg_stat_activity WHERE state <> 'idle'` must be `< D`. If a pathologically long transaction predates the boundary, defer the checkpoint (do not sign yet). This turns a mis-tuned `D` into a *delay*, never a *silently wrong* checkpoint.
+- **Fail-safe on the impossible case.** If a row ever appears stamped with an already-signed epoch (should be impossible given the above), the verifier recomputes `E`'s `rolling_hmac` from the live rows and it will **not** match the anchored digest → flagged as tamper, not silently accepted (§1.8). The boundary is thus safe even if `D` is under-tuned.
+
+Rejected alternatives and why the chosen one wins: a *commit-ordered column* (e.g. a serialized commit sequence) would require a serialization barrier on the hot write path — the same objection as hash chaining. *Per-writer monotonic sequences with per-writer external chains* work but multiply the anchor bookkeeping by replica count and complicate horizontal scale-out/replica churn. Time-epochs need **no** coordination between writers (each independently derives the same epoch from wall-clock) and add zero write-path latency.
+
+#### 1.5 Checkpointing over epochs
+
+A single-writer checkpoint job (a dedicated `cmd/audit-checkpoint` operator binary, run on a timer — recommended so it holds distinct DB creds; see §3 role split). For each closed, settled epoch `E` not yet checkpointed, in ascending order:
+1. Load the previous checkpoint (`prev = MAX(epoch) row`); genesis `prev_rolling = HMAC-K("audit-genesis")`, `prev_epoch = NULL`.
+2. `SELECT id, row_hmac FROM audit_log WHERE epoch = E ORDER BY id ASC`.
+3. Fold: `rolling = HMAC-K(prev.rolling_hmac || fold_over(id || row_hmac))`; `row_count = n`.
+4. Compute `checkpoint_hmac` over `(E || prev_epoch || row_count || prev_rolling || rolling)`.
+5. INSERT the checkpoint row (with `prev_epoch`, `prev_rolling`).
+6. **Export the digest to the external anchor (§1.6); on success set `anchored_at`/`anchor_ref`.** The checkpoint is not considered committed-to-anchor until step 6 succeeds; the job retries export before advancing.
+
+Idle epochs (no rows) still get a checkpoint (`row_count = 0`, `rolling = HMAC-K(prev.rolling || "")`), preserving the gapless chain. **Deletion window** = at most `EPOCH_SECONDS + D` (rows deleted after their epoch closed but before its checkpoint is signed+anchored are not yet covered) — the tunable latency knob (§9).
+
+#### 1.6 External anchor — exporting checkpoint digests out of the DB deletion domain (BLOCKING-1 fix)
+
+**Problem restated.** Checkpoints stored in the same database as the audit rows share one deletion domain. An attacker with delete access removes the latest checkpoint together with the covered suffix; with nothing external to compare against, the verifier cannot distinguish "the suffix was deleted" from "the system was idle and no new checkpoint was due." The fix is to publish the checkpoint *digest* to a domain the DB attacker cannot reach.
+
+**Export mechanism (pluggable `CheckpointExporter` interface; pick per deployment profile):**
+- **Default / STANDARD — external logging → SIEM.** Emit each `checkpoint_hmac` as a structured, immutable log record (`epoch, prev_epoch, row_count, rolling_hmac, checkpoint_hmac, prev_rolling`) through the existing log/OTLP pipeline (`cmd/server/main.go:222-224`) to a sink **outside the DB's deletion domain** (SIEM index / centralized log store with its own retention and access control). The SIEM's write-once ingestion + separate credentials are the separation boundary.
+- **SCALED / high-assurance — WORM object storage.** Append the digest as an object to an S3-compatible bucket with **Object Lock / write-once-read-many** (or an append-only log service). The checkpoint job's export credential has *put-object* only; nobody has delete/overwrite within the retention window.
+- **Optional strongest — ops-controlled signed ledger.** Post the digest to an ops-run append-only ledger (e.g., a transparency-log-style service) that counter-signs. Overkill for baseline; documented as an upgrade.
+
+Whichever sink is chosen, the export credential is **distinct from both DB roles** — compromising Postgres (even as owner/superuser) does not grant write/delete on the anchor.
+
+**Cadence:** exactly one export per epoch (default hourly), *including empty epochs*, immediately after the checkpoint row is written (§1.5 step 6). The anchor therefore holds a **gapless, monotonically-numbered sequence of epoch digests**.
+
+**What the verifier compares against (§1.8 uses this):** the external anchor is the *externally-maintained expected checkpoint*. The verifier fetches the anchored sequence `{(epoch, checkpoint_hmac)}` and treats it as ground truth for **which epochs must exist and what their digests must be.**
+
+**Idle period vs deleted suffix — now distinguishable:**
+- **Idle period:** the anchor contains checkpoints for epochs `…, N-1, N`, some with `row_count = 0`. The DB contains matching checkpoint rows and matching (possibly empty) row sets. All digests reconcile → *idle, not tampered.*
+- **Deleted suffix:** the attacker deleted DB checkpoint `N` and its covered rows. But the anchor still holds epoch `N` with its `checkpoint_hmac`. The verifier finds epoch `N` **missing from the DB** (or present but with a `rolling_hmac` that no longer recomputes because rows were removed) → **provable deletion.** The attacker cannot erase the anchored digest (different credential/domain) and cannot forge a replacement (no HMAC key). Truncating the *entire* checkpoint table is likewise caught: the anchor's highest epoch `N` has no DB counterpart.
+- **Forgery attempt:** to hide a deletion the attacker would need *both* the HMAC key (app/Vault only, not in DB) *and* write access to the anchor domain (separate creds). Requiring both is the whole point of the separation.
+
+#### 1.7 Key management
+
+Reuse the existing pattern; do **not** invent new infra:
 - Add `audit_hmac_secret` to Vault via `cmd/secrets-init/main.go` (alongside `gateway_hmac_secret`, `:63-69`), resolved with `vault.ResolveSecret(vaultClient, secretsPath, "audit_hmac_secret", "AUDIT_HMAC_SECRET")` at `cmd/server/main.go`.
-- **Separate key from `gateway_hmac_secret`** (different blast radius / rotation cadence). A distinct secret is cheap and correct.
+- **Separate key from `gateway_hmac_secret`** (different blast radius / rotation cadence).
 - `hmac.New(sha256.New, K)` exactly as `internal/auth/pat.go:76-78`.
-- **Rotation:** the optional `hmac_key_id` column lets verify pick the right key from a small keyring; new rows sign with the current key, verify accepts historical key-ids. If rotation is deferred, omit the column and document "rotating the key invalidates verification of pre-rotation rows."
-- The key must **not** be readable by the DB role — it lives in app memory / Vault only. This is what makes (b) meaningful against a compromised DB role.
+- **Rotation:** the optional `hmac_key_id` column lets verify pick the right key from a small keyring; new rows/checkpoints sign with the current key, verify accepts historical key-ids. If deferred, omit the column and document "rotating the key invalidates verification of pre-rotation rows."
+- The key must **not** be readable by any DB role — app memory / Vault only. This is what makes (b) meaningful against a compromised DB role, and (with §1.6) against a compromised DB *owner*.
 
-#### 1.6 Verification (does not touch the read path)
+#### 1.8 Verification (does not touch the read path)
 
-A verifier (CLI vs. admin endpoint — open question §7) that:
-1. Streams rows in `id` order, recomputes `row_hmac` from `canonical(row)`, compares to stored (constant-time compare via `crypto/subtle`, cf. `pat.go:198`). Any mismatch → tamper at that id.
-2. Walks `audit_checkpoints` in order, recomputes `rolling_hmac` and `checkpoint_hmac`; a mismatch or a `count`/`max(id)` that can't be reconciled with the live table → deletion/truncation. Recommendation: implement as **`cmd/audit-verify`** (operator binary, same shape as `cmd/platform-admin` and `cmd/migrate`), reading the key the same way the server does, so verification runs out-of-band with privileged creds and never sits behind the app's own auth. Optionally add a thin read-only admin endpoint later.
-The existing `Store.Query` / `HandleQueryAudit` read path (`store.go:74-144`, `handler.go:264-286`) is **unchanged** — `row_hmac` is a new column not in its SELECT list, so admin reads keep working untouched.
+Recommended surface: **`cmd/audit-verify`** (operator binary, same shape as `cmd/platform-admin`/`cmd/migrate`), reading the HMAC key the same way the server does and the anchor via the exporter's read side, so verification runs out-of-band with privileged creds and never sits behind the app's own auth. Steps:
+1. **Per-row authenticity.** Stream rows in `id` order, recompute `row_hmac` from `canonical(row)` (incl. `epoch`), constant-time compare (`crypto/subtle`, cf. `pat.go:198`). Any mismatch → tamper at that id. Also assert `epoch == floor(timestamp/EPOCH_SECONDS)` (catches epoch-column tampering that per-row MAC already binds).
+2. **Anchor reconciliation (the deletion check).** Fetch the anchored epoch sequence (§1.6). For every anchored epoch `E`:
+   - the DB must contain checkpoint `E` with `checkpoint_hmac` **equal to the anchored digest**;
+   - recompute `rolling_hmac` for `E` from live rows and the previous checkpoint's `prev_rolling`; it must match;
+   - the chain must be contiguous (`prev_epoch` links, no gap vs the anchored sequence).
+   Missing epoch, digest mismatch, or unreconcilable `row_count`/rolling → **deletion/truncation**, reported with the specific epoch. An idle-but-anchored empty epoch reconciles cleanly and is reported as *idle*.
+3. **Unsigned (legacy) rows** (`row_hmac IS NULL`) are reported as *unsigned*, not *tampered* (mirrors PAT legacy-mode, `pat.go:207-248`).
+
+The existing `Store.Query` / `HandleQueryAudit` read path (`store.go:74-144`, `handler.go:264-286`) is **unchanged** — `row_hmac`/`epoch` are new columns not in its SELECT list, so admin reads keep working untouched.
 
 ---
 
-## 2. Least-privilege DB role (append-only)
+## 2. Durable delivery for security-critical events (completeness — GAP fix)
+
+**Problem restated.** The writer is intentionally async/batched/drop-tolerant (`audit.go:44-60,104-115`). A full buffer or a failed retry makes events **disappear before signing**. HMAC proves authenticity of rows that exist, not completeness. Security-critical admin/auth events must not be droppable.
+
+**Two event classes.**
+
+| Class | Examples | Semantics |
+|-------|----------|-----------|
+| **Durable** (must never silently drop) | `auth.login`; every `admin.*` (`handler.go:151,227,245,398,565`, `profile_handler.go:90`); `platform.admin.grant`/`revoke` (`adminctl.go:47,80`); step-up/re-auth | **Synchronous, fail-closed.** Bypass the drop-tolerant channel. |
+| **Best-effort** (may drop under pressure) | `message.vote`, `conversation.create`, `document.upload`, `agent_*`, etc. | Async channel path unchanged, **but** the drop counter is externally alarmed. |
+
+**Durable path.** Add `Logger.LogSync(ctx, event) error` (and route `LogEvent`/`LogEventWithDetail` for durable actions through it, keyed by an action-prefix allowlist `{auth., admin., platform.admin.}` plus an explicit list). `LogSync`:
+- signs the event (§1.3) and calls `Store.Insert` **directly and synchronously** with bounded retry/backoff;
+- **returns an error** so the caller can fail the security-sensitive operation closed (e.g. refuse the admin mutation / reject the login) rather than proceed with no audit trail. Handlers already have a request context and error path; wiring `LogSync` there is a small, localized change per call site.
+- *Optional stronger (documented, per-handler):* where the handler already runs its mutation in a DB transaction, insert the audit row **in the same transaction** (pass the `pgx.Tx`), making the audit record atomic with the action. Recommended for `admin.user.delete`/`suspend` and `platform.admin.*`; flagged as an enhancement rather than required for all durable classes.
+
+**Externally-monitored drop signal (defense in depth for both classes).**
+- Keep `chatplatform_audit_events_dropped_total` (`audit.go:14-17`) for best-effort drops; add `chatplatform_audit_flush_failures_total` for exhausted-retry flushes (`audit.go:112`) and `chatplatform_audit_durable_failures_total` for `LogSync` failures (should always be 0).
+- **Emit a dropped/failed-event alarm record to the same external anchor/SIEM (§1.6)**, so a completeness gap is visible *even if the DB is later compromised or wiped*. Alerting requires `durable_failures_total == 0` and alarms on any nonzero `dropped`/`flush_failures`.
+
+This narrows — deliberately — the rev-1 non-goal "preserve fire-and-forget semantics" (§7): fire-and-forget is preserved for best-effort classes only.
+
+---
+
+## 3. Least-privilege DB role (append-only)
 
 ### The Postgres constraint that drives the whole design
-A table's **owner** has implicit privileges that `REVOKE` cannot strip — the owner can always `UPDATE`/`DELETE`/`DROP`/`TRUNCATE` and re-`GRANT`. Today the **runtime role owns the tables** (it runs migrations, §0). Therefore, revoking `UPDATE/DELETE` from the runtime role has **no effect** until the runtime role is **not the owner**. A `BEFORE UPDATE/DELETE` trigger doesn't help either — the owner can drop it. **Real append-only requires a two-role split.**
+A table's **owner** has implicit privileges that `REVOKE` cannot strip — owner can always `UPDATE`/`DELETE`/`DROP`/`TRUNCATE` and re-`GRANT`. Today the **runtime role owns the tables** (it runs migrations, §0). Revoking `UPDATE/DELETE` from the runtime role has **no effect** until it is **not the owner**. A `BEFORE UPDATE/DELETE` trigger doesn't help — the owner drops it. **Real append-only requires a role split.**
 
-### Recommended model: two roles
+### Roles
 
-| Role | Purpose | Privileges |
-|------|---------|-----------|
-| `chatplatform_migrator` (owner) | runs DDL migrations, owns all objects | full (owner) — used only by `cmd/migrate` / startup migration |
-| `chatplatform_app` (runtime) | serves the app | table-scoped grants below; **not** owner |
+| Role | Purpose | Owns objects? |
+|------|---------|---------------|
+| `chatplatform_migrator` | runs DDL migrations; owns all schema objects | **yes** — used only by `cmd/migrate` / startup-in-dev |
+| `chatplatform_app` | serves the app (runtime) | no |
+| `chatplatform_checkpoint` | runs `cmd/audit-checkpoint`; writes checkpoints + exports digests | no |
+| `chatplatform_verify` | runs `cmd/audit-verify`; read-only | no |
 
-Runtime grants:
-- **`audit_log`** (+ partitions): `GRANT SELECT, INSERT` — **no `UPDATE`, `DELETE`, `TRUNCATE`**. INSERT needed for writes (`store.go:30-72`); SELECT for the admin query (`handler.go:279`). Grant on the parent propagates to existing partitions; add `ALTER DEFAULT PRIVILEGES ... GRANT SELECT, INSERT ON TABLES TO chatplatform_app` **owned by the migrator** so future monthly partitions (created by migrations/the partition job) inherit it. USAGE on the `audit_log_id_seq` sequence is required for INSERT.
-- **`audit_checkpoints`**: `GRANT SELECT, INSERT` if checkpoints are written by the app; if written by a separate `cmd/audit-checkpoint` operator role, grant only `SELECT` to the app (preferred — keeps the runtime role unable to forge checkpoints).
-- **`step_up_states`** (closes TM-034 grant sub-item): the store needs `SELECT, INSERT, DELETE` and **no `UPDATE`**. Evidence: `Begin` does `DELETE ... WHERE expires_at < now()`, `DELETE ... WHERE session_id`, `INSERT` (`internal/auth/stepup_store_postgres.go:38-58`); `Complete` does `DELETE ... RETURNING` (`:75-77`) and `SELECT ... FOR UPDATE` (`:90-92`). The `UPDATE` in `Complete` (`:122-124`) is on `sessions`, **not** `step_up_states`. So `GRANT SELECT, INSERT, DELETE ON step_up_states` — no UPDATE.
-- **All other tables**: keep current broad grants for now (out of scope) — but the migrator/app split means the app is no longer owner of *any* table, so a follow-up can tighten the rest. Note this as a deliberate scope boundary.
+Separating checkpoint/verify from the app means the runtime role **cannot forge checkpoints** (no INSERT on `audit.audit_checkpoints`) and the verifier holds read-only creds.
+
+### Dedicated `audit` schema (so future partitions can never inherit UPDATE/DELETE)
+Put `audit_log` (+ all its partitions) and `audit_checkpoints` in a dedicated **`audit`** schema, owned by `chatplatform_migrator`. This is the clean fix for the review's warning that a blanket `ALTER DEFAULT PRIVILEGES … GRANT ALL … ON TABLES` (as in `init.sql:22`) would auto-grant on **future** audit partitions:
+- `public` keeps its broad default privileges for the (out-of-scope) rest of the app — those defaults **do not reach the `audit` schema**.
+- `audit` schema default privileges grant `chatplatform_app` only `SELECT, INSERT` on tables and `USAGE, SELECT` on sequences. Every future monthly partition created by the migrator/partition-job in `audit` therefore inherits **exactly** `SELECT, INSERT` — never `UPDATE`/`DELETE`/`TRUNCATE`.
+- Implementation notes: migrate the existing table via `ALTER TABLE audit_log SET SCHEMA audit` (moves parent + partitions); the partition auto-create routine (`000008…:16-33` pattern) creates future partitions in `audit`; the app connects with `search_path` including `audit` (or `store.go` schema-qualifies `audit.audit_log`). Read/query SQL otherwise unchanged.
+
+### Privilege matrix (explicit; each cell is a test in §5)
+
+`M` = `chatplatform_migrator`, `A` = `chatplatform_app`, `C` = `chatplatform_checkpoint`, `V` = `chatplatform_verify`.
+
+| Object | M (owner) | A (runtime) | C (checkpoint) | V (verify) |
+|--------|-----------|-------------|----------------|------------|
+| `audit.audit_log` (parent) | owner (full) | `SELECT, INSERT` | `SELECT` | `SELECT` |
+| `audit.audit_log_YYYY_MM` (each **existing** partition) | owner (full) | `SELECT, INSERT` | `SELECT` | `SELECT` |
+| **future** `audit.audit_log_*` partitions | owner (full) | `SELECT, INSERT` (via `audit`-schema default privs) | `SELECT` | `SELECT` |
+| `audit.audit_log_id_seq` | owner | `USAGE, SELECT` (needed for INSERT) | — | — |
+| `audit.audit_checkpoints` | owner (full) | **none** (cannot read or forge) | `SELECT, INSERT` | `SELECT` |
+| `step_up_states` (public) | owner (full) | `SELECT, INSERT, DELETE` (**no UPDATE**) | — | — |
+| all other `public` tables | owner (full) | broad (unchanged; out of scope) | — | — |
+| `ALTER DEFAULT PRIVILEGES … IN SCHEMA audit` (FOR ROLE M) | — | `SELECT, INSERT` on TABLES; `USAGE, SELECT` on SEQUENCES → A only | `SELECT` on TABLES → C | `SELECT` on TABLES → V |
+| `ALTER DEFAULT PRIVILEGES … IN SCHEMA public` | — | broad (unchanged) — **does not touch `audit`** | — | — |
+
+Notes / evidence:
+- `audit.audit_log` A grants: `INSERT` for writes (`store.go:30-72`), `SELECT` for the admin query (`handler.go:279`). **No `UPDATE`/`DELETE`/`TRUNCATE`.**
+- A has **no** privilege on `audit.audit_checkpoints` at all — checkpoints are written by `C` and read by `V`; the app never touches them, so it cannot forge or tamper.
+- `step_up_states`: store needs `SELECT, INSERT, DELETE` and **no `UPDATE`**. Evidence: `Begin` does `DELETE … WHERE expires_at < now()`, `DELETE … WHERE session_id`, `INSERT` (`internal/auth/stepup_store_postgres.go:38-58`); `Complete` does `DELETE … RETURNING` (`:75-77`) and `SELECT … FOR UPDATE` (`:90-92`). The `UPDATE` in `Complete` (`:122-124`) is on **`sessions`**, not `step_up_states`.
 
 ### Where the grants live
-
-Grants must be executed **by the owner** (migrator), so put REVOKE/GRANT in a **migration** (migrations already run as the owner/migrator, §0) rather than only in `init.sql`. Use a fixed runtime role name (`chatplatform_app`) guarded with `DO $$ ... IF EXISTS (SELECT FROM pg_roles WHERE rolname='chatplatform_app') $$` so the migration is a no-op where the role isn't provisioned (keeps single-role dev/test environments migrating cleanly).
+Grants must run **as the owner** (migrator), so put REVOKE/GRANT + `ALTER DEFAULT PRIVILEGES` in a **migration** (migrations run as owner, §0), not only in `init.sql`. Guard role references with `DO $$ … IF EXISTS (SELECT FROM pg_roles WHERE rolname='chatplatform_app') $$` so the migration is a no-op where a role isn't provisioned (keeps single-role dev/test migrating cleanly).
 
 ### Dev (`init.sql`) vs. production
-
-- **Dev — keep it working.** `deploy/dev/postgres/init.sql` currently creates one `chatplatform` user with `GRANT ALL` (`:8-23`). Update dev to create **both** roles: `chatplatform` stays as the **owner/migrator**, add `chatplatform_app` (LOGIN, password) as runtime; grant `chatplatform_app` the least-privilege set above and broad grants elsewhere. The dev server then connects as `chatplatform_app` (`CHATPLATFORM_DB_USER=chatplatform_app`) while `cmd/migrate` / startup migration connects as `chatplatform` (owner). Alternatively, for zero-friction dev, keep dev single-role and gate the split behind non-dev — but then dev doesn't exercise the append-only property. **Recommendation:** do the split in dev too (via distinct `CHATPLATFORM_DB_USER` for server vs. migrate) so the protection is tested; document the two connection identities.
-- **Server startup migration is the sharp edge.** `cmd/server/main.go:206-220` runs migrations as the runtime user. If the runtime user becomes `chatplatform_app` (non-owner, no DDL), startup migration **fails**. Resolve by one of: (i) **stop auto-migrating on startup in non-dev** and require `cmd/migrate` (run as migrator) in the deploy pipeline — cleanest, matches `cmd/migrate`'s stated purpose; or (ii) add a separate `CHATPLATFORM_MIGRATE_DB_USER`/DSN the startup path uses only for migrations. **Recommendation:** (i) — gate the startup `RunMigrations` call to dev, document migrate-as-a-deploy-step for STANDARD/SCALED (ties into the TM-001 hardened-deploy work).
+- **Dev — do the split so the property is tested.** `deploy/dev/postgres/init.sql` (`:8-23`) currently creates one `chatplatform` with `GRANT ALL`. Update it to create `chatplatform` (owner/migrator) plus `chatplatform_app` (runtime), and `chatplatform_checkpoint`/`chatplatform_verify` for the operator binaries. The dev server connects as `chatplatform_app`; `cmd/migrate`/startup-migration connects as `chatplatform`. Document the distinct connection identities.
+- **Server startup migration is the sharp edge.** `cmd/server/main.go:206-220` runs migrations as the runtime user. If runtime becomes non-owner `chatplatform_app`, startup DDL **fails**. Resolve by **gating the startup `RunMigrations` call to dev** and requiring `cmd/migrate` (as migrator) in the deploy pipeline for STANDARD/SCALED (matches `cmd/migrate`'s purpose; ties into TM-001 hardened-deploy). Alternative: a separate `CHATPLATFORM_MIGRATE_DB_USER`/DSN used only for the startup migration path.
 
 ### Production role provisioning
-Document (in `deploy/`) that operators must create `chatplatform_migrator` (owns schema) and `chatplatform_app` (runtime, no ownership), with the app connecting as the latter. This is config/ops, not app code — surface it in the deployment profile.
+Document in `deploy/` that operators create the four roles above (only `chatplatform_migrator` owns schema), plus the **external-anchor credential** (§1.6) which belongs to *none* of them. This is config/ops, surfaced in the deployment profile.
 
 ---
 
-## 3. Migration + backfill
+## 4. Migration + backfill
 
 **Migrations (new, sequential after 000056):**
-1. `0000NN_audit_row_hmac.up.sql` — `ALTER TABLE audit_log ADD COLUMN row_hmac BYTEA` (+ optional `hmac_key_id`). Nullable so existing rows and dev-without-key remain valid. `down` = `DROP COLUMN` (reversible).
-2. `0000NN_audit_checkpoints.up.sql` — create `audit_checkpoints`. `down` = `DROP TABLE`.
-3. `0000NN_audit_least_privilege.up.sql` — REVOKE/GRANT wrapped in the `pg_roles` existence guard (§2). `down` = restore prior grants (`GRANT ... ` back) — reversibility is best-effort; document that down restores broad grants.
+1. `0000NN_audit_row_hmac.up.sql` — `ADD COLUMN row_hmac BYTEA`, `ADD COLUMN epoch BIGINT`, index on `epoch` (+ optional `hmac_key_id`). Nullable so existing rows / dev-without-key remain valid. `down` = `DROP COLUMN` (reversible).
+2. `0000NN_audit_schema_move.up.sql` — `CREATE SCHEMA audit`; `ALTER TABLE audit_log SET SCHEMA audit`; move the partition-create routine to target `audit`. `down` = move back to `public`.
+3. `0000NN_audit_checkpoints.up.sql` — create `audit.audit_checkpoints`. `down` = `DROP TABLE`.
+4. `0000NN_audit_least_privilege.up.sql` — REVOKE/GRANT + `ALTER DEFAULT PRIVILEGES IN SCHEMA audit` per the §3 matrix, all behind `pg_roles` guards. `down` = restore prior grants (best-effort; documented).
 
-**Backfill (existing rows have `row_hmac = NULL`):**
-- Backfill needs the key → it runs in Go, not pure SQL. Add a `cmd/audit-verify`/`cmd/audit-backfill` mode (or a one-shot on startup guarded by a flag) that streams rows with `row_hmac IS NULL` in `id` order, computes and writes their MAC. But: the runtime `chatplatform_app` role has **no UPDATE** on `audit_log`, so backfill must run as the **migrator/owner** role (a legitimate one-time privileged operation). This is consistent with treating backfill as a migration-time step.
-- **Genesis / first checkpoint:** after backfill, write the first `audit_checkpoints` row covering all backfilled ids (`rolling_hmac` folded from genesis constant `HMAC-K("audit-genesis")`). This anchors deletion detection for pre-existing history.
-- **Legacy caveat:** rows written before the key existed (dev) stay NULL and are reported by verify as "unsigned" (not "tampered") — mirror PAT legacy-mode semantics (`pat.go:207-248`). Document that pre-key history is not tamper-evident.
+**Backfill (existing rows have `row_hmac = NULL`, `epoch = NULL`):**
+- Runs in Go (needs the key). Add a `cmd/audit-verify` backfill mode (or one-shot flag) that streams `row_hmac IS NULL` rows in `id` order, computes `epoch` from each row's `timestamp` and the MAC, and writes both. Runs as **`chatplatform_migrator`** (the app role has no UPDATE) — a legitimate one-time privileged step, consistent with treating backfill as migration-time.
+- **Genesis / first checkpoints:** after backfill, generate checkpoints for every historical epoch from the earliest backfilled `epoch` to the last closed+settled epoch (contiguous, empty epochs included), fold from genesis constant `HMAC-K("audit-genesis")`, and **export each digest to the external anchor** so pre-existing history is anchored.
+- **Legacy caveat:** rows written before the key existed (dev) stay NULL and are reported as *unsigned* (not *tampered*) — mirror PAT legacy-mode (`pat.go:207-248`). Document that pre-key history is not tamper-evident.
 
 ---
 
-## 4. Verification (proving it works)
+## 5. Verification (proving it works)
 
 **Tamper-evidence tests (`internal/audit`):**
-1. Insert events with a known key; recompute `row_hmac` independently; assert stored == expected (byte-stable canonicalization, incl. a `detail` with keys in scrambled input order → same MAC after JSONB round-trip and re-canonicalization). This is the load-bearing test for §1.2.
-2. Mutate a row directly (`UPDATE audit_log SET action=...` via a privileged test conn), run the verifier, assert detection fires at that id.
-3. Delete a row covered by a checkpoint, run the verifier, assert the checkpoint mismatch fires.
-4. Insert a forged row without a valid MAC (attacker with DB access, no key), assert verify flags it.
-5. Concurrency: N goroutines / simulated replicas inserting in parallel produce all-valid per-row MACs (no ordering dependency) — guards the "no serialization" claim.
+1. Insert events with a known key; recompute `row_hmac` independently; assert stored == expected — including a `detail` with keys in **scrambled** input order → same MAC after JSONB round-trip + re-canonicalization. *Load-bearing test for §1.2.*
+2. Mutate a row (`UPDATE … via a privileged test conn`), run verifier, assert detection at that id.
+3. **Epoch boundary stability (BLOCKING-2 regression guard):** open a transaction that INSERTs a row with an artificially older `epoch`/timestamp and **hold it open**; sign that epoch's checkpoint; then commit the held txn; run verifier and assert the late row is *detected* (rolling mismatch vs anchored digest), i.e. the signed epoch set never silently changed. Also assert the settle-delay/`pg_stat_activity` guard defers signing while the long txn is open.
+4. **Deletion vs idle (BLOCKING-1):** (a) delete a row covered by an anchored checkpoint; run verifier against the stored anchor; assert *deletion* is reported for that epoch. (b) delete the latest DB checkpoint row *and* its covered suffix; assert the verifier still reports deletion because the **anchored** digest for that epoch has no DB counterpart. (c) an idle epoch (empty, anchored) reconciles and is reported *idle*, not tampered.
+5. Insert a forged row with no valid MAC (attacker with DB access, no key); assert verify flags it.
+6. Concurrency: N goroutines / simulated replicas inserting in parallel produce all-valid per-row MACs and land in the correct epochs (no ordering dependency) — guards the "no serialization" claim.
 
-**Least-privilege tests (integration, real Postgres — cf. `internal/platform/db/db_integration_test.go`):**
-6. As `chatplatform_app`: `INSERT` into `audit_log` succeeds; `UPDATE`/`DELETE`/`TRUNCATE` on `audit_log` **fail** with insufficient-privilege.
-7. As `chatplatform_app`: `SELECT` on `audit_log` succeeds (admin query path intact).
-8. As `chatplatform_app` on `step_up_states`: `SELECT`/`INSERT`/`DELETE` succeed, `UPDATE` fails — and run the existing `stepup_store_postgres_test.go` scenarios under the restricted role to prove the store still works end-to-end.
-9. A newly-created future partition inherits `SELECT, INSERT` (and not UPDATE/DELETE) for `chatplatform_app` via `ALTER DEFAULT PRIVILEGES`.
+**Completeness tests (§2):**
+7. `LogSync` for a durable action returns an error when the store insert fails, and the caller fails closed (no silent success); the durable-failure counter increments; a drop/fail alarm record is emitted to the anchor exporter (assert via a fake exporter).
+8. Best-effort drop still increments `chatplatform_audit_events_dropped_total` and is surfaced to the exporter.
 
-**Regression:** existing `internal/audit/store_test.go`, `middleware_test.go`, and `internal/admin/handler_test.go` (audit query mock) must stay green — the SELECT column set is unchanged.
+**Least-privilege tests (integration, real Postgres — cf. `internal/platform/db/db_integration_test.go`):** each row of the §3 matrix is a test.
+9. As `chatplatform_app`: `INSERT` into `audit.audit_log` succeeds; `UPDATE`/`DELETE`/`TRUNCATE` on `audit.audit_log` **fail** (insufficient privilege).
+10. As `chatplatform_app`: `UPDATE`/`DELETE` **directly on a specific partition** `audit.audit_log_YYYY_MM` **fail** (proves the parent grant isn't bypassable via the partition).
+11. As `chatplatform_app`: `SELECT` on `audit.audit_log` succeeds (admin query intact); **any** access to `audit.audit_checkpoints` **fails**.
+12. **Ownership:** assert `pg_class.relowner` for every `audit.*` object = `chatplatform_migrator`, and `chatplatform_app` owns no `audit.*` object.
+13. **Sequence privileges:** `chatplatform_app` has `USAGE` on `audit.audit_log_id_seq` (INSERT works) and nothing more.
+14. **`ALTER DEFAULT PRIVILEGES` scope (load-bearing):** as `chatplatform_migrator`, create a **new future partition** in `audit`; assert `chatplatform_app` got `SELECT, INSERT` and **NOT** `UPDATE`/`DELETE`/`TRUNCATE`; and assert `public`'s broad default privileges did **not** reach it.
+15. `step_up_states`: as `chatplatform_app`, `SELECT`/`INSERT`/`DELETE` succeed, `UPDATE` fails — and run the existing `stepup_store_postgres_test.go` scenarios under the restricted role end-to-end.
+16. **Migration/startup identity:** migrations apply cleanly as `chatplatform_migrator`; startup `RunMigrations` as `chatplatform_app` is gated off in non-dev (or fails visibly), per §3.
+
+**Regression:** existing `internal/audit/store_test.go`, `middleware_test.go`, and `internal/admin/handler_test.go` (audit query mock) stay green — the SELECT column set is unchanged.
 
 ---
 
-## 5. Task breakdown (each independently testable)
+## 6. Task breakdown (each independently testable)
 
-1. **Canonicalization + MAC helper** — add `Event.ID int64`; implement `audit.CanonicalBytes` and `audit.RowHMAC(key, *Event)`; deterministic `detail` canonicalization. Unit tests (incl. scrambled-key `detail`). *No DB, no schema.*
-2. **Store signing** — `Store.WithHMACSecret`; `Insert`/`BatchInsert` write `row_hmac` (NULL when no key). Store tests with pgxmock.
-3. **Migration: `row_hmac` column** (+ optional `hmac_key_id`), up/down. Migration test.
+1. **Canonicalization + MAC helper** — add `Event.ID int64` (for verifier ordering) + epoch handling; implement `audit.CanonicalBytes` (incl. `epoch`) and `audit.RowHMAC(key, *Event)`; deterministic `detail` canonicalization. Unit tests (scrambled-key `detail`). *No DB.*
+2. **Store signing** — `Store.WithHMACSecret`; `Insert`/`BatchInsert` compute `epoch` + write `row_hmac`/`epoch` (NULL when no key). Store tests with pgxmock.
+3. **Migration: `row_hmac` + `epoch` columns** (+ index, + optional `hmac_key_id`), up/down. Migration test.
 4. **Key wiring** — `audit_hmac_secret` in `cmd/secrets-init`; resolve + inject in `cmd/server/main.go`. Startup log of source (vault/env/none).
-5. **Checkpoint table + writer** — migration; incremental rolling-MAC checkpoint job (ticker or `cmd/audit-checkpoint`). Tests for genesis + incremental fold.
-6. **Verifier** — `cmd/audit-verify` (per-row + checkpoint walk, constant-time compare). Tests 2–5 from §4.
-7. **Backfill** — owner-role one-shot to sign pre-existing rows + write genesis checkpoint. Test on a seeded table.
-8. **Least-privilege migration** — REVOKE/GRANT for `audit_log`, `audit_checkpoints`, `step_up_states` behind `pg_roles` guard; `ALTER DEFAULT PRIVILEGES` for future partitions. Up/down.
-9. **Two-role dev provisioning** — update `deploy/dev/postgres/init.sql` to create `chatplatform` (owner) + `chatplatform_app` (runtime); wire distinct `CHATPLATFORM_DB_USER` for server vs. migrate in dev compose/quadlets. Integration tests 6–9 from §4.
-10. **Startup-migration gating** — restrict startup `RunMigrations` (`main.go:206-220`) to dev; document migrate-as-deploy-step for non-dev (coordinate with TM-001).
-11. **Docs** — deployment profile: two-role provisioning, key management, running `cmd/audit-verify`, checkpoint cadence.
+5. **Durable delivery (§2)** — `Logger.LogSync`; route durable action classes through it; new counters; fail-closed at call sites (`auth.login`, `admin.*`, `platform.admin.*`, step-up). Tests 7–8.
+6. **Epoch checkpoint job** — `cmd/audit-checkpoint`: settled-epoch selection, `pg_stat_activity` settle guard, incremental rolling fold, gapless empty-epoch checkpoints. Tests 3, 6 (genesis + incremental).
+7. **External anchor exporter (§1.6)** — `CheckpointExporter` interface + SIEM/log implementation (default) and WORM implementation; wire into the checkpoint job (export-before-advance, `anchored_at`/`anchor_ref`). Tests 4a–4c with a fake exporter.
+8. **Verifier** — `cmd/audit-verify`: per-row + anchor reconciliation, constant-time compare, idle-vs-deletion reporting. Tests 2, 4, 5.
+9. **Backfill** — migrator-role one-shot to sign pre-existing rows (compute `epoch`), then genesis + historical epoch checkpoints exported to the anchor. Test on a seeded table.
+10. **Dedicated `audit` schema move** — migration `SET SCHEMA`; partition routine + app `search_path`/schema-qualification. Migration + query regression tests.
+11. **Least-privilege migration** — REVOKE/GRANT + `ALTER DEFAULT PRIVILEGES IN SCHEMA audit` per the §3 matrix, behind `pg_roles` guards. Up/down.
+12. **Role provisioning (dev)** — `deploy/dev/postgres/init.sql`: create `chatplatform` (owner) + `chatplatform_app`/`chatplatform_checkpoint`/`chatplatform_verify`; wire distinct DB users per binary in dev compose/quadlets. Integration tests 9–16.
+13. **Startup-migration gating** — restrict startup `RunMigrations` (`main.go:206-220`) to dev; document migrate-as-deploy-step for non-dev (coordinate with TM-001).
+14. **Docs** — deployment profile: four-role provisioning, external-anchor credential + sink choice, key management, running `cmd/audit-checkpoint`/`cmd/audit-verify`, epoch/settle/cadence tuning.
 
-Suggested order: 1→2→3→4 (signing works, dev-safe) then 5→6→7 (deletion detection + backfill) then 8→9→10 (least-privilege) then 11. Tasks 1–7 and 8–10 are largely independent tracks and can proceed in parallel after 1.
-
----
-
-## 6. Non-goals / scope boundaries
-
-- Tightening grants on tables **other than** `audit_log`, `audit_checkpoints`, `step_up_states` (the two-role split enables it; the sweep is a follow-up).
-- WORM/off-host log shipping, external transparency log, or DB-level `pgaudit` — out of scope; the HMAC+checkpoint scheme is the in-DB baseline.
-- Changing the fire-and-forget / drop-on-backpressure semantics of the writer (`audit.go`) — preserved.
+Suggested order: 1→2→3→4 (signing works, dev-safe); 5 (completeness); 6→7→8→9 (settled epochs, anchoring, verify, backfill); 10→11→12→13 (least-privilege); 14. Tasks 1–9 and 10–13 are largely independent tracks after 1–3.
 
 ---
 
-## 7. Open questions for the human
+## 7. Non-goals / scope boundaries
 
-1. **Chain vs. HMAC+checkpoint.** Recommendation is (b)+(c). Do you accept the deletion-detection *latency* = checkpoint interval, or require immediate deletion detection (→ pay for a serialized MAC-chain, option (a))? If somewhere in between: what checkpoint interval (minutes)?
-2. **Verifier surface.** `cmd/audit-verify` operator CLI (recommended) vs. a read-only admin HTTP endpoint vs. both?
-3. **Key.** Dedicated `audit_hmac_secret` (recommended) vs. reuse `gateway_hmac_secret`? Do we need key **rotation** now (include `hmac_key_id` + keyring) or defer (document that rotation invalidates old-row verification)?
-4. **Role split blast radius.** OK to change dev to two roles (server=`chatplatform_app`, migrate=`chatplatform`) and to **stop auto-migrating on startup in non-dev**? Or keep startup-migrate via a separate migrate DSN?
-5. **Checkpoint writer identity.** App-written checkpoints (app needs INSERT on `audit_checkpoints`) vs. a separate operator job (app gets SELECT-only, can't forge checkpoints — stronger)?
-6. **Performance.** Per-row HMAC is ~one SHA256/event; acceptable at current volume? Any known peak audit rate to size the checkpoint fold against?
+- Tightening grants on tables **other than** `audit_log`, `audit_checkpoints`, `step_up_states` (the role split + `audit` schema enable it; the sweep is a follow-up).
+- The choice of a specific SIEM/WORM/ledger product for the external anchor — the design specifies the *interface* and *guarantees*; product selection is per-deployment ops.
+- DB-level `pgaudit` — out of scope; the HMAC + anchored-checkpoint scheme is the baseline.
+- **Narrowed from rev 1:** fire-and-forget / drop-on-backpressure is preserved for **best-effort** classes only; durable classes now get synchronous, fail-closed semantics (§2).
+
+---
+
+## 8. Resolved questions (rev 2)
+
+- **Deletion detection without a same-domain trust anchor** → checkpoint *digests* exported to an external anchor (SIEM / WORM / signed ledger), separate credential/domain; verifier compares against the anchored sequence (§1.6). *Resolves BLOCKING-1.*
+- **Stable coverage boundary under concurrency** → settled, immutable wall-clock epochs (assigned at enqueue) with a settle delay `D` past the max enqueue→commit latency; late commits provably cannot join an already-signed epoch, and the fail-safe verifier catches the impossible case (§1.4–1.5). *Resolves BLOCKING-2.*
+- **Completeness vs authenticity** → durable/synchronous, fail-closed writes for `auth.*`/`admin.*`/`platform.admin.*`/step-up; externally-monitored + externally-anchored drop signals for best-effort (§2). *Resolves the delivery gap.*
+- **Least-privilege concreteness** → explicit privilege matrix + dedicated `audit` schema so broad `public` default privileges never auto-grant `UPDATE`/`DELETE` on future audit partitions; every cell is a required test (§3, §5.9–16). *Resolves the privilege-matrix gap.*
+- **Primary scheme** → per-row HMAC (b) + externally-anchored epoch checkpoints (c). Chaining (a) rejected as primary (serialization on hot path).
+- **Checkpoint writer identity** → separate `chatplatform_checkpoint` role; the app has **no** access to `audit.audit_checkpoints`, so it cannot forge checkpoints.
+
+## 9. Remaining open questions (deployment-profile decisions, not blockers)
+
+1. **Epoch length + settle delay.** Default `EPOCH_SECONDS = 3600`, `D = 300s`. Acceptable deletion window (`EPOCH_SECONDS + D`), or tighter (e.g. 5-min epochs) for lower latency at higher checkpoint/anchor volume?
+2. **External anchor sink per profile.** SIEM/log (STANDARD default) vs WORM object-lock (SCALED) vs signed ledger (high-assurance)? Which product, and where do its write-only credentials live?
+3. **Key.** Confirm dedicated `audit_hmac_secret` (recommended). Include `hmac_key_id` + keyring for rotation now, or defer (document that rotation invalidates old-row verification)?
+4. **Startup migration.** OK to stop auto-migrating on startup in non-dev (require `cmd/migrate`), or keep it via a separate migrate DSN?
+5. **Transactional durable audit.** Adopt same-transaction audit inserts for the highest-value mutations (`admin.user.delete`/`suspend`, `platform.admin.*`) now, or ship synchronous-`LogSync` first and add transactional joins later?
+6. **Verifier surface.** `cmd/audit-verify` CLI (recommended) only, or also a thin read-only admin endpoint?
 7. **`Event.ID` addition.** Adding `ID int64` to `audit.Event` (`types.go:10`) touches the struct used across handlers via `LogEvent*` — confirm no serialization contract depends on the current field set (`middleware.go:37-77`).
-```
-```
+8. **Future upgrade.** If deletion latency (≤ `EPOCH_SECONDS + D`) proves unacceptable, revisit a keyed MAC-chain (fold `prev_hmac` into each row's MAC) despite its serialization cost.
 
 ---
 
 ## Appendix — key citations
 
 - Event schema: `internal/audit/types.go:10-20`
-- Async single-writer batch path: `internal/audit/audit.go:44-115`
+- Async single-writer batch path (drop-tolerant): `internal/audit/audit.go:14-17,44-60,72-115`
 - Insert/BatchInsert/Query: `internal/audit/store.go:30-144`
 - Admin read path (must not break): `internal/admin/handler.go:61-63,264-286`
-- Audit table (partitioned, BIGSERIAL id): `internal/platform/db/migrations/000008_create_audit_log.up.sql:2-39`
+- Security-critical event call sites: `internal/auth/handler.go:182`; `internal/admin/handler.go:151,227,245,398,565`; `internal/admin/profile_handler.go:90`; `internal/authz/adminctl/adminctl.go:47,80`
+- Audit table (partitioned, BIGSERIAL id, auto-partitions): `internal/platform/db/migrations/000008_create_audit_log.up.sql:2-39`
 - `step_up_states` schema + store ops: `internal/platform/db/migrations/000055_step_up_states.up.sql`; `internal/auth/stepup_store_postgres.go:36-135`
 - Dev blanket GRANT ALL: `deploy/dev/postgres/init.sql:8-23`
 - Migrations run as runtime role: `cmd/server/main.go:206-220`; `cmd/migrate/main.go:23-33`; `internal/platform/db/db.go:66-82`
 - HMAC pattern to mirror: `internal/auth/pat.go:64-79,159-205`
-- Secret resolution / key install: `internal/platform/vault/secrets.go:16-28`; `internal/platform/vault/crypto.go:23-50`; `cmd/server/main.go:145-161`; `cmd/secrets-init/main.go:63-69`
+- Secret resolution / key install / log-export pipeline: `internal/platform/vault/secrets.go:16-28`; `internal/platform/vault/crypto.go:23-50`; `cmd/server/main.go:145-161,222-224`; `cmd/secrets-init/main.go:63-69`
 - Audit store/logger wiring: `cmd/server/main.go:351-355`
+</content>
+</invoke>

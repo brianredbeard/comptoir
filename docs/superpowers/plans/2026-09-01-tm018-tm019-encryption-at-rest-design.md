@@ -1,218 +1,276 @@
-# TM-018 / TM-019 — Encryption at Rest for Content, Embeddings, and Session Tokens
+# TM-019 — Encryption at Rest for Session Tokens (+ shared crypto foundation)
 
 **Status:** Design (read-only research). No code changed by this document.
-**Scope:** TM-019 (session OAuth tokens plaintext at rest) and TM-018 (document/message content and vector embeddings unencrypted at rest).
-**Related:** Threat-model v11 remediation — Phase (TM-019, short) and Phase H (TM-018, "NEEDS DESIGN, LONG"), see `docs/superpowers/plans/2026-09-01-threat-model-v11-remediation.md:38,40-41`.
+**Scope:** TM-019 (session OAuth tokens plaintext at rest) and the **shared AEAD envelope + keyring** that both TM-019 and TM-018 build on.
+**Split:** TM-018 (content, attachments, embeddings at rest) moved to its own storage-encryption design: `docs/superpowers/plans/2026-09-01-tm018-content-at-rest-design.md`. That doc depends on §3 (shared crypto foundation) here.
+**Related:** Threat-model v11 remediation — TM-019 (short) and Phase H TM-018 ("NEEDS DESIGN, LONG"), see `docs/superpowers/plans/2026-09-01-threat-model-v11-remediation.md:38,40-41`.
 
 ---
 
 ## 1. Problem statement
 
-Two at-rest confidentiality gaps from the STRIDE review:
+- **TM-019:** `SessionData.Token` (an `*oauth2.Token`, i.e. the live OAuth access/refresh token) is serialized with `json.Marshal` straight into the `sessions.data` JSONB column in cleartext (`internal/auth/session_postgres.go:47-55`). Anyone with read access to the Postgres `sessions` table (backup, replica, DBA, SQL injection, stolen volume) obtains live upstream OAuth tokens — plus `Email`/`Groups`/`UserSub` PII.
+- **Foundation gap (blocks both TM-019 and TM-018):** the existing AES-GCM primitive (`internal/platform/vault/crypto.go`) is **not sufficient** as the encryption-at-rest mechanism. It:
+  - uses **no AAD** — `gcm.Seal(nonce, nonce, plaintext, nil)` (`crypto.go:74`), so ciphertext is not bound to its row/column/tenant/object and can be **cut-and-pasted** between rows, columns, tenants, or object types and will still authenticate;
+  - has **one process-wide key** for every purpose (`crypto.go:14-27`) — provider credentials, and (proposed) sessions and content would all share one key, so a single key compromise is total and there is no domain separation;
+  - carries only an implicit format, not a **key identifier** — the old plan's `{v:1}` int marker (superseded below) cannot express "which key," so rotation to a genuinely new key with a dual-read window is impossible.
 
-- **TM-019:** `SessionData.Token` (an `*oauth2.Token`, i.e. the live OAuth access/refresh token) is serialized with `json.Marshal` straight into the `sessions.data` JSONB column in cleartext. Anyone with read access to the Postgres `sessions` table (backup, replica, DBA, SQL injection, stolen volume) obtains live upstream OAuth tokens.
-- **TM-018:** User-authored and derived content is stored unencrypted in Postgres/filesystem:
-  - `messages.content` (chat text),
-  - `document_chunks.content` + `document_chunks.embedding` (RAG chunk text and its vector),
-  - `message_attachments.extracted_content` plus the raw attachment files on the local filesystem.
-
-The platform already ships an AES-256-GCM primitive used for provider credentials at rest, so TM-019 and part of TM-018 can reuse existing, reviewed crypto rather than introducing a new mechanism.
+§3 designs the replacement — a versioned AEAD **envelope** with a **keyring** — precisely, as a new `internal/platform/crypto` package. §4 uses it to close TM-019.
 
 ---
 
 ## 2. What exists today (study, with citations)
 
-### 2.1 The crypto primitive
+### 2.1 The crypto primitive (and why it is not enough)
 
 `internal/platform/vault/crypto.go`:
-- `Encrypt(plaintext []byte) ([]byte, error)` — AES-256-GCM, random 12-byte nonce, returns `nonce || ciphertext` as a single byte slice (`crypto.go:53-76`).
-- `Decrypt(ciphertext []byte) ([]byte, error)` — splits the nonce back off and `gcm.Open`s (`crypto.go:79-107`).
-- Key resolution: a single process-wide 32-byte key installed once at startup via `SetEncryptionKey` (`crypto.go:23-27`), with a `CHATPLATFORM_ENCRYPTION_KEY` hex env fallback for dev/tests (`crypto.go:31-50`).
-- Installed at boot from Vault-preferred/env-fallback resolution: `cmd/server/main.go:144-160` (`vault.ResolveSecret(... "encryption_key" ...)` → `vault.SetEncryptionKey(key)`); non-dev startup fails closed on an insecure/missing key via `cfg.ValidateSecurity()` (`cmd/server/main.go:150-152`).
+- `Encrypt(plaintext []byte) ([]byte, error)` — AES-256-GCM, random 12-byte nonce, returns `nonce || ciphertext` (`crypto.go:53-76`). **No AAD.**
+- `Decrypt(ciphertext []byte) ([]byte, error)` — splits the nonce and `gcm.Open`s with `nil` AAD (`crypto.go:79-107`).
+- Key resolution: a single process-wide 32-byte key installed once via `SetEncryptionKey` (`crypto.go:23-27`), `CHATPLATFORM_ENCRYPTION_KEY` hex fallback for dev/tests (`crypto.go:31-50`).
+- Installed at boot: `cmd/server/main.go:144-160` (`vault.ResolveSecret(... "encryption_key" ...)` → `vault.SetEncryptionKey(key)`); non-dev fails closed on an insecure/missing key via `cfg.ValidateSecurity()` (`cmd/server/main.go:150-152`).
 
-**Design consequence:** there is exactly one platform key today. It is a Go-process global. The Python `ai-sidecar` does not have it.
-
-Existing callers (the pattern to mirror):
-- `internal/admin/model_store.go:268` — `vault.Encrypt(credJSON)` for DB-fallback provider credentials.
-- `internal/admin/provider_store.go:186` and `internal/platform/llm/registry.go:135` — `vault.Decrypt(...)` on read.
+Existing callers (provider credentials): `internal/admin/model_store.go:268` (`vault.Encrypt`), `internal/admin/provider_store.go:186`, `internal/platform/llm/registry.go:135` (`vault.Decrypt`). These are the only production users today; the Python `ai-sidecar` does **not** hold the key.
 
 ### 2.2 TM-019 target — sessions
 
 `internal/auth/session.go:20-30` — `SessionData{ UserSub, Email, DisplayName, Groups, Token *oauth2.Token, CreatedAt, AuthTime, StepUpAt, Acr }`.
 
 `internal/auth/session_postgres.go`:
-- `Create` marshals the **whole** struct and writes it to `sessions.data`: `json.Marshal(data)` → `INSERT INTO sessions (id, data, created_at, expires_at)` (`session_postgres.go:47-58`).
-- `Get` reads `data` and `json.Unmarshal`s it back (`session_postgres.go:64-86`).
-- `Delete` is a plain `DELETE` (`session_postgres.go:89-96`).
+- `Create` marshals the **whole** struct into `sessions.data`: `json.Marshal(data)` → INSERT (`session_postgres.go:37-61`).
+- `Get` reads `data`, checks `expires_at`, `json.Unmarshal`s it back (`session_postgres.go:64-86`).
+- `Delete` is a plain DELETE (`session_postgres.go:89-96`).
 
-Schema: `sessions.data` is `JSONB NOT NULL` (`internal/platform/db/migrations/000039_sessions_table.up.sql`). Rows are keyed by `id` and filtered only by `id` / `expires_at` — **no query ever reads an individual field out of `data`**, so the column's internal structure is opaque to SQL.
+Schema: `sessions.data` is `JSONB NOT NULL` (`internal/platform/db/migrations/000039_sessions_table.up.sql`). Rows are filtered only by `id` / `expires_at` — **no SQL ever reads a field out of `data`**, so the column is opaque to queries. Lifetime is short: `sessionMaxAge = 15 * 60` s (`session.go:16`), and `Get` enforces expiry (`session_postgres.go:76-78`).
 
-Session lifetime is short: `sessionMaxAge = 15 * 60` seconds (`internal/auth/session.go:16`), and `Get` enforces expiry (`session_postgres.go:76-78`). This makes backward-compat for TM-019 nearly free — see §3.4.
+**BLOCKING — a second, independent reader/writer of `sessions.data`:** `PostgresStepUpStore.Complete` does its own read-modify-write of the column, entirely outside the session store: it `SELECT data ... FOR UPDATE` (`stepup_store_postgres.go:89-92`), `json.Unmarshal`s into `SessionData` (`stepup_store_postgres.go:99-102`), mutates `StepUpAt`/`Acr` (`stepup_store_postgres.go:112-113`), `json.Marshal`s, and `UPDATE sessions SET data = ...` (`stepup_store_postgres.go:116-124`). If `Create`/`Get` start writing encrypted envelopes but `Complete` keeps reading/writing raw JSON, then after a step-up the row is **plaintext again** (silent downgrade), and before a step-up `Complete` would fail to `json.Unmarshal` an envelope. **Both call sites must share one codec** — see §4.1.
 
-`MemorySessionStore` (`session.go:36-92`) keeps sessions in a `map` in RAM only; it is **not** an at-rest store and is out of scope for TM-019 (the token in memory is a different threat, not encryption-at-rest).
-
-### 2.3 TM-018 targets — content and embeddings
-
-**Chat messages (Go-owned):** `internal/chat/message_store.go:24-29` inserts `messages.content` as plaintext TEXT; read back in `ListByConversation` (`message_store.go:38-64`) and elsewhere. `GetConversationUsage` does `LENGTH(content)/4` arithmetic on the column (`message_store.go:85-92`) — a token-count estimate that assumes plaintext.
-
-**Attachments (Go-owned):** `internal/chat/attachment_store.go:33-36` stores `extracted_content` (TEXT) and `metadata` in Postgres; the raw file bytes live on the local filesystem under `uploadDir` and are read via `filepath.Join(h.uploadDir, att.StoragePath)` (`internal/chat/attachment_handler.go:323`, `message_handler.go:427`).
-
-**Documents (metadata Go-owned, content sidecar-owned):**
-- `internal/documents/store.go:29-36` stores only document *metadata* (`filename`, `mime_type`, `size_bytes`, `storage_path`, `status`, …). Note the upload handler never sets `StoragePath` — the raw bytes are **not** persisted by the Go server; they are streamed to the sidecar for ingestion (`internal/documents/handler.go:102,159` → `ragClient.IngestDocument`). The durable at-rest copy of document text therefore lives in `document_chunks.content`.
-- `document_chunks` schema (`internal/platform/db/migrations/000010_create_documents.up.sql`): `content TEXT NOT NULL`, `embedding vector(1536)` (later re-typed to `vector(384)` for local embeddings in `000037_rag_change_embedding_dimension.up.sql`), plus **two indexes that read the plaintext**:
-  - `idx_document_chunks_embedding` — HNSW over `embedding vector_cosine_ops` (approximate nearest-neighbor).
-  - `idx_document_chunks_fts` — GIN over `to_tsvector('english', content)` (full-text).
-- These rows are written and read by the **Python `ai-sidecar`, not Go**: `ai-sidecar/src/rag/pipeline.py:100` (`INSERT INTO document_chunks (... content, embedding ...)`), and retrieval in `ai-sidecar/src/rag/retriever.py:55,88` (`1 - (dc.embedding <=> $1) AS score … ORDER BY dc.embedding <=> $1`). The retrieved `content` flows back through the Go `RAGClient.Retrieve` (`internal/platform/provider/rag_client.go:137-167`) and is injected verbatim into the prompt as RAG context (`internal/chat/rag.go:29-36`).
-
-**Key architectural fact for TM-018:** content and embeddings in `document_chunks` are produced and consumed by a *different process in a different language* that does **not** currently hold the encryption key, and the DB does server-side vector + full-text search over those columns. Chat `messages` and attachments, by contrast, are wholly Go-owned and are not the subject of server-side similarity search.
+`MemorySessionStore` (`session.go:32-92`) is RAM-only; not an at-rest store, out of scope.
 
 ---
 
-## 3. TM-019 — encrypt session tokens at rest (do this first)
+## 3. Shared crypto foundation — versioned AEAD envelope + keyring
 
-Small, self-contained, high value, low risk. It touches only `internal/auth/session_postgres.go` and one migration-free schema decision.
+New package `internal/platform/crypto` (import path `github.com/redhat/chatplatform/internal/platform/crypto`). `internal/platform/vault` keeps `Encrypt`/`Decrypt` for the legacy provider-credential ciphertext (§3.6) and gains a keyring loader. Nothing in this package reaches the sidecar; the sidecar-side variant is specified in the TM-018 doc.
 
-### 3.1 Options
+### 3.1 Envelope
 
-- **A. Encrypt the whole serialized `SessionData` blob**, store the ciphertext. Everything in the session (token, email, groups, sub) becomes opaque at rest. Simplest, broadest protection. Costs nothing at query time because no SQL ever inspects `data`'s fields.
-- **B. Encrypt only the `Token` field**, keep the rest as normal JSON. More surgical; leaves `email`/`groups`/`sub` (PII) in cleartext. Requires a custom marshaling shim around one field. More code, less protection.
-- **C. Column-level DB feature** (e.g. `pgcrypto`) — moves the key into SQL, defeats the point (key transits the DB), and duplicates a primitive we already own. Rejected.
+Self-describing, carries the key id and purpose; AAD is **not** stored (it is reconstructed from the row at open time — that is what binds ciphertext to its location).
 
-### 3.2 Recommendation — Option A, with a versioned envelope
-
-Encrypt the entire marshaled struct with `vault.Encrypt` and store it inside a tiny JSON envelope so we keep the existing `JSONB` column type, carry a version marker (future key rotation), and get trivial backward-compat:
-
-```jsonc
-// value stored in sessions.data
-{ "v": 1, "ct": "<base64(nonce||ciphertext)>" }
+```go
+// Envelope is the on-the-wire form of one sealed value.
+type Envelope struct {
+    Kid     string // key identifier (e.g. "sess-2026-09"), selects the key; NOT a version int
+    Purpose string // domain separator: "session" | "content" | "provider-cred"
+    Nonce   []byte // 12-byte GCM nonce
+    CT      []byte // ciphertext || GCM tag
+}
 ```
 
-- **Write** (`Create`): `blob, _ := json.Marshal(data)` → `ct, _ := vault.Encrypt(blob)` → marshal `{v:1, ct:base64(ct)}` → insert. `created_at`/`expires_at` remain plaintext columns (needed for the expiry index `idx_sessions_expires_at`).
-- **Read** (`Get`): unmarshal the outer envelope. If it has a `ct` field → base64-decode, `vault.Decrypt`, then `json.Unmarshal` the plaintext into `SessionData`. If it does **not** (a legacy row, or the raw struct shape) → `json.Unmarshal` the bytes directly as before. This is the try-versioned-else-legacy path.
+Two interchangeable serializations over the same struct (pick per storage type):
 
-Rationale for A over B: nothing queries session fields, so field-level granularity buys nothing; email/groups/sub are also sensitive; and one encrypt/one decrypt per session op is cheaper and simpler than a field shim. The envelope (vs. switching the column to `BYTEA`) avoids a destructive column-type migration and gives us `v` for rotation.
+- **Binary framing** (for `BYTEA`, files, anything not JSONB):
+  `magic "CPE1" (4) | kidLen (1) | kid | purposeLen (1) | purpose | nonce (12) | ct...`
+  The `CPE1` magic doubles as the format version and as the legacy sniff (§4.2).
+- **JSON envelope** (for the existing `JSONB` `sessions.data`, avoids a destructive column-type migration):
+  `{"kid":"sess-2026-09","p":"session","n":"<b64>","ct":"<b64>"}`.
+  A legacy row is bare `SessionData` JSON with no `kid` key → distinguishable.
 
-### 3.3 Failure mode
+### 3.2 AAD context binding
 
-If the key is missing/wrong, `Create` returns an error (session can't be minted → login fails closed) and `Get` returns `(nil, false)` (treated as "no session" → re-auth). Both are safe. Non-dev already fails closed on a missing key at boot (`cmd/server/main.go:150-152`), so this only bites in a misconfigured deploy.
+The AAD is the **domain separator + location tuple**, passed as GCM additional data. Because GCM authenticates (but does not encrypt) the AAD, a ciphertext sealed for one location fails to open at any other — it cannot be moved between rows, columns, tenants, or object types.
 
-### 3.4 Backward-compat & migration
+```go
+// AAD binds a ciphertext to exactly one logical location.
+type AAD struct {
+    Purpose    string // MUST equal the key's purpose and the envelope Purpose
+    ObjectType string // "session" | "message" | "attachment" | "attachment_file" | "document_chunk"
+    RowID      string // primary key of the row (or document_id:chunk_index for chunks)
+    Column     string // "data" | "content" | "extracted_content" | "file"
+    Tenant     string // workspace id where available; else the nearest scoping id (see note)
+}
 
-**No backfill required.** Sessions live ≤15 minutes (`session.go:16`). On deploy, the read path accepts both legacy plaintext and enveloped rows; new writes are encrypted; all pre-existing plaintext rows age out within one `sessionMaxAge` window. The legacy branch may be removed one release later. Reversibility: to roll back, the read path already emits `SessionData`; a rollback build simply stops writing envelopes — in-flight enveloped rows expire within 15 minutes (or add a one-off `DELETE FROM sessions` to force re-login).
+// Bytes is a canonical, injective encoding (length-prefixed fields, fixed order)
+// so distinct tuples never collide. Used verbatim as the GCM AAD.
+func (a AAD) Bytes() []byte
+```
 
-### 3.5 Tests
+- At **seal**, the caller builds the AAD from the row it is about to write; the tuple is folded into the GCM tag.
+- At **open**, the caller **rebuilds the same AAD from the row it just read** and passes it in. A mismatch (wrong row, column, tenant, or object type) makes `gcm.Open` fail. The AAD is never trusted from the ciphertext — it is always reconstructed from the surrounding row, which is the whole point.
+- **Tenant note:** bind the workspace id when the row has one (documents/chunks, attachments via conversation→workspace). Sessions are global (not tenant-scoped) → `Tenant=""`, and `RowID=session id` is the binding that matters (per the review: "AAD binding the session id"). Messages carry `conversation_id`; conversations map 1:1 to a workspace, so messages bind `Tenant=conversation_id` (the review's "workspace/tenant" — conversation is the concrete scoping id the row holds). This is spelled out per-column in the TM-018 doc.
 
-Extend `internal/auth/session_postgres` tests (pgxmock): (1) round-trip create→get preserves `Token` and all fields; (2) the persisted `data` bytes contain no plaintext token substring; (3) a legacy plaintext-JSON row still decodes (backward-compat); (4) `Get` returns `(nil,false)` on a corrupt/undecryptable envelope.
+### 3.3 Keyring
 
----
+```go
+type Key struct {
+    Kid     string // stable identifier
+    Purpose string // "session" | "content" | "provider-cred"
+    secret  []byte // 32 bytes, AES-256
+    Primary bool   // the single write key for its purpose
+}
 
-## 4. TM-018 — content and embeddings at rest (the hard part)
+type Keyring struct { /* kid -> Key, and purpose -> primary kid */ }
 
-### 4.1 The core tradeoff
+func (kr *Keyring) Primary(purpose string) (Key, error) // write key for a purpose
+func (kr *Keyring) ByKid(kid string) (Key, error)       // read key (dual-read window)
+```
 
-pgvector similarity search and Postgres full-text search operate on **plaintext**:
-- `ORDER BY dc.embedding <=> $query` needs the stored vectors in the clear (`retriever.py:88`); the HNSW index is built over plaintext vectors.
-- `to_tsvector('english', content)` (the GIN index in `000010`) needs plaintext content.
+**Domain separation without immediately provisioning three secrets.** Derive each `Key.secret` from a provisioned master via HKDF-SHA256:
 
-So encryption at rest for these columns is fundamentally at odds with **server-side** search over them. There is no cheap "encrypted vector search" here (that requires homomorphic/searchable-encryption schemes or client-side ANN — out of proportion to this platform). This forces a per-column decision rather than a blanket policy.
+```
+secret(kid, purpose) = HKDF(ikm = master, salt = kid, info = "chatplatform/crypto/v1/" + purpose)[:32]
+```
 
-Second complication: `document_chunks` is owned by the **Python sidecar**, which does not hold the Go key today. App-layer encryption of those columns means giving the sidecar the platform key and implementing byte-compatible AES-256-GCM (nonce-prepended) in Python — a real expansion of the key's blast radius and a cross-language crypto-parity burden.
+So one provisioned master yields **cryptographically independent** session / content / provider-cred keys — reusing one raw key across purposes is explicitly avoided even in the single-secret deployment. When operators later provision a genuinely separate secret per purpose, the loader takes it as the `ikm` for that purpose instead; the `kid` still selects it. (Per-tenant keys remain a larger follow-up — see the TM-018 doc.)
 
-### 4.2 Options
+### 3.4 Rotation — dual-read / single-write, keyed by kid
 
-**(a) App-layer encryption of *content only*, leave embeddings plaintext.**
-Encrypt `messages.content`, `message_attachments.extracted_content` + attachment files, and (optionally) `document_chunks.content`; keep `embedding` in the clear so vector search still works. Rationale: the embedding is a *derived, lossy* projection of the content — lower sensitivity than the source text, and it is the one column search structurally requires. Breaks: FTS over `document_chunks.content` (the `idx_document_chunks_fts` GIN index becomes meaningless once content is ciphertext) and the `LENGTH(content)/4` token estimate on messages (`message_store.go:88`). For `document_chunks` specifically, requires sharing the key with the sidecar.
+- **Write** always uses `kr.Primary(purpose)`; the resulting envelope records that `kid`.
+- **Read** parses the envelope, looks up `kr.ByKid(env.Kid)`, verifies `key.Purpose == env.Purpose`, and opens with the AAD rebuilt from the row.
+- **Rotate** = add a new key to the keyring, flip `Primary` to it. Old keys stay resident → all existing ciphertext still reads (dual-read). New writes use the new kid. An optional backfill re-seals old rows; once done, the old kid is retired from the keyring. This is a **key-id** transition, not a `v`-int bump — the old `{v:1}` scheme could not name a second key and is therefore dropped.
 
-**(b) Full encryption including embeddings.**
-Breaks server-side vector search entirely (HNSW over ciphertext is nonsense; you'd have to pull, decrypt, and brute-force every vector per query). Infeasible for the RAG feature. Rejected except as a documented "if RAG is disabled" degenerate case.
+This ordering matters: **the keyring API + dual-read/write must land before any encryption of persistent history** (TM-018), because persistent rows outlive one key and must be re-readable across a rotation. TM-019 (15-min TTL) does not strictly need rotation, but uses the identical machinery so there is one codec.
 
-**(c) Storage-/disk-level encryption (TDE / encrypted volumes) as the control.**
-Rely on Postgres TDE or encrypted block storage (LUKS/cloud-provider volume encryption) + encrypted backups for `document_chunks` (both content and embeddings) and, if accepted, for everything. Protects against stolen disks/backups but **not** against a compromised DB session, SQL injection, replica read, or a curious DBA — because the DB serves plaintext to any authenticated reader. Zero application code, zero search impact, no key sharing with the sidecar.
+### 3.5 Package API
 
-### 4.3 Recommendation — a split, phased posture
+```go
+package crypto
 
-Do not treat TM-018 as one thing. Split by owner and by search dependency:
+// LoadKeyring builds a Keyring from resolved secrets (master or per-purpose),
+// called once at boot after vault.ResolveSecret. Fails closed in non-dev if no
+// usable key material is present.
+func LoadKeyring(cfg KeyringConfig) (*Keyring, error)
 
-1. **Go-owned, no server-side similarity search → app-layer encrypt now (reuse `vault` crypto).**
-   - `messages.content`
-   - `message_attachments.extracted_content` + the raw attachment files under `uploadDir`
-   These have the highest direct sensitivity (verbatim user text/files), are fully Go-owned, and nothing does server-side vector/FTS over them. Encrypt on write, decrypt on read using the same envelope pattern as §3.2. Fix `GetConversationUsage` to stop deriving token counts from `LENGTH(content)` (use the stored `token_count`, falling back to a decrypt-and-count or an accepted approximation) — see §4.5.
+// Binary framing (BYTEA / files).
+func Seal(kr *Keyring, aad AAD, plaintext []byte) ([]byte, error) // uses Primary(aad.Purpose)
+func Open(kr *Keyring, aad AAD, envelope []byte) ([]byte, error)
 
-2. **Embeddings (`document_chunks.embedding`) → NOT encrypted at app layer.** They are derived and search-critical. Protect them with storage-level encryption (option c). Encrypting them (option b) breaks RAG.
+// JSON framing (JSONB columns, e.g. sessions.data).
+func SealJSON(kr *Keyring, aad AAD, plaintext []byte) (json.RawMessage, error)
+func OpenJSON(kr *Keyring, aad AAD, envelope json.RawMessage) ([]byte, error)
 
-3. **RAG chunk text (`document_chunks.content`) → recommend storage-level encryption (option c) as the baseline; app-layer (option a, sidecar-side) only if the human owner requires it.** App-layer here costs: shared key into the Python sidecar, a Python AES-256-GCM implementation matching Go's `nonce||ct` format, loss of the FTS index, and a re-ingest/backfill of every chunk. The content is also a chunked/derived copy of source documents. Given the cost and the fact that embeddings must stay plaintext anyway (so semantic content is already partially exposed at the DB layer), **TDE is the pragmatic control for the pgvector store**, with app-layer content encryption gated on an explicit "app-layer required" decision (§6, Q1).
+// IsEnvelope reports whether b is a CPE1 binary or JSON envelope (vs legacy
+// plaintext). Callers use it to drive the dual-read fallback.
+func IsEnvelope(b []byte) bool
 
-**Net recommendation:** app-layer encrypt the Go-owned content stores (messages, attachments) now; use storage-level TDE/encrypted volumes + encrypted backups as the control for the sidecar-owned `document_chunks` (content and embeddings); keep embeddings plaintext regardless. This closes the highest-value gap (verbatim chat/attachment text readable in a DB dump) with reviewed crypto and no search regressions, while not breaking RAG or forking the key into a second runtime.
+var ErrNotEnvelope = errors.New("crypto: not an envelope") // Open/OpenJSON return this on legacy input
+```
 
-### 4.4 Key management — single key vs per-tenant
+`Seal`/`SealJSON` derive the purpose from `aad.Purpose`, resolve the primary key, generate a fresh nonce, and set `env.Purpose`/`env.Kid`. `Open`/`OpenJSON` return `ErrNotEnvelope` (not a decrypt error) when handed legacy plaintext, so the caller can fall back during the dual-read window and distinguish "legacy row" from "tampered ciphertext."
 
-- **Recommended now:** keep the **single platform key** already resolved at boot (`crypto.go` + `main.go:144-160`). Reuse it via the same versioned envelope so a future rotation is a `v`-bump with a dual-read window.
-- **Per-tenant (per-workspace) keys:** defer. Benefits: blast-radius isolation, per-tenant crypto-shred delete. Costs: a key hierarchy (per-tenant DEKs wrapped by a KEK in Vault), key lookup on every read/write, and — critically — it does **not** compose with a single shared HNSW index if you ever encrypt embeddings (you can't; embeddings stay plaintext, so per-tenant keys only ever apply to content). This is a separate, larger design; note as a follow-up (§6, Q2).
+### 3.6 Boot wiring and the legacy provider-credential path
 
-### 4.5 Collateral fixes
+- `cmd/server/main.go:144-160` continues to resolve the master secret via Vault-preferred/env-fallback, then calls `crypto.LoadKeyring(...)` and hands the `*Keyring` to the stores that need it (session store, step-up store; content stores in TM-018). Non-dev still fails closed via `cfg.ValidateSecurity()` (`main.go:150-152`).
+- `vault.SetEncryptionKey` / `vault.Encrypt` / `vault.Decrypt` stay as-is so **existing provider-credential ciphertext keeps decrypting** (it was written with no AAD and no envelope). Model it as keyring kid `"legacy-global"`, purpose `"provider-cred"`, no-AAD read path. Migrating provider credentials onto the enveloped `purpose="provider-cred"` key (with AAD binding provider id + column) is a **separate follow-up**, not part of TM-019/TM-018 — called out so the envelope format already reserves the purpose.
 
-- `messages` token accounting: `GetConversationUsage` (`message_store.go:85-92`) does `LENGTH(content)/4` for rows with null `token_count`. Once `content` is ciphertext this estimate is wrong. Fix: prefer the stored `token_count`; for legacy null rows, either backfill `token_count` during migration or accept the approximation on ciphertext length (documented). Prefer backfill.
-- Anywhere that filters/sorts `messages`/attachment content in SQL (audit: `ListDeletedMessages` selects `m.content` for admin review — `message_store.go:104` — that's a decrypt-on-read path, fine; grep for any `WHERE content LIKE`/`to_tsvector` on messages before implementing — none found in `internal/chat`).
+### 3.7 Foundation tests
 
-### 4.6 Migration / backfill / reversibility (TM-018)
-
-- **Envelope + version marker** on every encrypted column so read paths accept legacy plaintext during rollout (same shape as §3.2). This makes deploy safe (mixed rows) and rollback safe (stop writing envelopes; a rollback build must still be able to *read* envelopes for the dual-read window — or run a one-off decrypt-backfill to revert).
-- **Backfill** (messages, attachment extracted_content): a batched, resumable job (`UPDATE … WHERE data-not-yet-enveloped LIMIT N`) run once post-deploy. Idempotent via the `v`/envelope check. Raw attachment files: a filesystem pass that encrypts each file in place with a marker (e.g. header magic) and skips already-encrypted files.
-- **`document_chunks` (only if option (a) is chosen for RAG):** either a sidecar-side batched re-encrypt of `content`, or a full re-ingest (the schema already supports "mark all for reindex", see `000037`: `UPDATE documents SET status='pending'` then re-ingest). Re-ingest is cleaner but heavier. Embeddings are untouched under the recommendation.
-- **Reversibility:** every step is reversible while the dual-read window is open; document the window (one release) and a "decrypt-backfill" reverse job for emergency rollback.
-
-### 4.7 Performance impact
-
-- Messages/attachments: one GCM seal/open per row on write/read — negligible next to DB round-trips and LLM latency. No index loss that matters (no FTS on messages today).
-- `document_chunks` under option (a): loss of the FTS GIN index (if any hybrid search relied on it — retriever currently orders by vector distance, `retriever.py:88`), plus decrypt cost per retrieved chunk (small, top-k only). Under the recommended TDE path: zero application-level cost.
-- TDE/encrypted volumes: standard low single-digit % overhead, transparent to the app.
-
-### 4.8 Out of scope
-
-- Encrypting `embedding` vectors (breaks RAG; use TDE).
-- Searchable/homomorphic encryption, client-side ANN.
-- Per-tenant key hierarchy (separate design; §6 Q2).
-- In-memory session protection (`MemorySessionStore`) — a different threat than at-rest.
-- Encrypting non-sensitive metadata columns (`filename`, `mime_type`, sizes, timestamps, ids).
-- TDE *implementation* itself (an ops/infra deliverable — this doc only recommends it as the control; verifying it is enabled is an operational checklist item).
-
----
-
-## 5. Task breakdown (bite-sized)
-
-**TM-019 (self-contained, ship first):**
-1. Add an internal envelope helper in `internal/auth` (marshal→encrypt→base64→`{v,ct}`; reverse with legacy fallback). Reuse `internal/platform/vault`.
-2. Wire it into `PostgresSessionStore.Create` / `Get` (`session_postgres.go`). No schema change (stays `JSONB`).
-3. Tests: round-trip, no-plaintext-token-in-`data`, legacy-plaintext read, corrupt-envelope → `(nil,false)`.
-4. Doc/CHANGELOG note; confirm non-dev boot already enforces the key (it does, `main.go:150-152`).
-
-**TM-018 Phase 1 — Go-owned content (after TM-019):**
-5. Shared column-envelope helper (likely `internal/platform/vault` or a small `internal/crypto` wrapper) with version marker + legacy fallback, usable by messages and attachments.
-6. `messages.content`: encrypt in `MessageStore.Create`, decrypt in all read paths (`ListByConversation`, `ListDeletedMessages`, any handler that renders content). Fix `GetConversationUsage` token accounting (§4.5).
-7. `message_attachments.extracted_content`: encrypt/decrypt in `attachment_store.go`; encrypt raw files under `uploadDir` (write + read paths in `attachment_handler.go`/`message_handler.go`).
-8. Backfill jobs (messages, attachment content, attachment files) — batched, idempotent, resumable.
-9. Tests for each store: round-trip, no-plaintext-at-rest, legacy read, backfill idempotency.
-
-**TM-018 Phase 2 — RAG store (gated on §6 Q1):**
-10. **If TDE accepted:** ops task to enable Postgres TDE/encrypted volumes + encrypted backups; verification checklist. No app code.
-11. **If app-layer required instead:** design + implement sidecar-side AES-256-GCM (Go-compatible format), share the key with the sidecar via Vault, encrypt `document_chunks.content` on ingest (`pipeline.py`), decrypt on retrieve (`retriever.py`), drop/rebuild-or-abandon the FTS index, and re-ingest/backfill. Keep `embedding` plaintext. (Larger; its own sub-plan.)
-
-**Cross-cutting:**
-12. Key-rotation runbook using the `v` marker (dual-read window) — even if rotation isn't automated yet, define the format so it's possible.
+- AAD binding: a ciphertext sealed for `(message, rowA, content, ws1)` fails `Open` under `(message, rowB, …)`, under `(…, extracted_content, …)`, under `(attachment, …)`, and under `(…, ws2)` — one negative test per axis.
+- Keyring: `Primary` returns the flipped key after rotation; `ByKid` still opens old-kid ciphertext; unknown kid → error.
+- HKDF domain separation: session and content keys derived from the same master are distinct (a session-sealed blob won't open with the content AAD/key).
+- Legacy sniff: `IsEnvelope` false for bare JSON and bare `nonce||ct`; `Open` returns `ErrNotEnvelope` for both.
+- Round-trip for both binary and JSON framings.
 
 ---
 
-## 6. Open questions for the human owner
+## 4. TM-019 — encrypt session tokens at rest
 
-1. **Biggest:** For the RAG store (`document_chunks.content`), is **application-layer** encryption *required*, or is **storage-level TDE / encrypted volumes + encrypted backups** the accepted control? This is the fork between "no sidecar changes" and "share the key with the Python sidecar, lose FTS, re-ingest everything." (Recommendation: TDE for `document_chunks`, app-layer for the Go-owned message/attachment stores.)
-2. **Per-tenant keys?** Single platform key now (recommended) vs. per-workspace keys (blast-radius isolation + crypto-shred delete, but a key-hierarchy project). If per-tenant is a hard requirement, it changes the envelope format and should be designed before Phase 1 backfill.
-3. **Are embeddings in scope for encryption?** Recommendation is **no** (derived, and encrypting them breaks vector search) — protect via TDE only. Confirm this is acceptable to the threat owner given embeddings leak approximate semantics.
-4. **Attachment raw files:** confirm they must be encrypted at rest too (recommendation: yes — they hold verbatim user content), and confirm the `uploadDir` in-place encryption approach vs. moving to an encrypting object store.
-5. **Rollout window:** acceptable length of the dual-read (legacy-plaintext-accepted) window before the legacy branch and backfill scaffolding are removed?
+Small, self-contained, high value. Uses §3 with `purpose="session"`, AAD binding the session id. No schema change (stays `JSONB`).
+
+### 4.1 The shared session codec (resolves the BLOCKING dual-writer)
+
+Centralize encode/decode in **one** place, `internal/auth/session_codec.go`, and call it from **both** `PostgresSessionStore` and `PostgresStepUpStore`:
+
+```go
+// session_codec.go
+type SessionCodec struct{ kr *crypto.Keyring }
+
+func NewSessionCodec(kr *crypto.Keyring) *SessionCodec { return &SessionCodec{kr: kr} }
+
+func sessionAAD(id string) crypto.AAD {
+    return crypto.AAD{Purpose: "session", ObjectType: "session", RowID: id, Column: "data", Tenant: ""}
+}
+
+// Encode marshals SessionData and seals it as a JSON envelope bound to id.
+func (c *SessionCodec) Encode(id string, d *SessionData) (json.RawMessage, error) {
+    blob, err := json.Marshal(d)
+    if err != nil { return nil, err }
+    return crypto.SealJSON(c.kr, sessionAAD(id), blob)
+}
+
+// Decode opens an envelope bound to id; during the dual-read window it accepts a
+// legacy plaintext row (ErrNotEnvelope → unmarshal the bytes directly).
+func (c *SessionCodec) Decode(id string, raw json.RawMessage) (*SessionData, error) {
+    pt, err := crypto.OpenJSON(c.kr, sessionAAD(id), raw)
+    if errors.Is(err, crypto.ErrNotEnvelope) {
+        pt = raw // legacy plaintext row
+    } else if err != nil {
+        return nil, err
+    }
+    var d SessionData
+    if err := json.Unmarshal(pt, &d); err != nil { return nil, err }
+    return &d, nil
+}
+```
+
+Both stores gain a `codec *SessionCodec` field, injected at construction from the boot-time keyring.
+
+**Call site 1 — `PostgresSessionStore` (`session_postgres.go`):**
+- `Create` (`session_postgres.go:47-55`): replace `jsonData, _ := json.Marshal(data)` with `jsonData, err := s.codec.Encode(id, data)` — note `id` is generated at `session_postgres.go:38` *before* the INSERT, so the AAD binding is available at seal time. INSERT is otherwise unchanged (`created_at`/`expires_at` stay plaintext columns for `idx_sessions_expires_at`).
+- `Get` (`session_postgres.go:80-83`): replace `json.Unmarshal(jsonData, &data)` with `s.codec.Decode(id, jsonData)`; on error return `(nil, false)` (current behavior).
+
+**Call site 2 — `PostgresStepUpStore.Complete` (`stepup_store_postgres.go`):**
+- After `SELECT data ... FOR UPDATE` (`stepup_store_postgres.go:89-92`): replace `json.Unmarshal(data, sess)` (`:99-102`) with `sess, err := p.codec.Decode(sessionID, data)`.
+- After mutating `StepUpAt`/`Acr` (`:112-113`): replace `json.Marshal(sess)` (`:116`) with `newData, err := p.codec.Encode(sessionID, sess)` before the `UPDATE` (`:122-124`).
+
+This guarantees the step-up write **re-seals** with the same AAD (`RowID=sessionID`) instead of silently downgrading the row to plaintext, and that step-up **reads** an enveloped row correctly. The `FOR UPDATE` row lock is unchanged.
+
+### 4.2 Backward-compat, dual-read window, failure modes
+
+- **No backfill.** Sessions live ≤15 min (`session.go:16`). On deploy: reads accept both legacy plaintext (`ErrNotEnvelope` fallback) and envelopes; writes are sealed; all pre-existing plaintext rows age out within one `sessionMaxAge` window. Remove the legacy fallback branch one release later.
+- **Failure modes (all safe):** missing/wrong key → `Create` errors (login fails closed); `Get`/`Complete` `Decode` failure → treated as no/invalid session (re-auth or `ErrStepUpInvalid`). Non-dev already fails closed on a missing key at boot (`main.go:150-152`).
+- **Rollback:** a rollback build must still *read* envelopes for the window (keep `Decode`); or force re-login with a one-off `DELETE FROM sessions`. In-flight enveloped rows expire within 15 min regardless.
+
+### 4.3 Tests (extend `internal/auth` pgxmock suites)
+
+1. `Create`→`Get` round-trips `Token` and all fields.
+2. Persisted `data` bytes contain no plaintext access/refresh-token substring and parse as a `{kid,p,n,ct}` envelope.
+3. Legacy bare-`SessionData` JSON row still decodes (dual-read).
+4. `Get` returns `(nil,false)` on a corrupt/undecryptable envelope.
+5. **Step-up parity:** `Complete` decodes an enveloped row, sets `StepUpAt`/`Acr`, and the re-written `data` is still an envelope (no plaintext downgrade); a subsequent `Get` sees the updated fields. (Direct regression for the BLOCKING issue.)
+6. AAD cross-binding: a `data` blob copied from session A into session B's row fails to decode under B's id (`Get(B)` → `(nil,false)`).
+
+### 4.4 Task breakdown (bite-sized, independently testable)
+
+1. **Foundation** — `internal/platform/crypto`: `Envelope` + binary/JSON codecs + `IsEnvelope`/`ErrNotEnvelope`. Tests: round-trip both framings, legacy sniff. *(No callers yet.)*
+2. **Foundation** — `AAD` + canonical `Bytes()`. Tests: injectivity, per-axis mismatch rejection.
+3. **Foundation** — `Keyring` + HKDF purpose derivation + `LoadKeyring`. Tests: primary/rotation/by-kid, domain separation.
+4. **Boot wiring** — `LoadKeyring` in `cmd/server/main.go`; inject `*Keyring` into session + step-up stores. Confirm non-dev fail-closed unchanged.
+5. **Session codec** — `internal/auth/session_codec.go` (`Encode`/`Decode`, dual-read). Unit tests independent of Postgres.
+6. **Session store cutover** — wire codec into `Create`/`Get`. Tests 1–4, 6 above.
+7. **Step-up store cutover** — wire the *same* codec into `Complete`. Test 5 above.
+8. Doc/CHANGELOG note; confirm boot key enforcement (already present, `main.go:150-152`).
+
+Tasks 1–3 are the reusable foundation TM-018 consumes; 5–7 are the TM-019 close. Each is independently testable.
 
 ---
 
-## 7. Summary of recommendation
+## 5. Open questions
 
-- **TM-019:** encrypt the whole `SessionData` blob with the existing AES-256-GCM primitive, stored as a versioned envelope in the existing `JSONB` column; no backfill (15-min TTL); legacy read fallback. Ship first — it is small and closes a live-token exposure.
-- **TM-018:** app-layer encrypt the Go-owned content stores (chat messages, attachment content + files) with the same primitive/envelope; keep embeddings plaintext (search-critical, derived) and protect the sidecar-owned `document_chunks` (content + embeddings) with storage-level TDE, escalating `document_chunks.content` to app-layer only if the threat owner explicitly requires it. Single platform key now; per-tenant keys deferred.
+### Resolved by this revision
+- **Insufficient primitive (no AAD / single global key / no key id):** resolved by §3 — enveloped AEAD, HKDF-derived per-purpose keys via a keyring, kid-keyed dual-read rotation.
+- **Silent step-up downgrade / decode break (BLOCKING):** resolved by the single shared `SessionCodec` used by both `session_postgres.go` and `stepup_store_postgres.go` (§4.1), with a direct parity test (§4.3 #5).
+- **Session field granularity:** whole-blob seal (nothing queries `data`'s fields; `Email`/`Groups`/`UserSub` are also sensitive) — confirmed still correct; now with AAD bound to the session id.
+- **Backfill for sessions:** none required (15-min TTL); dual-read window only.
+
+### Remaining for the human owner
+1. **Master vs per-purpose secrets at provisioning time.** Recommendation: ship with a single provisioned master + HKDF domain separation (§3.3); allow per-purpose secrets later without a format change. Confirm acceptable, or require three provisioned secrets from day one.
+2. **Provider-credential migration.** Existing provider-cred ciphertext stays on the legacy no-AAD path (§3.6). Confirm it is acceptable to migrate it onto the enveloped `purpose="provider-cred"` key as a *separate* follow-up rather than in this batch.
+3. **Dual-read window length** before the legacy-plaintext session branch is removed (default: one release).
+
+---
+
+## 6. Summary
+
+Encrypt the whole `SessionData` blob with a new **contextual AEAD envelope** (`{kid,purpose,nonce,ct}`) from a **keyring** with **HKDF-derived, per-purpose keys** and **kid-keyed dual-read rotation** (`internal/platform/crypto`, §3). Store it in the existing `JSONB` column via the JSON framing (no migration). Centralize encode/decode in one `SessionCodec` and call it from **both** `PostgresSessionStore.Create/Get` **and** `PostgresStepUpStore.Complete` so a step-up cannot silently rewrite the row as plaintext (§4.1). AAD binds the session id, so a session blob cannot be moved to another row. No backfill (15-min TTL); dual-read fallback for legacy rows. The foundation (§3) is the prerequisite for the TM-018 content-at-rest design (`2026-09-01-tm018-content-at-rest-design.md`).
+</content>
+</invoke>
