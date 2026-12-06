@@ -1,4 +1,4 @@
-from pydantic import field_validator
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings
 
 
@@ -19,9 +19,30 @@ class SidecarConfig(BaseSettings):
     sidecar_auth_token: str = ""
     # mTLS: when cert+key are set the server serves TLS; when client CA is also
     # set it requires and verifies a client certificate (mutual TLS).
-    sidecar_tls_cert_file: str = ""
-    sidecar_tls_key_file: str = ""
-    sidecar_tls_client_ca_file: str = ""
+    # Accept both the documented historical *_PATH names and the coded *_FILE
+    # names. Previously the docs used *_PATH while pydantic only read *_FILE,
+    # silently disabling TLS.
+    sidecar_tls_cert_file: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "CHATPLATFORM_SIDECAR_TLS_CERT_FILE",
+            "CHATPLATFORM_SIDECAR_TLS_CERT_PATH",
+        ),
+    )
+    sidecar_tls_key_file: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "CHATPLATFORM_SIDECAR_TLS_KEY_FILE",
+            "CHATPLATFORM_SIDECAR_TLS_KEY_PATH",
+        ),
+    )
+    sidecar_tls_client_ca_file: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "CHATPLATFORM_SIDECAR_TLS_CLIENT_CA_FILE",
+            "CHATPLATFORM_SIDECAR_TLS_CLIENT_CA_PATH",
+        ),
+    )
 
     # Request caps (defense against resource exhaustion / quota abuse)
     rag_max_retrieve_limit: int = 50
@@ -74,8 +95,26 @@ class SidecarConfig(BaseSettings):
             )
         return v
 
-    model_config = {"env_prefix": "CHATPLATFORM_"}
+    model_config = {"env_prefix": "CHATPLATFORM_", "populate_by_name": True}
 
 
 def load_config() -> SidecarConfig:
     return SidecarConfig()
+
+
+def validate_transport_security(config: SidecarConfig) -> tuple[bool, bool]:
+    """Return (tls_enabled, mtls_enabled), refusing authless configurations.
+
+    A server certificate/key pair provides confidentiality but not client
+    authentication; without a token the sidecar must require a verified client
+    certificate.
+    """
+    tls_enabled = bool(config.sidecar_tls_cert_file and config.sidecar_tls_key_file)
+    mtls_enabled = tls_enabled and bool(config.sidecar_tls_client_ca_file)
+    if not config.sidecar_auth_token and not mtls_enabled:
+        raise RuntimeError(
+            "sidecar refuses to start without authentication: set "
+            "CHATPLATFORM_SIDECAR_AUTH_TOKEN or configure mTLS with "
+            "CHATPLATFORM_SIDECAR_TLS_CLIENT_CA_FILE."
+        )
+    return tls_enabled, mtls_enabled

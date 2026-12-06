@@ -25,8 +25,19 @@ spec:
             - containerPort: {{ .Values.api.port }}
               protocol: TCP
           env:
+            - name: CHATPLATFORM_MODE
+              value: {{ .Values.mode | quote }}
             - name: CHATPLATFORM_LISTEN_ADDR
               value: ":{{ .Values.api.port }}"
+            - name: CHATPLATFORM_EXTERNAL_URL
+              value: {{ .Values.externalURL | quote }}
+            - name: CHATPLATFORM_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.api.existingSecret }}
+                  key: {{ .Values.api.encryptionKeyKey }}
+            - name: CHATPLATFORM_ADMIN_STEPUP_MIN_ACR
+              value: {{ .Values.api.adminStepUpMinACR | quote }}
             - name: CHATPLATFORM_DB_HOST
               value: {{ .Values.database.host }}
             - name: CHATPLATFORM_DB_PORT
@@ -55,6 +66,20 @@ spec:
                   key: {{ .Values.keycloak.secretKey }}
             - name: CHATPLATFORM_RAG_ADDR
               value: "{{ .Release.Name }}-sidecar:{{ .Values.sidecar.port }}"
+            - name: CHATPLATFORM_SIDECAR_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.api.existingSecret }}
+                  key: {{ .Values.api.sidecarAuthTokenKey }}
+            - name: CHATPLATFORM_SPICEDB_ENDPOINT
+              value: {{ .Values.spicedb.endpoint | quote }}
+            - name: CHATPLATFORM_SPICEDB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.spicedb.existingSecret }}
+                  key: {{ .Values.spicedb.secretKey }}
+            - name: CHATPLATFORM_SPICEDB_INSECURE
+              value: {{ .Values.spicedb.insecure | quote }}
             {{- if .Values.otlp.enabled }}
             - name: CHATPLATFORM_OTLP_ENDPOINT
               value: {{ .Values.otlp.endpoint }}

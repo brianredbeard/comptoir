@@ -7,9 +7,6 @@ Requires=chatplatform-postgres.service
 ContainerName=chatplatform-spicedb
 Image=docker.io/authzed/spicedb:latest
 Network=chatplatform.network
-PublishPort=50051:50051
-PublishPort=8443:8443
-PublishPort=9090:9090
 Exec=serve --datastore-engine=postgres --datastore-conn-uri=postgres://postgres:postgres@chatplatform-postgres:5432/chatplatform_spicedb?sslmode=disable --grpc-preshared-key=chatplatform-dev-token
 HealthCmd=wget -q -O- http://localhost:8443/healthz || exit 1
 HealthInterval=30s

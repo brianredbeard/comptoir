@@ -117,3 +117,55 @@ def test_config_invalid_chunking_strategy_raises(monkeypatch):
 
     with pytest.raises(ValidationError, match="rag_chunking_strategy"):
         load_config()
+
+
+@pytest.mark.unit
+def test_legacy_tls_path_aliases():
+    """The documented *_PATH variables must enable TLS just like *_FILE."""
+    for key in list(os.environ.keys()):
+        if key.startswith("CHATPLATFORM_"):
+            del os.environ[key]
+    os.environ["CHATPLATFORM_SIDECAR_TLS_CERT_PATH"] = "/certs/server.crt"
+    os.environ["CHATPLATFORM_SIDECAR_TLS_KEY_PATH"] = "/certs/server.key"
+    os.environ["CHATPLATFORM_SIDECAR_TLS_CLIENT_CA_PATH"] = "/certs/ca.crt"
+    try:
+        config = load_config()
+        assert config.sidecar_tls_cert_file == "/certs/server.crt"
+        assert config.sidecar_tls_key_file == "/certs/server.key"
+        assert config.sidecar_tls_client_ca_file == "/certs/ca.crt"
+    finally:
+        for key in [
+            "CHATPLATFORM_SIDECAR_TLS_CERT_PATH",
+            "CHATPLATFORM_SIDECAR_TLS_KEY_PATH",
+            "CHATPLATFORM_SIDECAR_TLS_CLIENT_CA_PATH",
+        ]:
+            os.environ.pop(key, None)
+
+
+@pytest.mark.unit
+def test_transport_security_rejects_tls_without_client_auth():
+    from src.config import SidecarConfig, validate_transport_security
+
+    config = SidecarConfig(
+        sidecar_auth_token="",
+        sidecar_tls_cert_file="/certs/server.crt",
+        sidecar_tls_key_file="/certs/server.key",
+        sidecar_tls_client_ca_file="",
+    )
+    with pytest.raises(RuntimeError, match="refuses to start"):
+        validate_transport_security(config)
+
+
+@pytest.mark.unit
+def test_transport_security_accepts_token_or_mtls():
+    from src.config import SidecarConfig, validate_transport_security
+
+    assert validate_transport_security(SidecarConfig(sidecar_auth_token="shared-secret")) == (False, False)
+    assert validate_transport_security(
+        SidecarConfig(
+            sidecar_auth_token="",
+            sidecar_tls_cert_file="/certs/server.crt",
+            sidecar_tls_key_file="/certs/server.key",
+            sidecar_tls_client_ca_file="/certs/ca.crt",
+        )
+    ) == (True, True)

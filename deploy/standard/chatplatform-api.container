@@ -8,7 +8,7 @@ ContainerName=chatplatform-api
 Network=chatplatform.network
 # HARDENED: API is exposed via TLS ingress/reverse proxy; the port is bound to
 # localhost or an internal network interface, never exposed directly to untrusted networks.
-PublishPort=8080:8080
+PublishPort=127.0.0.1:8080:8080
 
 # Runtime mode: STANDARD fails closed on dev defaults (TM-002).
 # See CHATPLATFORM_MODE env var; "standard" requires real secrets, TLS, and sealed Vault.
@@ -44,6 +44,7 @@ Environment=CHATPLATFORM_SPICEDB_INSECURE=false
 
 # RAG sidecar — address from EnvironmentFile
 Environment=CHATPLATFORM_RAG_ADDR=${RAG_SIDECAR_ADDR}
+Environment=CHATPLATFORM_SIDECAR_AUTH_TOKEN=${SIDECAR_AUTH_TOKEN}
 Environment=CHATPLATFORM_RAG_PROVIDER=${RAG_PROVIDER:-sidecar}
 
 # Vault — address and token from operator-managed secret store

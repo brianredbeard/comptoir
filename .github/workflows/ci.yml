@@ -4,6 +4,9 @@ name: CI
 # default). Covers the parts that need no external services: build, vet, and the
 # unit-test coverage gate. Integration/e2e (Postgres + SpiceDB + Keycloak) need
 # service containers and are intentionally left as a follow-up.
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main]

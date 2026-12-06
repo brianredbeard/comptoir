@@ -27,5 +27,17 @@ spec:
           env:
             - name: CHATPLATFORM_SIDECAR_PORT
               value: "{{ .Values.sidecar.port }}"
+            - name: CHATPLATFORM_SIDECAR_BIND_ADDR
+              value: "0.0.0.0"
+            - name: CHATPLATFORM_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.sidecar.existingSecret }}
+                  key: {{ .Values.sidecar.databaseURLKey }}
+            - name: CHATPLATFORM_SIDECAR_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.sidecar.existingSecret }}
+                  key: {{ .Values.sidecar.authTokenKey }}
           resources:
             {{- toYaml .Values.sidecar.resources | nindent 12 }}

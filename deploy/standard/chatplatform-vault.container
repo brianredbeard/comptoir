@@ -15,7 +15,7 @@ Network=chatplatform.network
 # HARDENED: If self-managed, use a production-grade config file from a secret store.
 # This quadlet must NOT run "server -dev" in production (in-memory, auto-unsealed, root token).
 # Example production command (requires /etc/vault/config.hcl from operator):
-# Exec=server -config=/etc/vault/config.hcl
+Exec=server -config=/etc/vault/config.hcl
 # If using external Vault, do not start this container; disable in systemd:
 # systemctl disable chatplatform-vault.service
 # HARDENED: Secrets (root token / unseal keys) are operator-managed via Vault initialization.

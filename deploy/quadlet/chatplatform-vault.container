@@ -5,7 +5,6 @@ Description=Chat Platform Vault (dev mode — secret storage for gateway keys)
 ContainerName=chatplatform-vault
 Image=docker.io/hashicorp/vault:1.17
 Network=chatplatform.network
-PublishPort=8200:8200
 # Dev mode: in-memory storage, KV v2 mounted at secret/, unsealed with a root
 # token. Suitable for local development only — never for production.
 Exec=server -dev

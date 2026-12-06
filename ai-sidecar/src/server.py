@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "proto"))
 from chatplatform.rag.v1 import rag_pb2_grpc  # noqa: E402
 
 from .auth import TokenAuthInterceptor  # noqa: E402
-from .config import load_config  # noqa: E402
+from .config import load_config, validate_transport_security  # noqa: E402
 from .rag.service import RAGServicer  # noqa: E402
 from .rag.pipeline import RAGPipeline  # noqa: E402
 from .rag.retriever import Retriever  # noqa: E402
@@ -26,15 +26,9 @@ async def serve():
     config = load_config()
     db_pool = None
 
-    # Fail fast on missing service-to-service auth (N1) — before loading the DB
-    # pool or the embedding model, so misconfiguration is caught immediately.
-    tls_enabled = bool(config.sidecar_tls_cert_file and config.sidecar_tls_key_file)
-    if not config.sidecar_auth_token and not tls_enabled:
-        raise RuntimeError(
-            "sidecar refuses to start without authentication: set "
-            "CHATPLATFORM_SIDECAR_AUTH_TOKEN and/or mTLS "
-            "(CHATPLATFORM_SIDECAR_TLS_CERT_FILE/KEY_FILE)."
-        )
+    # Fail fast on missing service-to-service authentication (N1) — before
+    # loading the DB pool or the embedding model.
+    tls_enabled, mtls_enabled = validate_transport_security(config)
 
     try:
         # Validate required config

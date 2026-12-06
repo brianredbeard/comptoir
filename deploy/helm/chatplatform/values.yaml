@@ -12,6 +12,13 @@ providers:
 
 api:
   replicas: 1
+  # Operator-provided secret keys (create this Secret before install):
+  #   encryption-key       32-byte hex master key
+  #   sidecar-auth-token   shared RAG sidecar token
+  existingSecret: chatplatform-api-credentials
+  encryptionKeyKey: encryption-key
+  sidecarAuthTokenKey: sidecar-auth-token
+  adminStepUpMinACR: aal2
   image:
     repository: quay.io/redhat/chatplatform-api
     tag: latest
@@ -27,6 +34,12 @@ api:
 
 sidecar:
   replicas: 1
+  # Operator-provided Secret with database-url and sidecar-auth-token.
+  existingSecret: chatplatform-sidecar-credentials
+  databaseURLKey: database-url
+  authTokenKey: sidecar-auth-token
+  networkPolicy:
+    enabled: true
   image:
     repository: quay.io/redhat/chatplatform-ai-sidecar
     tag: latest

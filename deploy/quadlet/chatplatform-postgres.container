@@ -7,7 +7,6 @@ Requires=chatplatform-network.service
 ContainerName=chatplatform-postgres
 Image=docker.io/pgvector/pgvector:pg16
 Network=chatplatform.network
-PublishPort=5432:5432
 Volume=chatplatform-postgres-data.volume:/var/lib/postgresql/data:Z
 Environment=POSTGRES_USER=postgres
 Environment=POSTGRES_PASSWORD=postgres

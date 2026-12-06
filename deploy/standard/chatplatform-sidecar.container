@@ -18,8 +18,8 @@ Environment=CHATPLATFORM_SIDECAR_PORT=50052
 # Contents (operator-provided):
 #   CHATPLATFORM_DATABASE_URL=postgresql://user:password@chatplatform-postgres:5432/chatplatform?sslmode=require
 #   CHATPLATFORM_SIDECAR_AUTH_TOKEN=<strong-auth-token>
-#   CHATPLATFORM_SIDECAR_TLS_CERT_PATH=/etc/chatplatform/certs/sidecar.crt
-#   CHATPLATFORM_SIDECAR_TLS_KEY_PATH=/etc/chatplatform/certs/sidecar.key
+#   CHATPLATFORM_SIDECAR_TLS_CERT_FILE=/etc/chatplatform/certs/sidecar.crt
+#   CHATPLATFORM_SIDECAR_TLS_KEY_FILE=/etc/chatplatform/certs/sidecar.key
 Environment=CHATPLATFORM_DATABASE_URL=${SIDECAR_DATABASE_URL}
 Environment=CHATPLATFORM_SIDECAR_AUTH_TOKEN=${SIDECAR_AUTH_TOKEN}
 
@@ -28,7 +28,8 @@ Environment=CHATPLATFORM_RAG_EMBEDDING_PROVIDER=${RAG_EMBEDDING_PROVIDER:-local}
 
 # The sidecar requires authentication: CHATPLATFORM_SIDECAR_AUTH_TOKEN must be set
 # on both this unit and the API container. Without a token, the sidecar refuses to start.
-# Optionally enable mTLS via CHATPLATFORM_SIDECAR_TLS_* paths.
+# Optionally enable mTLS via CHATPLATFORM_SIDECAR_TLS_*_FILE. The sidecar
+# refuses to start with only a server certificate (no client CA) and no token.
 
 [Service]
 Restart=always
