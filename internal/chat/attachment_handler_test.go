@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/redhat/chatplatform/internal/auth"
+	"github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/pkg/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -60,7 +61,7 @@ func TestAttachmentHandler_Upload(t *testing.T) {
 		assert.NotEmpty(t, result.MimeType)
 		assert.Equal(t, int64(12), result.SizeBytes)
 		assert.NotEmpty(t, result.StoragePath)
-		assert.Contains(t, result.URL, "/public/uploads/")
+		assert.Contains(t, result.URL, "/api/v1/conversations/"+convID.String()+"/attachments/"+result.ID.String()+"/download")
 
 		// Verify file was actually written
 		assert.FileExists(t, filepath.Join(tmpDir, result.StoragePath))
@@ -171,6 +172,140 @@ func TestAttachmentHandler_Delete(t *testing.T) {
 	assert.True(t, store.deleted)
 	// File should be removed from disk
 	assert.NoFileExists(t, testFile)
+}
+
+func TestAttachmentRoutes_DenyUnrelatedUser(t *testing.T) {
+	convID, attID := uuid.New(), uuid.New()
+	secret := "private extracted text"
+	user := &models.User{ID: uuid.New()}
+
+	for _, tc := range []struct{ method, path string }{
+		{"GET", "/conversations/" + convID.String() + "/attachments"},
+		{"GET", "/conversations/" + convID.String() + "/attachments/" + attID.String() + "/download"},
+		{"PATCH", "/conversations/" + convID.String() + "/attachments/" + attID.String() + "/mode"},
+		{"DELETE", "/conversations/" + convID.String() + "/attachments/" + attID.String()},
+	} {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			att := &models.Attachment{ID: attID, ConversationID: convID, ExtractedContent: &secret, Mode: "full"}
+			store := &mockAttachmentStore{atts: map[uuid.UUID]*models.Attachment{attID: att}, pending: []*models.Attachment{att}}
+			handler := NewAttachmentHandler(store, &mockCheckerChat{allowed: false}, t.TempDir())
+			router := chi.NewRouter()
+			handler.RegisterAttachmentRoutes(router)
+			req := httptest.NewRequest(tc.method, tc.path, bytes.NewBufferString(`{"mode":"rag"}`))
+			req = req.WithContext(auth.WithUser(req.Context(), user))
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			assert.Equal(t, http.StatusNotFound, w.Code)
+			assert.NotContains(t, w.Body.String(), secret)
+			assert.False(t, store.deleted)
+			assert.Equal(t, "full", att.Mode)
+		})
+	}
+}
+
+type viewOnlyChecker struct{ *mockCheckerChat }
+
+func (c *viewOnlyChecker) Check(_ context.Context, request rebac.CheckRequest) (bool, error) {
+	return request.Permission == "view", nil
+}
+
+func TestAttachmentRoutes_ReadOnlyUserCanListButCannotModify(t *testing.T) {
+	convID, attID := uuid.New(), uuid.New()
+	att := &models.Attachment{ID: attID, ConversationID: convID, Mode: "full"}
+	store := &mockAttachmentStore{atts: map[uuid.UUID]*models.Attachment{attID: att}, pending: []*models.Attachment{att}}
+	handler := NewAttachmentHandler(store, &viewOnlyChecker{&mockCheckerChat{}}, t.TempDir())
+	router := chi.NewRouter()
+	handler.RegisterAttachmentRoutes(router)
+	user := &models.User{ID: uuid.New()}
+	for _, tc := range []struct {
+		method, path string
+		status       int
+	}{
+		{"GET", "/conversations/" + convID.String() + "/attachments", http.StatusOK},
+		{"PATCH", "/conversations/" + convID.String() + "/attachments/" + attID.String() + "/mode", http.StatusNotFound},
+		{"DELETE", "/conversations/" + convID.String() + "/attachments/" + attID.String(), http.StatusNotFound},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, bytes.NewBufferString(`{"mode":"rag"}`))
+		req = req.WithContext(auth.WithUser(req.Context(), user))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		assert.Equal(t, tc.status, w.Code, "%s %s", tc.method, tc.path)
+	}
+	assert.False(t, store.deleted)
+	assert.Equal(t, "full", att.Mode)
+}
+
+func TestAttachmentDownload_RequiresAccessAndServesOnlyFile(t *testing.T) {
+	dir := t.TempDir()
+	convID, attID := uuid.New(), uuid.New()
+	path := filepath.Join(convID.String(), attID.String(), "private.txt")
+	require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, path)), 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, path), []byte("private file"), 0600))
+	att := &models.Attachment{ID: attID, ConversationID: convID, StoragePath: path}
+	store := &mockAttachmentStore{atts: map[uuid.UUID]*models.Attachment{attID: att}}
+	handler := NewAttachmentHandler(store, &mockCheckerChat{allowed: true}, dir)
+	router := chi.NewRouter()
+	handler.RegisterAttachmentRoutes(router)
+	url := "/conversations/" + convID.String() + "/attachments/" + attID.String() + "/download"
+
+	unauthenticated := httptest.NewRecorder()
+	router.ServeHTTP(unauthenticated, httptest.NewRequest("GET", url, nil))
+	assert.Equal(t, http.StatusUnauthorized, unauthenticated.Code)
+
+	authorized := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", url, nil)
+	req = req.WithContext(auth.WithUser(req.Context(), &models.User{ID: uuid.New()}))
+	router.ServeHTTP(authorized, req)
+	assert.Equal(t, http.StatusOK, authorized.Code)
+	assert.Equal(t, "private file", authorized.Body.String())
+	assert.Equal(t, "private, no-store", authorized.Header().Get("Cache-Control"))
+	assert.Equal(t, "attachment", authorized.Header().Get("Content-Disposition"))
+}
+
+func TestAttachmentDownload_AllowsSafeImagePreview(t *testing.T) {
+	dir := t.TempDir()
+	convID, attID := uuid.New(), uuid.New()
+	path := filepath.Join(convID.String(), attID.String(), "image.png")
+	require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, path)), 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, path), []byte("image bytes"), 0600))
+	store := &mockAttachmentStore{atts: map[uuid.UUID]*models.Attachment{
+		attID: {ID: attID, ConversationID: convID, StoragePath: path, MimeType: "image/png"},
+	}}
+	handler := NewAttachmentHandler(store, &mockCheckerChat{allowed: true}, dir)
+	router := chi.NewRouter()
+	handler.RegisterAttachmentRoutes(router)
+	req := httptest.NewRequest("GET", "/conversations/"+convID.String()+"/attachments/"+attID.String()+"/download", nil)
+	req = req.WithContext(auth.WithUser(req.Context(), &models.User{ID: uuid.New()}))
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, "image/png", w.Header().Get("Content-Type"))
+	assert.Equal(t, "inline", w.Header().Get("Content-Disposition"))
+}
+
+func TestAttachmentDownload_RejectsWrongConversationAndDirectory(t *testing.T) {
+	dir := t.TempDir()
+	convID, attID := uuid.New(), uuid.New()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "directory"), 0755))
+	att := &models.Attachment{ID: attID, ConversationID: uuid.New(), StoragePath: "directory"}
+	store := &mockAttachmentStore{atts: map[uuid.UUID]*models.Attachment{attID: att}}
+	handler := NewAttachmentHandler(store, &mockCheckerChat{allowed: true}, dir)
+	router := chi.NewRouter()
+	handler.RegisterAttachmentRoutes(router)
+	url := "/conversations/" + convID.String() + "/attachments/" + attID.String() + "/download"
+	user := &models.User{ID: uuid.New()}
+	request := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", url, nil)
+		req = req.WithContext(auth.WithUser(req.Context(), user))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w
+	}
+	assert.Equal(t, http.StatusNotFound, request().Code)
+	att.ConversationID = convID
+	assert.Equal(t, http.StatusNotFound, request().Code)
+	att.StoragePath = "../outside.txt"
+	assert.Equal(t, http.StatusNotFound, request().Code)
 }
 
 // Mock AttachmentStore for testing

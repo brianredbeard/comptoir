@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -52,6 +53,21 @@ func (h *AttachmentHandler) WithRAGClient(client RAGIngester) *AttachmentHandler
 	return h
 }
 
+func (h *AttachmentHandler) authorizeConversation(w http.ResponseWriter, r *http.Request, user *models.User, convID uuid.UUID, permission string) bool {
+	allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
+		ResourceType: "conversation",
+		ResourceID:   convID.String(),
+		Permission:   permission,
+		SubjectType:  "user",
+		SubjectID:    user.ID.String(),
+	})
+	if err != nil || !allowed {
+		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "conversation not found")
+		return false
+	}
+	return true
+}
+
 // HandleUpload handles POST /conversations/{id}/attachments
 func (h *AttachmentHandler) HandleUpload(w http.ResponseWriter, r *http.Request) {
 	user := auth.UserFromContext(r.Context())
@@ -67,15 +83,7 @@ func (h *AttachmentHandler) HandleUpload(w http.ResponseWriter, r *http.Request)
 	}
 
 	// Authorization check — need edit permission to upload attachments
-	allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
-		ResourceType: "conversation",
-		ResourceID:   convID.String(),
-		Permission:   "edit",
-		SubjectType:  "user",
-		SubjectID:    user.ID.String(),
-	})
-	if err != nil || !allowed {
-		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "conversation not found")
+	if !h.authorizeConversation(w, r, user, convID, "edit") {
 		return
 	}
 
@@ -221,7 +229,7 @@ func (h *AttachmentHandler) HandleUpload(w http.ResponseWriter, r *http.Request)
 		URL string `json:"url"`
 	}{
 		Attachment: *att,
-		URL:        "/public/uploads/" + storagePath,
+		URL:        "/api/v1/conversations/" + convID.String() + "/attachments/" + att.ID.String() + "/download",
 	}
 
 	api.WriteJSON(w, http.StatusCreated, response)
@@ -238,6 +246,9 @@ func (h *AttachmentHandler) HandleList(w http.ResponseWriter, r *http.Request) {
 	convID, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		api.WriteError(w, http.StatusBadRequest, "INVALID_ID", "invalid conversation ID")
+		return
+	}
+	if !h.authorizeConversation(w, r, user, convID, "view") {
 		return
 	}
 
@@ -261,6 +272,9 @@ func (h *AttachmentHandler) HandleDelete(w http.ResponseWriter, r *http.Request)
 	convID, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		api.WriteError(w, http.StatusBadRequest, "INVALID_ID", "invalid conversation ID")
+		return
+	}
+	if !h.authorizeConversation(w, r, user, convID, "edit") {
 		return
 	}
 
@@ -313,6 +327,9 @@ func (h *AttachmentHandler) HandleUpdateMode(w http.ResponseWriter, r *http.Requ
 		api.WriteError(w, http.StatusBadRequest, "INVALID_ID", "invalid conversation ID")
 		return
 	}
+	if !h.authorizeConversation(w, r, user, convID, "edit") {
+		return
+	}
 
 	attID, err := uuid.Parse(chi.URLParam(r, "attachmentId"))
 	if err != nil {
@@ -349,10 +366,66 @@ func (h *AttachmentHandler) HandleUpdateMode(w http.ResponseWriter, r *http.Requ
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// HandleDownload serves an attachment only to users who can view its conversation.
+func (h *AttachmentHandler) HandleDownload(w http.ResponseWriter, r *http.Request) {
+	user := auth.UserFromContext(r.Context())
+	if user == nil {
+		api.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "not authenticated")
+		return
+	}
+	convID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_ID", "invalid conversation ID")
+		return
+	}
+	if !h.authorizeConversation(w, r, user, convID, "view") {
+		return
+	}
+	attID, err := uuid.Parse(chi.URLParam(r, "attachmentId"))
+	if err != nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_ATTACHMENT_ID", "invalid attachment ID")
+		return
+	}
+	att, err := h.store.GetByID(r.Context(), attID)
+	if err != nil || att == nil || att.ConversationID != convID {
+		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "attachment not found")
+		return
+	}
+	root, err := filepath.Abs(h.uploadDir)
+	if err != nil {
+		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "invalid upload directory")
+		return
+	}
+	fullPath := filepath.Join(root, att.StoragePath)
+	rel, err := filepath.Rel(root, fullPath)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "attachment not found")
+		return
+	}
+	info, err := os.Stat(fullPath)
+	if err != nil || !info.Mode().IsRegular() {
+		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "attachment not found")
+		return
+	}
+	mediaType, _, _ := mime.ParseMediaType(att.MimeType)
+	switch mediaType {
+	case "image/png", "image/jpeg", "image/gif", "image/webp":
+		w.Header().Set("Content-Disposition", "inline")
+		w.Header().Set("Content-Type", mediaType)
+	default:
+		w.Header().Set("Content-Disposition", "attachment")
+		w.Header().Set("Content-Type", "application/octet-stream")
+	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, no-store")
+	http.ServeFile(w, r, fullPath)
+}
+
 // RegisterAttachmentRoutes mounts attachment routes
 func (h *AttachmentHandler) RegisterAttachmentRoutes(r chi.Router) {
 	r.With(auth.RequireScope("chat:write")).Post("/conversations/{id}/attachments", h.HandleUpload)
 	r.With(auth.RequireScope("chat:read")).Get("/conversations/{id}/attachments", h.HandleList)
+	r.With(auth.RequireScope("chat:read")).Get("/conversations/{id}/attachments/{attachmentId}/download", h.HandleDownload)
 	r.With(auth.RequireScope("chat:write")).Delete("/conversations/{id}/attachments/{attachmentId}", h.HandleDelete)
 	r.With(auth.RequireScope("chat:write")).Patch("/conversations/{id}/attachments/{attachmentId}/mode", h.HandleUpdateMode)
 }

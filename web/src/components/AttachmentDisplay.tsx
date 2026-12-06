@@ -23,9 +23,7 @@ function formatSize(bytes: number): string {
 }
 
 function getAttachmentUrl(att: Attachment): string {
-  if (att.url) return att.url;
-  if (att.storage_path) return '/public/uploads/' + att.storage_path;
-  return '';
+  return `/api/v1/conversations/${encodeURIComponent(att.conversation_id)}/attachments/${encodeURIComponent(att.id)}/download`;
 }
 
 export function AttachmentDisplay({ attachments }: AttachmentDisplayProps): React.JSX.Element {

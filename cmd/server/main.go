@@ -687,9 +687,6 @@ func run(logger *slog.Logger) error {
 		r.Get("/public/conversations/{token}", sharingHandler.HandlePublicView)
 	}
 
-	// Serve uploaded files BEFORE the SPA wildcard catch-all
-	r.Handle("/public/uploads/*", http.StripPrefix("/public/uploads", uploads.Handler(cfg.Upload.Dir)))
-
 	// A2A Agent Card discovery (public, no auth required) - BEFORE SPA catch-all
 	if rt.DB.Pool != nil {
 		agentStoreForDiscovery := agents.NewStore(rt.DB.Pool.Pool)
