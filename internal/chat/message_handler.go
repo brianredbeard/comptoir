@@ -24,6 +24,8 @@ import (
 	"github.com/redhat/chatplatform/internal/platform/llm"
 	providerPkg "github.com/redhat/chatplatform/internal/platform/provider"
 	"github.com/redhat/chatplatform/internal/rebac"
+	"github.com/redhat/chatplatform/pkg/aigateway/core"
+	gwpolicy "github.com/redhat/chatplatform/pkg/aigateway/policy"
 	"github.com/redhat/chatplatform/pkg/api"
 	"github.com/redhat/chatplatform/pkg/models"
 )
@@ -100,7 +102,7 @@ type MessageHandler struct {
 	convStore     ConversationStoreInterface
 	registry      *llm.ProviderRegistry
 	checker       rebac.Checker
-	ragClient     *providerPkg.RAGClient
+	ragClient     RAGRetriever
 	limitGetter   LimitGetter
 	attStore      AttachmentStoreInterface
 	usageStore    UsageRecorder
@@ -110,10 +112,22 @@ type MessageHandler struct {
 	mcpFactory    *mcpPkg.SessionFactory
 	docScopeStore *DocumentScopeStore
 	docStore      DocumentStoreInterface
+	guardrails    GuardrailEvaluator
+}
+
+// GuardrailEvaluator evaluates workspace guardrail rules. The gateway package
+// implements this against the same rule store used by /openai/v1.
+type GuardrailEvaluator interface {
+	EvaluateChat(ctx context.Context, workspaceID uuid.UUID, texts []string, maxTokens *int) error
 }
 
 // NewMessageHandler creates a new message handler
-func NewMessageHandler(msgStore MessageStoreInterface, convStore ConversationStoreInterface, registry *llm.ProviderRegistry, checker rebac.Checker, ragClient *providerPkg.RAGClient, limitGetter LimitGetter) *MessageHandler {
+func NewMessageHandler(msgStore MessageStoreInterface, convStore ConversationStoreInterface, registry *llm.ProviderRegistry, checker rebac.Checker, ragClient RAGRetriever, limitGetter LimitGetter) *MessageHandler {
+	// A nil *provider.RAGClient passed into an interface is a non-nil interface;
+	// normalize it so the `ragClient != nil` guards are meaningful.
+	if c, ok := ragClient.(*providerPkg.RAGClient); ok && c == nil {
+		ragClient = nil
+	}
 	return &MessageHandler{
 		msgStore:    msgStore,
 		convStore:   convStore,
@@ -127,6 +141,12 @@ func NewMessageHandler(msgStore MessageStoreInterface, convStore ConversationSto
 // WithAttachmentStore sets the attachment store for loading message attachments
 func (h *MessageHandler) WithAttachmentStore(store AttachmentStoreInterface) *MessageHandler {
 	h.attStore = store
+	return h
+}
+
+// WithGuardrailEvaluator wires workspace guardrails into the native chat path.
+func (h *MessageHandler) WithGuardrailEvaluator(g GuardrailEvaluator) *MessageHandler {
+	h.guardrails = g
 	return h
 }
 
@@ -164,6 +184,40 @@ func (h *MessageHandler) WithDocumentScopeStore(store *DocumentScopeStore) *Mess
 func (h *MessageHandler) WithDocumentStore(store DocumentStoreInterface) *MessageHandler {
 	h.docStore = store
 	return h
+}
+
+// canUseWorkspaceDocuments reports whether the caller may retrieve the
+// workspace's document corpus. RAG retrieval is workspace-scoped in the sidecar
+// but the sidecar has no principal, so the API must authorize it here. Fails
+// closed: a nil checker, a checker error, or a denied check returns false.
+// evaluateGuardrails runs workspace guardrail rules against every model-bound
+// text, including RAG context, attachment text, system prompts, and history.
+// It fails closed on evaluation errors.
+func (h *MessageHandler) evaluateGuardrails(ctx context.Context, conv *models.Conversation, msgs []providers.Message) error {
+	if h.guardrails == nil || conv == nil || conv.WorkspaceID == nil {
+		return nil
+	}
+	texts := make([]string, 0, len(msgs))
+	for _, m := range msgs {
+		if text := gwpolicy.ExtractText(m.Content); text != "" {
+			texts = append(texts, text)
+		}
+	}
+	return h.guardrails.EvaluateChat(ctx, *conv.WorkspaceID, texts, nil)
+}
+
+func (h *MessageHandler) canUseWorkspaceDocuments(ctx context.Context, userID, workspaceID uuid.UUID) bool {
+	if h.checker == nil {
+		return false
+	}
+	allowed, err := h.checker.Check(ctx, rebac.CheckRequest{
+		ResourceType: "workspace",
+		ResourceID:   workspaceID.String(),
+		Permission:   "use_documents",
+		SubjectType:  "user",
+		SubjectID:    userID.String(),
+	})
+	return err == nil && allowed
 }
 
 // SendMessageRequest is the request body for sending a message
@@ -207,6 +261,10 @@ func (h *MessageHandler) HandleSendMessage(w http.ResponseWriter, r *http.Reques
 		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "conversation not found")
 		return
 	}
+
+	// Resolve workspace-document access once. Conversation membership does not
+	// imply access to the workspace's document corpus.
+	canUseDocs := conv.WorkspaceID != nil && h.canUseWorkspaceDocuments(r.Context(), user.ID, *conv.WorkspaceID)
 
 	r.Body = http.MaxBytesReader(w, r.Body, maxMessageBodyBytes)
 	var req SendMessageRequest
@@ -254,7 +312,13 @@ func (h *MessageHandler) HandleSendMessage(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
-	// Validate focused document IDs if provided
+	// Validate focused document IDs if provided. A caller without
+	// workspace#use_documents must not be able to probe or retrieve workspace
+	// documents through the focused-document path either.
+	if len(req.FocusedDocumentIDs) > 0 && !canUseDocs {
+		api.WriteError(w, http.StatusForbidden, "FORBIDDEN", "document access denied")
+		return
+	}
 	var focusedDocIDs []uuid.UUID
 	if len(req.FocusedDocumentIDs) > 0 && h.docStore != nil {
 		for _, idStr := range req.FocusedDocumentIDs {
@@ -339,12 +403,26 @@ func (h *MessageHandler) HandleSendMessage(w http.ResponseWriter, r *http.Reques
 	// Check budget before streaming
 	budgetWarning := ""
 	if h.usageStore != nil {
-		if exceeded, warning := checkUserBudget(r.Context(), h.usageStore, user.ID); exceeded {
+		if exceeded, warning, err := checkUserBudget(r.Context(), h.usageStore, user.ID); err != nil {
+			slog.Error("budget check failed", "user_id", user.ID, "error", err)
+			api.WriteError(w, http.StatusServiceUnavailable, "BUDGET_UNAVAILABLE", "budget check unavailable")
+			return
+		} else if exceeded {
 			api.WriteError(w, http.StatusPaymentRequired, "BUDGET_EXCEEDED", "Monthly budget exceeded")
 			return
 		} else if warning != "" {
 			budgetWarning = warning
 		}
+	}
+	if exceeded, warning, err := checkWorkspaceBudget(r.Context(), h.usageStore, conv.WorkspaceID); err != nil {
+		slog.Error("workspace budget check failed", "workspace_id", conv.WorkspaceID, "error", err)
+		api.WriteError(w, http.StatusServiceUnavailable, "BUDGET_UNAVAILABLE", "budget check unavailable")
+		return
+	} else if exceeded {
+		api.WriteError(w, http.StatusPaymentRequired, "BUDGET_EXCEEDED", "Workspace budget exceeded")
+		return
+	} else if warning != "" && budgetWarning == "" {
+		budgetWarning = warning
 	}
 
 	// Build any-llm-go messages from history
@@ -358,8 +436,10 @@ func (h *MessageHandler) HandleSendMessage(w http.ResponseWriter, r *http.Reques
 		})
 	}
 
-	// Inject RAG context from workspace documents (scoped to focused docs if provided)
-	if conv.WorkspaceID != nil && h.ragClient != nil {
+	// Inject RAG context from workspace documents (scoped to focused docs if provided).
+	// The workspace must authorize document use for THIS caller; conversation
+	// membership alone must never expose the workspace document corpus.
+	if canUseDocs && h.ragClient != nil {
 		var focusedDocIDStrs []string
 		for _, id := range focusedDocIDs {
 			focusedDocIDStrs = append(focusedDocIDStrs, id.String())
@@ -459,6 +539,16 @@ func (h *MessageHandler) HandleSendMessage(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
+	if err := h.evaluateGuardrails(r.Context(), conv, llmMessages); err != nil {
+		if errors.Is(err, core.ErrGuardrailViolation) {
+			api.WriteError(w, http.StatusForbidden, "GUARDRAIL_VIOLATION", err.Error())
+		} else {
+			slog.Error("guardrail evaluation failed", "error", err, "conversation_id", convID)
+			api.WriteError(w, http.StatusServiceUnavailable, "GUARDRAIL_UNAVAILABLE", "guardrail evaluation unavailable")
+		}
+		return
+	}
+
 	// Get provider for this model
 	provider, _, modelID, err := h.registry.GetProviderForModel(r.Context(), conv.ModelID)
 	if err != nil {
@@ -469,8 +559,9 @@ func (h *MessageHandler) HandleSendMessage(w http.ResponseWriter, r *http.Reques
 
 	// Build streaming request
 	params := providers.CompletionParams{
-		Model:    modelID,
-		Messages: llmMessages,
+		Model:         modelID,
+		Messages:      llmMessages,
+		StreamOptions: &providers.StreamOptions{IncludeUsage: true},
 	}
 
 	// MCP tool discovery — add tools to params if model supports them
@@ -942,6 +1033,8 @@ func (h *MessageHandler) HandleRegenerateMessage(w http.ResponseWriter, r *http.
 		return
 	}
 
+	canUseDocs := conv.WorkspaceID != nil && h.canUseWorkspaceDocuments(r.Context(), user.ID, *conv.WorkspaceID)
+
 	r.Body = http.MaxBytesReader(w, r.Body, maxMessageBodyBytes)
 	var req RegenerateRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -991,12 +1084,26 @@ func (h *MessageHandler) HandleRegenerateMessage(w http.ResponseWriter, r *http.
 	// Check budget before streaming
 	budgetWarningRegen := ""
 	if h.usageStore != nil {
-		if exceeded, warning := checkUserBudget(r.Context(), h.usageStore, user.ID); exceeded {
+		if exceeded, warning, err := checkUserBudget(r.Context(), h.usageStore, user.ID); err != nil {
+			slog.Error("budget check failed", "user_id", user.ID, "error", err)
+			api.WriteError(w, http.StatusServiceUnavailable, "BUDGET_UNAVAILABLE", "budget check unavailable")
+			return
+		} else if exceeded {
 			api.WriteError(w, http.StatusPaymentRequired, "BUDGET_EXCEEDED", "Monthly budget exceeded")
 			return
 		} else if warning != "" {
 			budgetWarningRegen = warning
 		}
+	}
+	if exceeded, warning, err := checkWorkspaceBudget(r.Context(), h.usageStore, conv.WorkspaceID); err != nil {
+		slog.Error("workspace budget check failed", "workspace_id", conv.WorkspaceID, "error", err)
+		api.WriteError(w, http.StatusServiceUnavailable, "BUDGET_UNAVAILABLE", "budget check unavailable")
+		return
+	} else if exceeded {
+		api.WriteError(w, http.StatusPaymentRequired, "BUDGET_EXCEEDED", "Workspace budget exceeded")
+		return
+	} else if warning != "" && budgetWarningRegen == "" {
+		budgetWarningRegen = warning
 	}
 
 	// Build llmMessages (reuse pattern from HandleSendMessage)
@@ -1010,8 +1117,9 @@ func (h *MessageHandler) HandleRegenerateMessage(w http.ResponseWriter, r *http.
 		})
 	}
 
-	// Inject RAG context from workspace documents
-	if conv.WorkspaceID != nil && h.ragClient != nil {
+	// Inject RAG context from workspace documents. Re-authorize on every
+	// regeneration: the conversation may have been moved since the last turn.
+	if canUseDocs && h.ragClient != nil {
 		// Get content and focused doc scope from the last user message for RAG query
 		var lastUserContent string
 		var lastUserMsgID uuid.UUID
@@ -1103,6 +1211,16 @@ func (h *MessageHandler) HandleRegenerateMessage(w http.ResponseWriter, r *http.
 		}
 	}
 
+	if err := h.evaluateGuardrails(r.Context(), conv, llmMessages); err != nil {
+		if errors.Is(err, core.ErrGuardrailViolation) {
+			api.WriteError(w, http.StatusForbidden, "GUARDRAIL_VIOLATION", err.Error())
+		} else {
+			slog.Error("guardrail evaluation failed", "error", err, "conversation_id", convID)
+			api.WriteError(w, http.StatusServiceUnavailable, "GUARDRAIL_UNAVAILABLE", "guardrail evaluation unavailable")
+		}
+		return
+	}
+
 	// Get provider for target model
 	provider, _, modelID, err := h.registry.GetProviderForModel(r.Context(), targetModel)
 	if err != nil {
@@ -1113,8 +1231,9 @@ func (h *MessageHandler) HandleRegenerateMessage(w http.ResponseWriter, r *http.
 
 	// Build streaming request
 	params := providers.CompletionParams{
-		Model:    modelID,
-		Messages: llmMessages,
+		Model:         modelID,
+		Messages:      llmMessages,
+		StreamOptions: &providers.StreamOptions{IncludeUsage: true},
 	}
 
 	// MCP tool discovery for regeneration
@@ -1312,20 +1431,38 @@ type BudgetChecker interface {
 	GetActiveOverrideAmount(ctx context.Context, userID uuid.UUID) (overrideUSD *float64, err error)
 }
 
+type workspaceBudgetChecker interface {
+	CheckWorkspaceBudget(context.Context, uuid.UUID) (bool, string, error)
+}
+
+// checkWorkspaceBudget enforces a workspace budget on the native chat path.
+// No-op when the recorder does not implement the interface (e.g. test mocks).
+func checkWorkspaceBudget(ctx context.Context, store UsageRecorder, workspaceID *uuid.UUID) (bool, string, error) {
+	if store == nil || workspaceID == nil {
+		return false, "", nil
+	}
+	checker, ok := store.(workspaceBudgetChecker)
+	if !ok {
+		return false, "", nil
+	}
+	return checker.CheckWorkspaceBudget(ctx, *workspaceID)
+}
+
 // checkUserBudget checks if user has exceeded or is approaching budget limit.
 // Returns (exceeded bool, warningMessage string)
-func checkUserBudget(ctx context.Context, store BudgetChecker, userID uuid.UUID) (exceeded bool, warning string) {
-	// Check for active override first
-	overrideAmount, err := store.GetActiveOverrideAmount(ctx, userID)
-	if err != nil {
-		slog.Warn("failed to check budget override", "user_id", userID, "error", err)
-		// Continue with base budget check on error
+func checkUserBudget(ctx context.Context, store BudgetChecker, userID uuid.UUID) (exceeded bool, warning string, err error) {
+	// Check for active override first. Failure to read the override is not fatal
+	// (the base budget still applies), but failure to read the base budget is:
+	// a budget control must fail closed.
+	overrideAmount, overrideErr := store.GetActiveOverrideAmount(ctx, userID)
+	if overrideErr != nil {
+		slog.Warn("failed to check budget override", "user_id", userID, "error", overrideErr)
 	}
 
 	budget, _, currentSpend, err := store.GetUserBudget(ctx, userID)
 	if err != nil {
 		slog.Warn("failed to check user budget", "user_id", userID, "error", err)
-		return false, ""
+		return false, "", err
 	}
 
 	// Use override if active, else use base budget
@@ -1335,21 +1472,21 @@ func checkUserBudget(ctx context.Context, store BudgetChecker, userID uuid.UUID)
 	}
 
 	if effectiveBudget == nil {
-		return false, ""
+		return false, "", nil
 	}
 	if *effectiveBudget <= 0.0 {
-		return false, ""
+		return false, "", nil
 	}
 
 	threshold := currentSpend / *effectiveBudget
 
 	if threshold >= 1.0 {
-		return true, ""
+		return true, "", nil
 	}
 	if threshold >= 0.8 {
-		return false, fmt.Sprintf("Approaching monthly budget limit (%.0f%% used)", threshold*100)
+		return false, fmt.Sprintf("Approaching monthly budget limit (%.0f%% used)", threshold*100), nil
 	}
-	return false, ""
+	return false, "", nil
 }
 
 // RegisterMessageRoutes mounts message routes on the given router

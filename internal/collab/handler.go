@@ -50,9 +50,13 @@ func (h *Handler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// OwnerID is nil for service accounts (no local user row)
+	// Ownership is server-derived. Never trust a body-supplied owner_id: a
+	// service account has no user row, and accepting the field would let it
+	// forge DB ownership attribution.
 	if user := auth.UserFromContext(r.Context()); user != nil {
 		ws.OwnerID = &user.ID
+	} else {
+		ws.OwnerID = nil
 	}
 
 	if err := h.store.Create(r.Context(), &ws); err != nil {
@@ -183,9 +187,65 @@ func (h *Handler) HandleDelete(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Capture conversation memberships before the DB detaches them, then delete
+	// the workspace and all of its authorization tuples. Deleting a workspace is
+	// an access-revocation operation: stale tuples would leave former members
+	// with view/manage over detached conversations, documents, and integrations.
+	var conversationIDs []uuid.UUID
+	if cleanup, ok := h.store.(interface {
+		ListConversationIDs(context.Context, uuid.UUID) ([]uuid.UUID, error)
+	}); ok {
+		conversationIDs, err = cleanup.ListConversationIDs(r.Context(), id)
+		if err != nil {
+			slog.Error("workspace delete: list conversations failed", "error", err, "workspace_id", id)
+			api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to delete workspace")
+			return
+		}
+	}
+
 	if err := h.store.Delete(r.Context(), id); err != nil {
 		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to delete workspace")
 		return
+	}
+
+	if h.checker != nil {
+		rels, err := h.checker.ReadRelationships(r.Context(), rebac.ReadRelationshipsRequest{
+			ResourceType: "workspace",
+			ResourceID:   id.String(),
+		})
+		if err != nil {
+			slog.Error("workspace delete: read authz tuples failed", "error", err, "workspace_id", id)
+			api.WriteError(w, http.StatusServiceUnavailable, "SPICEDB_UNAVAILABLE", "failed to revoke workspace permissions")
+			return
+		}
+		updates := make([]rebac.RelationshipUpdate, 0, len(rels)+len(conversationIDs))
+		for _, rel := range rels {
+			updates = append(updates, rebac.RelationshipUpdate{
+				Operation:    rebac.RelationshipDelete,
+				ResourceType: rel.ResourceType,
+				ResourceID:   rel.ResourceID,
+				Relation:     rel.Relation,
+				SubjectType:  rel.SubjectType,
+				SubjectID:    rel.SubjectID,
+			})
+		}
+		for _, convID := range conversationIDs {
+			updates = append(updates, rebac.RelationshipUpdate{
+				Operation:    rebac.RelationshipDelete,
+				ResourceType: "conversation",
+				ResourceID:   convID.String(),
+				Relation:     "workspace",
+				SubjectType:  "workspace",
+				SubjectID:    id.String(),
+			})
+		}
+		if len(updates) > 0 {
+			if err := h.checker.WriteRelationships(r.Context(), updates); err != nil {
+				slog.Error("workspace delete: revoke authz tuples failed", "error", err, "workspace_id", id)
+				api.WriteError(w, http.StatusServiceUnavailable, "SPICEDB_UNAVAILABLE", "failed to revoke workspace permissions")
+				return
+			}
+		}
 	}
 
 	actorType, actorID := auth.ActorInfo(r.Context())

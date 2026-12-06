@@ -84,6 +84,25 @@ func (s *Store) GetPersonalWorkspace(ctx context.Context, ownerID uuid.UUID) (*m
 	return ws, nil
 }
 
+// ListConversationIDs returns the conversations currently attached to a
+// workspace. Used to revoke conversation#workspace tuples before deletion.
+func (s *Store) ListConversationIDs(ctx context.Context, workspaceID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id FROM conversations WHERE workspace_id = $1`, workspaceID)
+	if err != nil {
+		return nil, fmt.Errorf("list workspace conversations: %w", err)
+	}
+	defer rows.Close()
+	var ids []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
 	// Move conversations to each owner's personal workspace (set workspace_id = NULL)
 	_, err := s.pool.Exec(ctx, `UPDATE conversations SET workspace_id = NULL WHERE workspace_id = $1`, id)

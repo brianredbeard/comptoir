@@ -14,6 +14,7 @@ import (
 	"github.com/redhat/chatplatform/internal/rebac"
 	"github.com/redhat/chatplatform/pkg/models"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func userContext(groups ...string) context.Context {
@@ -42,6 +43,7 @@ type mockChecker struct {
 	lookupResult []string
 	lookupErr    error
 	writeErr     error
+	writes       []rebac.RelationshipUpdate
 	readRels     []rebac.Relationship
 	readErr      error
 }
@@ -62,6 +64,7 @@ func (m *mockChecker) LookupSubjects(ctx context.Context, req rebac.LookupReques
 }
 
 func (m *mockChecker) WriteRelationships(ctx context.Context, updates []rebac.RelationshipUpdate) error {
+	m.writes = append(m.writes, updates...)
 	return m.writeErr
 }
 
@@ -485,4 +488,41 @@ func TestAddMember_ServiceAccountAssignment(t *testing.T) {
 	assert.Equal(t, http.StatusOK, w.Code)
 	// Verify the checker received service_account subject type
 	// (in real implementation, would verify WriteRelationships was called with SubjectType: "service_account")
+}
+
+type cleanupWorkspaceStore struct {
+	mockWorkspaceStore
+	conversationIDs []uuid.UUID
+}
+
+func (m *cleanupWorkspaceStore) ListConversationIDs(context.Context, uuid.UUID) ([]uuid.UUID, error) {
+	return m.conversationIDs, nil
+}
+
+func TestHandleDelete_RevokesAuthorizationTuples(t *testing.T) {
+	wsID, convID := uuid.New(), uuid.New()
+	store := &cleanupWorkspaceStore{conversationIDs: []uuid.UUID{convID}}
+	checker := &mockChecker{
+		checkResult: true,
+		readRels: []rebac.Relationship{{
+			ResourceType: "workspace", ResourceID: wsID.String(), Relation: "owner",
+			SubjectType: "user", SubjectID: uuid.New().String(),
+		}},
+	}
+	h := NewHandler(store, checker, nil)
+
+	req := httptest.NewRequest(http.MethodDelete, "/workspaces/"+wsID.String(), nil)
+	req = req.WithContext(userContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", wsID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	h.HandleDelete(w, req)
+
+	assert.Equal(t, http.StatusNoContent, w.Code)
+	require.Len(t, checker.writes, 2)
+	assert.Equal(t, rebac.RelationshipDelete, checker.writes[0].Operation)
+	assert.Equal(t, "workspace", checker.writes[0].ResourceType)
+	assert.Equal(t, "conversation", checker.writes[1].ResourceType)
+	assert.Equal(t, wsID.String(), checker.writes[1].SubjectID)
 }

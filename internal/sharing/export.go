@@ -44,7 +44,9 @@ func ExportMarkdown(conv *models.Conversation, messages []*models.Message) (stri
 // ExportJSON converts a conversation to JSON format
 func ExportJSON(conv *models.Conversation, messages []*models.Message) (string, error) {
 	data := map[string]interface{}{
-		"conversation": conv,
+		// Reuse the share projection: exports must not reintroduce the system
+		// prompt, tenant IDs, or arbitrary metadata that the share views exclude.
+		"conversation": newSharedConversationView(conv),
 		"messages":     messages,
 	}
 

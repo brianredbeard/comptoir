@@ -149,3 +149,29 @@ func (s *Store) GetScopeSpend(ctx context.Context, scopeType string, scopeID uui
 	}
 	return spend, nil
 }
+
+// CheckWorkspaceBudget evaluates the active workspace budget for a request.
+// It is used by the native chat path, which does not go through the gateway
+// BudgetAuthzStage. Returns exceeded, a warning at 80%, and an error; callers
+// must fail closed on error.
+func (s *Store) CheckWorkspaceBudget(ctx context.Context, workspaceID uuid.UUID) (bool, string, error) {
+	budget, err := s.GetBudget(ctx, "workspace", workspaceID)
+	if err != nil {
+		return false, "", err
+	}
+	if budget == nil || !budget.Enabled || budget.LimitUSD <= 0 {
+		return false, "", nil
+	}
+	periodStart, _ := CalculateBudgetPeriodTyped(time.Now(), budget.PeriodType, budget.ResetDay)
+	spend, err := s.GetScopeSpend(ctx, "workspace", workspaceID, periodStart)
+	if err != nil {
+		return false, "", err
+	}
+	if spend >= budget.LimitUSD {
+		return true, "", nil
+	}
+	if spend/budget.LimitUSD >= 0.8 {
+		return false, fmt.Sprintf("Approaching workspace budget limit (%.0f%% used)", (spend/budget.LimitUSD)*100), nil
+	}
+	return false, "", nil
+}

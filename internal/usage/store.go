@@ -253,6 +253,34 @@ func (s *Store) ValidatePricing(ctx context.Context, fullModelID string) error {
 		modelID = parts[1]
 	}
 
+	// A disabled model must not be invocable through the native chat path. The
+	// gateway router filters on enabled deployments; this is the equivalent
+	// allowlist check for the direct-provider path.
+	var enabled bool
+	if providerName != "" {
+		err := s.pool.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM provider_models pm
+				JOIN model_providers mp ON pm.provider_id = mp.id
+				WHERE mp.name = $1 AND pm.model_id = $2 AND pm.is_enabled = true AND mp.is_enabled = true
+			)
+		`, providerName, modelID).Scan(&enabled)
+		if err != nil || !enabled {
+			return ErrPricingNotConfigured
+		}
+	} else {
+		err := s.pool.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM provider_models pm
+				JOIN model_providers mp ON pm.provider_id = mp.id
+				WHERE pm.model_id = $1 AND pm.is_enabled = true AND mp.is_enabled = true
+			)
+		`, modelID).Scan(&enabled)
+		if err != nil || !enabled {
+			return ErrPricingNotConfigured
+		}
+	}
+
 	inputRate, outputRate, _, err := s.LookupCostRates(ctx, providerName, modelID)
 	if err != nil {
 		return ErrPricingNotConfigured

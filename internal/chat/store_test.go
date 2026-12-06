@@ -41,7 +41,7 @@ func TestStore_Create(t *testing.T) {
 		updated := created.Add(time.Second)
 
 		mock.ExpectQuery("INSERT INTO conversations").
-			WithArgs(conv.OwnerID, "My chat", "openai/gpt-4", "be helpful", conv.Metadata).
+			WithArgs(conv.WorkspaceID, conv.OwnerID, "My chat", "openai/gpt-4", "be helpful", conv.Metadata).
 			WillReturnRows(pgxmock.NewRows([]string{"id", "created_at", "updated_at"}).
 				AddRow(newID, created, updated))
 
@@ -61,7 +61,7 @@ func TestStore_Create(t *testing.T) {
 		conv := &models.Conversation{OwnerID: uuid.New(), Title: "x"}
 
 		mock.ExpectQuery("INSERT INTO conversations").
-			WithArgs(pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
+			WithArgs(pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg(), pgxmock.AnyArg()).
 			WillReturnError(errors.New("insert failed"))
 
 		require.Error(t, store.Create(context.Background(), conv))
@@ -381,7 +381,7 @@ func TestStore_Fork(t *testing.T) {
 		// 2. Create(newConv) — title gets " (fork)" suffix, owner is newOwner
 		newConvID := uuid.New()
 		mock.ExpectQuery("INSERT INTO conversations").
-			WithArgs(newOwner, "Original (fork)", "model-x", "sys", pgxmock.AnyArg()).
+			WithArgs(pgxmock.AnyArg(), newOwner, "Original (fork)", "model-x", "sys", pgxmock.AnyArg()).
 			WillReturnRows(pgxmock.NewRows([]string{"id", "created_at", "updated_at"}).
 				AddRow(newConvID, time.Now(), time.Now()))
 
@@ -419,7 +419,7 @@ func TestStore_Fork(t *testing.T) {
 
 		newConvID := uuid.New()
 		mock.ExpectQuery("INSERT INTO conversations").
-			WithArgs(newOwner, "Src (fork)", "m", "", pgxmock.AnyArg()).
+			WithArgs(pgxmock.AnyArg(), newOwner, "Src (fork)", "m", "", pgxmock.AnyArg()).
 			WillReturnRows(pgxmock.NewRows([]string{"id", "created_at", "updated_at"}).
 				AddRow(newConvID, time.Now(), time.Now()))
 
@@ -473,7 +473,7 @@ func TestStore_Fork(t *testing.T) {
 
 		newConvID := uuid.New()
 		mock.ExpectQuery("INSERT INTO conversations").
-			WithArgs(newOwner, "Src (fork)", "m", "", pgxmock.AnyArg()).
+			WithArgs(pgxmock.AnyArg(), newOwner, "Src (fork)", "m", "", pgxmock.AnyArg()).
 			WillReturnRows(pgxmock.NewRows([]string{"id", "created_at", "updated_at"}).
 				AddRow(newConvID, time.Now(), time.Now()))
 

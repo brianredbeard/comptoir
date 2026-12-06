@@ -435,3 +435,46 @@ func TestHandler_HandleAuthenticatedView_RejectsNonShareableVisibility(t *testin
 	assert.Equal(t, http.StatusNotFound, rr.Code)
 	assert.NotContains(t, rr.Body.String(), "confidential", "must not leak content for non-shareable links")
 }
+
+func TestHandler_PublicView_MinimizesAndScopesMessages(t *testing.T) {
+	shareStore := &mockShareStore{}
+	convStore := &mockConversationStore{conversations: make(map[uuid.UUID]*models.Conversation)}
+	msgStore := &mockMessageStore{messages: make(map[uuid.UUID][]*models.Message)}
+	handler := NewHandler(shareStore, &mockChecker{}).WithStores(convStore, msgStore)
+
+	convID, msgID, wsID, ownerID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	token := "scoped-token"
+	convStore.conversations[convID] = &models.Conversation{
+		ID: convID, Title: "Shared", ModelID: "gpt-4",
+		SystemPrompt: "internal secret prompt", WorkspaceID: &wsID, OwnerID: ownerID,
+		Metadata: []byte(`{"internal":"metadata"}`),
+	}
+	msgStore.messages[convID] = []*models.Message{
+		{ID: msgID, ConversationID: convID, Role: "user", Content: "first"},
+		{ID: uuid.New(), ConversationID: convID, Role: "assistant", Content: "second"},
+	}
+	require.NoError(t, shareStore.Create(context.Background(), &models.SharedLink{
+		ID: uuid.New(), ConversationID: convID, MessageID: &msgID, Token: token,
+		Visibility: "public", CreatedBy: ownerID, CreatedAt: time.Now(),
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "/public/conversations/"+token, nil)
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("token", token)
+	req = req.WithContext(context.WithValue(context.Background(), chi.RouteCtxKey, rctx))
+	rr := httptest.NewRecorder()
+	handler.HandlePublicView(rr, req)
+
+	require.Equal(t, http.StatusOK, rr.Code)
+	body := rr.Body.Bytes()
+	assert.NotContains(t, string(body), "system_prompt")
+	assert.NotContains(t, string(body), wsID.String())
+	assert.NotContains(t, string(body), "internal secret prompt")
+	assert.NotContains(t, string(body), "internal")
+	var resp struct {
+		Messages []*models.Message `json:"messages"`
+	}
+	require.NoError(t, json.Unmarshal(body, &resp))
+	require.Len(t, resp.Messages, 1)
+	assert.Equal(t, msgID, resp.Messages[0].ID)
+}

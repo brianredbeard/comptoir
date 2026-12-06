@@ -90,10 +90,10 @@ func (s *Store) Fork(ctx context.Context, sourceID uuid.UUID, newOwnerID uuid.UU
 // Create inserts a new conversation
 func (s *Store) Create(ctx context.Context, conv *models.Conversation) error {
 	return s.pool.QueryRow(ctx, `
-		INSERT INTO conversations (owner_id, title, model_id, system_prompt, metadata)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO conversations (workspace_id, owner_id, title, model_id, system_prompt, metadata)
+		VALUES ($1, $2, $3, $4, $5, $6)
 		RETURNING id, created_at, updated_at
-	`, conv.OwnerID, conv.Title, conv.ModelID, conv.SystemPrompt, conv.Metadata,
+	`, conv.WorkspaceID, conv.OwnerID, conv.Title, conv.ModelID, conv.SystemPrompt, conv.Metadata,
 	).Scan(&conv.ID, &conv.CreatedAt, &conv.UpdatedAt)
 }
 

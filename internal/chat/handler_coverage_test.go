@@ -155,7 +155,8 @@ func TestHandleMoveToWorkspace(t *testing.T) {
 	})
 
 	t.Run("moves conversation", func(t *testing.T) {
-		h := NewHandler(&mockConvStore{}, nil, &mockCheckerChat{allowed: true}, nil)
+		store := &mockConvStore{convs: map[uuid.UUID]*models.Conversation{id: {ID: id}}}
+		h := NewHandler(store, nil, &mockCheckerChat{allowed: true}, nil)
 		body, _ := json.Marshal(MoveToWorkspaceRequest{WorkspaceID: wsID.String()})
 		req := withChiParams(httptest.NewRequest("POST", "/conversations/"+id.String()+"/workspace", bytes.NewReader(body)), map[string]string{"id": id.String()})
 		w := httptest.NewRecorder()

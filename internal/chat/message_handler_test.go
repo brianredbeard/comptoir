@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/redhat/chatplatform/pkg/models"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 type mockMsgStore struct {
@@ -244,7 +245,8 @@ func TestCheckUserBudget_WithOverride(t *testing.T) {
 			overrideUSD:  &overrideBudget,
 		}
 
-		exceeded, warning := checkUserBudget(context.Background(), usageStore, uuid.New())
+		exceeded, warning, err := checkUserBudget(context.Background(), usageStore, uuid.New())
+		require.NoError(t, err)
 
 		// Should NOT be exceeded because override ($100) > spend ($50)
 		// Would be exceeded if base budget ($10) was used
@@ -263,7 +265,8 @@ func TestCheckUserBudget_WithOverride(t *testing.T) {
 			overrideUSD:  nil,
 		}
 
-		exceeded, warning := checkUserBudget(context.Background(), usageStore, uuid.New())
+		exceeded, warning, err := checkUserBudget(context.Background(), usageStore, uuid.New())
+		require.NoError(t, err)
 
 		assert.False(t, exceeded)
 		assert.Contains(t, warning, "Approaching monthly budget limit")

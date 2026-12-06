@@ -73,3 +73,20 @@ func TestExportPDF(t *testing.T) {
 	assert.True(t, strings.HasPrefix(string(output), "%PDF-"))
 	assert.Greater(t, len(output), 100) // Basic sanity check
 }
+
+func TestExportJSON_MinimizesConversation(t *testing.T) {
+	wsID, ownerID := uuid.New(), uuid.New()
+	conv := &models.Conversation{
+		ID: uuid.New(), Title: "Export", ModelID: "gpt-4",
+		SystemPrompt: "SECRET-SYSTEM-PROMPT",
+		WorkspaceID:  &wsID,
+		OwnerID:      ownerID,
+		Metadata:     []byte(`{"internal":"metadata"}`),
+	}
+	out, err := ExportJSON(conv, nil)
+	require.NoError(t, err)
+	assert.NotContains(t, out, "SECRET-SYSTEM-PROMPT")
+	assert.NotContains(t, out, "system_prompt")
+	assert.NotContains(t, out, wsID.String())
+	assert.NotContains(t, out, "owner_id")
+}

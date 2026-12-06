@@ -6,11 +6,10 @@ import (
 	"strings"
 
 	"github.com/mozilla-ai/any-llm-go/providers"
-	providerPkg "github.com/redhat/chatplatform/internal/platform/provider"
 )
 
 // BuildRAGContext retrieves relevant document chunks and formats them as context messages
-func BuildRAGContext(ctx context.Context, ragClient *providerPkg.RAGClient, query string, workspaceID string, focusedDocIDs []string) ([]providers.Message, error) {
+func BuildRAGContext(ctx context.Context, ragClient RAGRetriever, query string, workspaceID string, focusedDocIDs []string) ([]providers.Message, error) {
 	if ragClient == nil || workspaceID == "" {
 		return nil, nil
 	}

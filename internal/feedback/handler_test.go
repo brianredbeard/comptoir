@@ -46,6 +46,15 @@ func (m *mockChecker) ReadRelationships(context.Context, rebac.ReadRelationships
 func allowChecker() *mockChecker { return &mockChecker{allow: true} }
 func denyChecker() *mockChecker  { return &mockChecker{allow: false} }
 
+type mockMessageStore struct{ belongs bool }
+
+func (m *mockMessageStore) BelongsToConversation(context.Context, uuid.UUID, uuid.UUID) (bool, error) {
+	if m.belongs == false {
+		return false, nil
+	}
+	return true, nil
+}
+
 type mockVoteStore struct {
 	votes map[string]*models.MessageVote // key: messageID-userID
 }
@@ -81,7 +90,7 @@ func authContext() context.Context {
 
 func TestHandler_CastVote(t *testing.T) {
 	store := &mockVoteStore{}
-	handler := NewHandler(store).WithChecker(allowChecker())
+	handler := NewHandler(store).WithChecker(allowChecker()).WithMessageStore(&mockMessageStore{belongs: true})
 
 	conversationID := uuid.New()
 	messageID := uuid.New()
@@ -107,7 +116,7 @@ func TestHandler_CastVote(t *testing.T) {
 
 func TestHandler_GetVote(t *testing.T) {
 	store := &mockVoteStore{}
-	handler := NewHandler(store).WithChecker(allowChecker())
+	handler := NewHandler(store).WithChecker(allowChecker()).WithMessageStore(&mockMessageStore{belongs: true})
 
 	conversationID := uuid.New()
 	messageID := uuid.New()
@@ -143,7 +152,7 @@ func TestHandler_GetVote(t *testing.T) {
 
 func TestHandler_RemoveVote(t *testing.T) {
 	store := &mockVoteStore{}
-	handler := NewHandler(store).WithChecker(allowChecker())
+	handler := NewHandler(store).WithChecker(allowChecker()).WithMessageStore(&mockMessageStore{belongs: true})
 
 	conversationID := uuid.New()
 	messageID := uuid.New()
@@ -199,7 +208,7 @@ func (m *mockFlagStore) Resolve(ctx context.Context, id uuid.UUID, status string
 
 func TestHandler_FlagMessage(t *testing.T) {
 	flagStore := &mockFlagStore{}
-	handler := NewHandler(nil).WithFlagStore(flagStore).WithChecker(allowChecker())
+	handler := NewHandler(nil).WithFlagStore(flagStore).WithChecker(allowChecker()).WithMessageStore(&mockMessageStore{belongs: true})
 
 	conversationID := uuid.New()
 	messageID := uuid.New()
@@ -325,4 +334,23 @@ func TestHandler_FlagMessage_ForbiddenWithoutConversationView(t *testing.T) {
 	rr := httptest.NewRecorder()
 	handler.HandleFlagMessage(rr, voteFlagReq(http.MethodPost, body))
 	assert.Equal(t, http.StatusForbidden, rr.Code)
+}
+
+func TestHandler_CastVote_RejectsMessageFromOtherConversation(t *testing.T) {
+	store := &mockVoteStore{}
+	h := NewHandler(store).WithChecker(allowChecker()).WithMessageStore(&mockMessageStore{belongs: false})
+
+	convID, msgID := uuid.New(), uuid.New()
+	body, _ := json.Marshal(CastVoteRequest{Vote: "up"})
+	req := httptest.NewRequest(http.MethodPost, "/conversations/"+convID.String()+"/messages/"+msgID.String()+"/vote", bytes.NewReader(body))
+	req = req.WithContext(authContext())
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", convID.String())
+	rctx.URLParams.Add("messageId", msgID.String())
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	rr := httptest.NewRecorder()
+	h.HandleCastVote(rr, req)
+	assert.Equal(t, http.StatusNotFound, rr.Code)
+	assert.Empty(t, store.votes)
 }

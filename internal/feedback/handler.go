@@ -30,10 +30,18 @@ type FlagStoreInterface interface {
 }
 
 // Handler handles feedback endpoints
+// MessageStoreInterface verifies that a message belongs to the conversation in
+// the URL. Votes/flags are sub-resources: conversation view alone must not allow
+// writing to an arbitrary message UUID.
+type MessageStoreInterface interface {
+	BelongsToConversation(ctx context.Context, messageID, conversationID uuid.UUID) (bool, error)
+}
+
 type Handler struct {
 	voteStore VoteStoreInterface
 	flagStore FlagStoreInterface
 	checker   rebac.Checker
+	messages  MessageStoreInterface
 }
 
 // NewHandler creates a new feedback handler
@@ -52,6 +60,21 @@ func (h *Handler) WithFlagStore(flagStore FlagStoreInterface) *Handler {
 func (h *Handler) WithChecker(checker rebac.Checker) *Handler {
 	h.checker = checker
 	return h
+}
+
+// WithMessageStore enables the message→conversation binding check.
+func (h *Handler) WithMessageStore(store MessageStoreInterface) *Handler {
+	h.messages = store
+	return h
+}
+
+// messageInConversation fails closed on lookup errors and on a nil store.
+func (h *Handler) messageInConversation(ctx context.Context, convID, msgID uuid.UUID) bool {
+	if h.messages == nil {
+		return false
+	}
+	ok, err := h.messages.BelongsToConversation(ctx, msgID, convID)
+	return err == nil && ok
 }
 
 // canViewConversation reports whether the caller holds "view" on the conversation
@@ -113,6 +136,11 @@ func (h *Handler) HandleCastVote(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusBadRequest, "INVALID_ID", "invalid message ID")
 		return
 	}
+	convID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil || !h.messageInConversation(r.Context(), convID, messageID) {
+		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "message not found")
+		return
+	}
 
 	var req CastVoteRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -163,6 +191,11 @@ func (h *Handler) HandleGetVote(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusBadRequest, "INVALID_ID", "invalid message ID")
 		return
 	}
+	convID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil || !h.messageInConversation(r.Context(), convID, messageID) {
+		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "message not found")
+		return
+	}
 
 	vote, err := h.voteStore.GetByMessageAndUser(r.Context(), messageID, user.ID)
 	if err != nil {
@@ -190,6 +223,11 @@ func (h *Handler) HandleRemoveVote(w http.ResponseWriter, r *http.Request) {
 	messageID, err := uuid.Parse(chi.URLParam(r, "messageId"))
 	if err != nil {
 		api.WriteError(w, http.StatusBadRequest, "INVALID_ID", "invalid message ID")
+		return
+	}
+	convID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil || !h.messageInConversation(r.Context(), convID, messageID) {
+		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "message not found")
 		return
 	}
 
@@ -220,6 +258,11 @@ func (h *Handler) HandleFlagMessage(w http.ResponseWriter, r *http.Request) {
 	messageID, err := uuid.Parse(chi.URLParam(r, "messageId"))
 	if err != nil {
 		api.WriteError(w, http.StatusBadRequest, "INVALID_ID", "invalid message ID")
+		return
+	}
+	convID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil || !h.messageInConversation(r.Context(), convID, messageID) {
+		api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "message not found")
 		return
 	}
 

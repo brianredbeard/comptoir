@@ -87,6 +87,27 @@ func (h *Handler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 		workspaceID = &parsed
 	}
 
+	// A conversation may only be created inside a workspace the caller can see.
+	// Without this check a caller could file a conversation into an arbitrary
+	// tenant and then use the conversation-scoped RAG path against its documents.
+	if workspaceID != nil {
+		if h.checker == nil {
+			api.WriteError(w, http.StatusServiceUnavailable, "AUTHZ_UNAVAILABLE", "authorization unavailable")
+			return
+		}
+		allowed, err := h.checker.Check(r.Context(), rebac.CheckRequest{
+			ResourceType: "workspace",
+			ResourceID:   workspaceID.String(),
+			Permission:   "view",
+			SubjectType:  "user",
+			SubjectID:    user.ID.String(),
+		})
+		if err != nil || !allowed {
+			api.WriteError(w, http.StatusNotFound, "NOT_FOUND", "workspace not found")
+			return
+		}
+	}
+
 	conv := &models.Conversation{
 		OwnerID:      user.ID,
 		WorkspaceID:  workspaceID,
@@ -105,8 +126,8 @@ func (h *Handler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 
 	audit.LogEvent(r.Context(), user.ID.String(), "user", "conversation.create", "conversation", conv.ID.String())
 
-	// Write owner relationship to authz provider
-	if err := h.checker.WriteRelationships(r.Context(), []rebac.RelationshipUpdate{
+	// Write owner and, when scoped, workspace relationships to the authz provider.
+	updates := []rebac.RelationshipUpdate{
 		{
 			Operation:    rebac.RelationshipCreate,
 			ResourceType: "conversation",
@@ -115,7 +136,18 @@ func (h *Handler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 			SubjectType:  "user",
 			SubjectID:    user.ID.String(),
 		},
-	}); err != nil {
+	}
+	if workspaceID != nil {
+		updates = append(updates, rebac.RelationshipUpdate{
+			Operation:    rebac.RelationshipCreate,
+			ResourceType: "conversation",
+			ResourceID:   conv.ID.String(),
+			Relation:     "workspace",
+			SubjectType:  "workspace",
+			SubjectID:    workspaceID.String(),
+		})
+	}
+	if err := h.checker.WriteRelationships(r.Context(), updates); err != nil {
 		// Authz write failed — delete the DB record to prevent orphan
 		slog.Error("authz write failed, rolling back DB insert", "error", err)
 		h.store.DeleteByID(r.Context(), conv.ID)
@@ -372,17 +404,44 @@ func (h *Handler) HandleForkConversation(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	// Write owner relationship for the new conversation
-	if err := h.checker.WriteRelationships(r.Context(), []rebac.RelationshipUpdate{
-		{
+	// Write owner (and inherited workspace) relationships for the new conversation.
+	updates := []rebac.RelationshipUpdate{{
+		Operation:    rebac.RelationshipCreate,
+		ResourceType: "conversation",
+		ResourceID:   forkedConv.ID.String(),
+		Relation:     "owner",
+		SubjectType:  "user",
+		SubjectID:    user.ID.String(),
+	}}
+	// Inherit the workspace only if the caller can see it. A conversation-only
+	// viewer must not be able to inject their fork into a workspace they do not
+	// belong to (or gain workspace-member visibility of their own fork).
+	if forkedConv.WorkspaceID != nil {
+		allowed, checkErr := h.checker.Check(r.Context(), rebac.CheckRequest{
+			ResourceType: "workspace",
+			ResourceID:   forkedConv.WorkspaceID.String(),
+			Permission:   "view",
+			SubjectType:  "user",
+			SubjectID:    user.ID.String(),
+		})
+		if checkErr != nil || !allowed {
+			if err := h.store.SetWorkspace(r.Context(), forkedConv.ID, nil); err != nil {
+				slog.Error("fork: clear unauthorized workspace failed", "error", err)
+			}
+			forkedConv.WorkspaceID = nil
+		}
+	}
+	if forkedConv.WorkspaceID != nil {
+		updates = append(updates, rebac.RelationshipUpdate{
 			Operation:    rebac.RelationshipCreate,
 			ResourceType: "conversation",
 			ResourceID:   forkedConv.ID.String(),
-			Relation:     "owner",
-			SubjectType:  "user",
-			SubjectID:    user.ID.String(),
-		},
-	}); err != nil {
+			Relation:     "workspace",
+			SubjectType:  "workspace",
+			SubjectID:    forkedConv.WorkspaceID.String(),
+		})
+	}
+	if err := h.checker.WriteRelationships(r.Context(), updates); err != nil {
 		slog.Error("authz write failed for forked conversation", "error", err)
 		h.store.DeleteByID(r.Context(), forkedConv.ID)
 		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to set permissions")

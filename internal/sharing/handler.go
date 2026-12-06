@@ -56,6 +56,42 @@ func (h *Handler) WithStores(convStore ConversationStore, msgStore MessageStore)
 	return h
 }
 
+// sharedConversationView is the API-safe projection of a conversation for share
+// links. It deliberately omits system_prompt, metadata, owner_id, and
+// workspace_id: those are not needed to render a shared conversation and expose
+// internal prompts and tenant identifiers to link holders.
+type sharedConversationView struct {
+	ID        uuid.UUID `json:"id"`
+	Title     string    `json:"title"`
+	ModelID   string    `json:"model_id"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func newSharedConversationView(conv *models.Conversation) sharedConversationView {
+	return sharedConversationView{
+		ID:        conv.ID,
+		Title:     conv.Title,
+		ModelID:   conv.ModelID,
+		CreatedAt: conv.CreatedAt,
+		UpdatedAt: conv.UpdatedAt,
+	}
+}
+
+// filterSharedMessages applies a message-scoped share. A link created for one
+// message must not expose the rest of the conversation.
+func filterSharedMessages(messages []*models.Message, messageID *uuid.UUID) []*models.Message {
+	if messageID == nil {
+		return messages
+	}
+	for _, msg := range messages {
+		if msg.ID == *messageID && msg.DeletedAt == nil {
+			return []*models.Message{msg}
+		}
+	}
+	return nil
+}
+
 // CreateShareRequest is the request body for creating a share link
 type CreateShareRequest struct {
 	MessageID  *string `json:"message_id,omitempty"`
@@ -295,8 +331,9 @@ func (h *Handler) HandlePublicView(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	activeMessages = filterSharedMessages(activeMessages, link.MessageID)
 	api.WriteJSON(w, http.StatusOK, map[string]interface{}{
-		"conversation": conv,
+		"conversation": newSharedConversationView(conv),
 		"messages":     activeMessages,
 	})
 }
@@ -349,8 +386,9 @@ func (h *Handler) HandleAuthenticatedView(w http.ResponseWriter, r *http.Request
 		}
 	}
 
+	activeMessages = filterSharedMessages(activeMessages, link.MessageID)
 	api.WriteJSON(w, http.StatusOK, map[string]interface{}{
-		"conversation": conv,
+		"conversation": newSharedConversationView(conv),
 		"messages":     activeMessages,
 	})
 }
