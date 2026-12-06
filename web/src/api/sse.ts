@@ -25,6 +25,63 @@ export type SSEEventHandler = {
   onWarning?: (event: SSEWarningEvent) => void;
 };
 
+async function readSSE(reader: ReadableStreamDefaultReader<Uint8Array>, handlers: SSEEventHandler): Promise<void> {
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let eventType = '';
+  let data: string[] = [];
+  let finished = false;
+
+  const dispatch = () => {
+    if (data.length === 0) {
+      eventType = '';
+      return;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(data.join('\n'));
+    } catch {
+      eventType = '';
+      data = [];
+      return;
+    }
+    switch (eventType) {
+      case 'token': handlers.onToken(parsed as SSETokenEvent); break;
+      case 'done': handlers.onDone(parsed as SSEDoneEvent); finished = true; break;
+      case 'error': handlers.onError(parsed as SSEErrorEvent); finished = true; break;
+      case 'warning': handlers.onWarning?.(parsed as SSEWarningEvent); break;
+    }
+    eventType = '';
+    data = [];
+  };
+
+  const consumeLines = () => {
+    const lines = buffer.split('\n');
+    buffer = lines.pop() ?? '';
+    for (const rawLine of lines) {
+      const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+      if (line === '') dispatch();
+      else if (line.startsWith('event:')) eventType = line.slice(6).trimStart();
+      else if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    consumeLines();
+  }
+  buffer += decoder.decode();
+  consumeLines();
+  if (buffer) {
+    buffer += '\n';
+    consumeLines();
+  }
+  dispatch();
+  if (!finished) handlers.onError({ code: 'STREAM_ERROR', message: 'Stream ended before completion' });
+}
+
 /**
  * Regenerate the last AI message via POST and read the SSE stream.
  * Optionally switch to a different model.
@@ -63,46 +120,7 @@ export async function regenerateMessage(
     return;
   }
 
-  const decoder = new TextDecoder();
-  let buffer = '';
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split('\n');
-    buffer = lines.pop() || '';
-
-    let eventType = '';
-    for (const line of lines) {
-      if (line.startsWith('event: ')) {
-        eventType = line.slice(7).trim();
-      } else if (line.startsWith('data: ')) {
-        const data = line.slice(6);
-        try {
-          const parsed = JSON.parse(data);
-          switch (eventType) {
-            case 'token':
-              handlers.onToken(parsed);
-              break;
-            case 'done':
-              handlers.onDone(parsed);
-              break;
-            case 'error':
-              handlers.onError(parsed);
-              break;
-            case 'warning':
-              handlers.onWarning?.(parsed);
-              break;
-          }
-        } catch {
-          // Skip unparseable data
-        }
-        eventType = '';
-      }
-    }
-  }
+  await readSSE(reader, handlers);
 }
 
 /**
@@ -144,44 +162,5 @@ export async function streamMessage(
     return;
   }
 
-  const decoder = new TextDecoder();
-  let buffer = '';
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split('\n');
-    buffer = lines.pop() || '';
-
-    let eventType = '';
-    for (const line of lines) {
-      if (line.startsWith('event: ')) {
-        eventType = line.slice(7).trim();
-      } else if (line.startsWith('data: ')) {
-        const data = line.slice(6);
-        try {
-          const parsed = JSON.parse(data);
-          switch (eventType) {
-            case 'token':
-              handlers.onToken(parsed);
-              break;
-            case 'done':
-              handlers.onDone(parsed);
-              break;
-            case 'error':
-              handlers.onError(parsed);
-              break;
-            case 'warning':
-              handlers.onWarning?.(parsed);
-              break;
-          }
-        } catch {
-          // Skip unparseable data
-        }
-        eventType = '';
-      }
-    }
-  }
+  await readSSE(reader, handlers);
 }

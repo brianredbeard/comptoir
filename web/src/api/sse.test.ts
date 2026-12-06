@@ -2,6 +2,39 @@ import { describe, it, expect, vi } from 'vitest';
 import { streamMessage, regenerateMessage } from './sse';
 
 describe('SSE API', () => {
+  it.each([
+    ['send', (handlers: Parameters<typeof streamMessage>[3]) => streamMessage('conv-1', 'hello', undefined, handlers)],
+    ['regenerate', (handlers: Parameters<typeof regenerateMessage>[2]) => regenerateMessage('conv-1', undefined, handlers)],
+  ])('keeps %s events intact across arbitrary read boundaries', async (_name, invoke) => {
+    const chunks = [
+      'eve', 'nt: token\n', 'data: {"content":"hel', 'lo"}\n\n',
+      'event: done\n', 'data: {"model":"gpt-4","prompt_tokens":1,"completion_tokens":1,"total_tokens":2}\n\n',
+    ];
+    global.fetch = vi.fn(async () => ({
+      ok: true,
+      body: new ReadableStream({ start(controller) {
+        chunks.forEach(chunk => controller.enqueue(new TextEncoder().encode(chunk)));
+        controller.close();
+      } }),
+    } as Response));
+    const onToken = vi.fn();
+    const onDone = vi.fn();
+    const onError = vi.fn();
+    await invoke({ onToken, onDone, onError });
+    expect(onToken).toHaveBeenCalledWith({ content: 'hello' });
+    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('reports a stream that closes before completion', async () => {
+    global.fetch = vi.fn(async () => ({
+      ok: true,
+      body: new ReadableStream({ start(controller) { controller.close(); } }),
+    } as Response));
+    const onError = vi.fn();
+    await streamMessage('conv-1', 'hello', undefined, { onToken: vi.fn(), onDone: vi.fn(), onError });
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({ code: 'STREAM_ERROR' }));
+  });
   it('parses token events from SSE stream', async () => {
     const mockStream = new ReadableStream({
       start(controller) {
