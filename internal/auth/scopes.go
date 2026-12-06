@@ -11,6 +11,25 @@ type scopeContextKey string
 
 const patScopesKey scopeContextKey = "pat_scopes"
 
+// KnownScopes is the canonical scope vocabulary accepted when minting a PAT.
+// Handlers enforce these through RequirePermission(RequiredScope) and the route
+// dispatcher enforces them through Policy.Scopes.
+var KnownScopes = map[string]bool{
+	"chat:read":       true,
+	"chat:write":      true,
+	"workspace:read":  true,
+	"workspace:write": true,
+	"documents:read":  true,
+	"documents:write": true,
+	"agents:read":     true,
+	"agents:write":    true,
+	"tokens:read":     true,
+	"tokens:write":    true,
+	"profile:write":   true,
+	"admin:read":      true,
+	"admin:write":     true,
+}
+
 // WithScopes stores PAT scopes in the context
 func WithScopes(ctx context.Context, scopes []string) context.Context {
 	return context.WithValue(ctx, patScopesKey, scopes)
@@ -20,6 +39,15 @@ func WithScopes(ctx context.Context, scopes []string) context.Context {
 func ScopesFromContext(ctx context.Context) []string {
 	scopes, _ := ctx.Value(patScopesKey).([]string)
 	return scopes
+}
+
+func scopePresent(scopes []string, want string) bool {
+	for _, s := range scopes {
+		if s == want {
+			return true
+		}
+	}
+	return false
 }
 
 // RequireScope checks if the request carries the required scope.

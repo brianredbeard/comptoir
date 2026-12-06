@@ -222,6 +222,15 @@ func (h *Handler) HandleSuspendUser(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to suspend user")
 		return
 	}
+	if revoker, ok := any(h.users).(interface {
+		RevokeCredentials(context.Context, uuid.UUID) error
+	}); ok {
+		if err := revoker.RevokeCredentials(r.Context(), id); err != nil {
+			slog.Error("suspend user: credential revocation failed", "error", err, "user_id", id)
+			api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "user suspended but credential revocation failed")
+			return
+		}
+	}
 	user := auth.UserFromContext(r.Context())
 	if user != nil {
 		appAudit.LogEvent(r.Context(), user.ID.String(), "user", "admin.user.suspend", "user", id.String())
@@ -239,6 +248,15 @@ func (h *Handler) HandleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	if err := h.users.DeleteUser(r.Context(), id); err != nil {
 		api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to delete user")
 		return
+	}
+	if revoker, ok := any(h.users).(interface {
+		RevokeCredentials(context.Context, uuid.UUID) error
+	}); ok {
+		if err := revoker.RevokeCredentials(r.Context(), id); err != nil {
+			slog.Error("delete user: credential revocation failed", "error", err, "user_id", id)
+			api.WriteError(w, http.StatusInternalServerError, "INTERNAL", "user deleted but credential revocation failed")
+			return
+		}
 	}
 	user := auth.UserFromContext(r.Context())
 	if user != nil {

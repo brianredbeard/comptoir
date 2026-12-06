@@ -87,7 +87,7 @@ func TestPATHandler_HandleCreate(t *testing.T) {
 				ID:     uuid.New(),
 				UserID: uuid.New(),
 				Name:   "Test Token",
-				Scopes: []string{"read"},
+				Scopes: []string{"chat:read"},
 			},
 			Token: "cpat_test",
 		}
@@ -96,7 +96,7 @@ func TestPATHandler_HandleCreate(t *testing.T) {
 
 		body, _ := json.Marshal(map[string]any{
 			"name":   "Test Token",
-			"scopes": []string{"read"},
+			"scopes": []string{"chat:read"},
 		})
 
 		req := httptest.NewRequest("POST", "/auth/tokens", bytes.NewReader(body))
@@ -110,7 +110,7 @@ func TestPATHandler_HandleCreate(t *testing.T) {
 
 	t.Run("missing name returns 400", func(t *testing.T) {
 		h := &PATHandler{store: &mockPATStore{}}
-		body, _ := json.Marshal(map[string]any{"scopes": []string{"read"}})
+		body, _ := json.Marshal(map[string]any{"scopes": []string{"chat:read"}})
 		req := httptest.NewRequest("POST", "/auth/tokens", bytes.NewReader(body))
 		req = req.WithContext(WithUser(context.Background(), &models.User{ID: uuid.New()}))
 		w := httptest.NewRecorder()
@@ -124,7 +124,7 @@ func TestPATHandler_HandleCreate(t *testing.T) {
 		days := 30
 		store := &mockPATStore{createPAT: &PATWithToken{PAT: PAT{Name: "Exp"}, Token: "cpat_x"}}
 		h := &PATHandler{store: store}
-		body, _ := json.Marshal(map[string]any{"name": "Exp", "scopes": []string{"read"}, "expires_in_days": days})
+		body, _ := json.Marshal(map[string]any{"name": "Exp", "scopes": []string{"chat:read"}, "expires_in_days": days})
 		req := httptest.NewRequest("POST", "/auth/tokens", bytes.NewReader(body))
 		req = req.WithContext(WithUser(context.Background(), &models.User{ID: uuid.New()}))
 		w := httptest.NewRecorder()
@@ -137,7 +137,7 @@ func TestPATHandler_HandleCreate(t *testing.T) {
 	t.Run("store error returns 500", func(t *testing.T) {
 		store := &mockPATStore{createErr: errors.New("db down")}
 		h := &PATHandler{store: store}
-		body, _ := json.Marshal(map[string]any{"name": "Test", "scopes": []string{"read"}})
+		body, _ := json.Marshal(map[string]any{"name": "Test", "scopes": []string{"chat:read"}})
 		req := httptest.NewRequest("POST", "/auth/tokens", bytes.NewReader(body))
 		req = req.WithContext(WithUser(context.Background(), &models.User{ID: uuid.New()}))
 		w := httptest.NewRecorder()
@@ -270,4 +270,40 @@ func TestPATHandler_RegisterPATRoutes(t *testing.T) {
 	assert.Contains(t, paths, "POST /auth/tokens")
 	assert.Contains(t, paths, "GET /auth/tokens")
 	assert.Contains(t, paths, "DELETE /auth/tokens/{id}")
+}
+
+func TestPATHandler_ScopeEscalation(t *testing.T) {
+	newReq := func(scopes []string) *http.Request {
+		body, _ := json.Marshal(map[string]any{"name": "child", "scopes": scopes})
+		req := httptest.NewRequest("POST", "/auth/tokens", bytes.NewReader(body))
+		ctx := WithUser(context.Background(), &models.User{ID: uuid.New()})
+		ctx = WithPrincipal(ctx, &PrincipalContext{
+			PrincipalType: PrincipalUser,
+			AuthMethod:    AuthMethodPAT,
+			Scopes:        []string{"chat:read"},
+		})
+		return req.WithContext(ctx)
+	}
+
+	t.Run("cannot mint a scope the PAT does not hold", func(t *testing.T) {
+		h := &PATHandler{store: &mockPATStore{}}
+		w := httptest.NewRecorder()
+		h.HandleCreate(w, newReq([]string{"chat:write"}))
+		assert.Equal(t, http.StatusForbidden, w.Code)
+	})
+
+	t.Run("can mint a scope the PAT holds", func(t *testing.T) {
+		pat := &PATWithToken{PAT: PAT{ID: uuid.New(), Scopes: []string{"chat:read"}}, Token: "cpat_child"}
+		h := &PATHandler{store: &mockPATStore{createPAT: pat}}
+		w := httptest.NewRecorder()
+		h.HandleCreate(w, newReq([]string{"chat:read"}))
+		assert.Equal(t, http.StatusCreated, w.Code)
+	})
+
+	t.Run("rejects unknown scopes", func(t *testing.T) {
+		h := &PATHandler{store: &mockPATStore{}}
+		w := httptest.NewRecorder()
+		h.HandleCreate(w, newReq([]string{"root"}))
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+	})
 }

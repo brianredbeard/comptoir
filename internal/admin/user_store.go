@@ -57,6 +57,20 @@ func (s *UserStore) DeleteUser(ctx context.Context, id uuid.UUID) error {
 	return s.UpdateStatus(ctx, id, "deleted")
 }
 
+// RevokeCredentials removes credentials that are not otherwise invalidated by
+// the users.status check: personal access tokens are deleted and gateway keys
+// owned by the user are disabled. Existing sessions remain but are rejected by
+// the auth middleware while status is non-active.
+func (s *UserStore) RevokeCredentials(ctx context.Context, userID uuid.UUID) error {
+	if _, err := s.pool.Exec(ctx, `DELETE FROM personal_access_tokens WHERE user_id = $1`, userID); err != nil {
+		return fmt.Errorf("revoke personal access tokens: %w", err)
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE gateway_keys SET enabled = false WHERE owner_user_id = $1`, userID); err != nil {
+		return fmt.Errorf("disable gateway keys: %w", err)
+	}
+	return nil
+}
+
 // GetByIDs returns a map of users by their IDs for O(1) lookup
 func (s *UserStore) GetByIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]*models.User, error) {
 	if len(ids) == 0 {

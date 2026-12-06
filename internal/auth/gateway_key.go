@@ -187,7 +187,11 @@ func (s *GatewayKeyStore) ValidateKey(ctx context.Context, plaintext string) (*G
 	s.mu.RLock()
 	if cached, ok := s.cache[hashKey]; ok && time.Now().Before(cached.expiresAt) {
 		s.mu.RUnlock()
-		// Verify not expired at runtime
+		// Re-check mutable revocation state even on a cache hit: disabling a key
+		// must take effect without waiting for a replica's cache to expire.
+		if !cached.key.Enabled {
+			return nil, fmt.Errorf("gateway key disabled")
+		}
 		if cached.key.ExpiresAt != nil && time.Now().After(*cached.key.ExpiresAt) {
 			return nil, fmt.Errorf("gateway key expired")
 		}
@@ -219,7 +223,7 @@ func (s *GatewayKeyStore) ValidateKey(ctx context.Context, plaintext string) (*G
 
 	// Cache valid key (30s TTL)
 	s.mu.Lock()
-	s.cache[hashKey] = &cachedGatewayKey{key: gk, expiresAt: time.Now().Add(30 * time.Second)}
+	s.cache[hashKey] = &cachedGatewayKey{key: gk, expiresAt: time.Now().Add(5 * time.Second)}
 	s.mu.Unlock()
 
 	return gk, nil

@@ -47,8 +47,8 @@ describe('TokensPage', () => {
     await user.click(screen.getByRole('button', { name: /Create Token/i }));
 
     await waitFor(() => {
-      expect(screen.getByText(/Read messages and conversation history/i)).toBeInTheDocument();
-      expect(screen.getByText(/Send messages and create conversations/i)).toBeInTheDocument();
+      expect(screen.getByText(/Read conversations, messages, prompts, and feedback/i)).toBeInTheDocument();
+      expect(screen.getByText(/Send messages and mutate conversation-/i)).toBeInTheDocument();
       expect(screen.getByText(/View system settings, users, and audit logs/i)).toBeInTheDocument();
       expect(screen.getByText(/Modify system settings, manage users and providers/i)).toBeInTheDocument();
     });

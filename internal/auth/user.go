@@ -57,6 +57,12 @@ func (s *UserStore) UpsertFromOIDC(ctx context.Context, sub, email, displayName 
 	return user, nil
 }
 
+// IsActive reports whether a user row may authenticate. Legacy rows/tests may
+// have an empty status; only an explicit suspended/deleted status is rejected.
+func IsActive(user *models.User) bool {
+	return user != nil && (user.Status == "" || user.Status == "active")
+}
+
 // GetByID retrieves a user by UUID
 func (s *UserStore) GetByID(ctx context.Context, id uuid.UUID) (*models.User, error) {
 	user := &models.User{}

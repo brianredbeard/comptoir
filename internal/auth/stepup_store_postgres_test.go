@@ -176,3 +176,35 @@ func TestPostgresStepUp_Begin_ReplacesPriorSessionState(t *testing.T) {
 	}
 	require.NoError(t, mock.ExpectationsWereMet())
 }
+
+func TestPostgresStepUp_CompleteWithRotation_Success(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	require.NoError(t, err)
+	defer mock.Close()
+	store := NewPostgresStepUpStoreWithPool(mock)
+
+	sessionJSON, _ := json.Marshal(&SessionData{UserSub: "sub-1"})
+	authTime := time.Now()
+
+	mock.ExpectBegin()
+	mock.ExpectQuery("DELETE FROM step_up_states WHERE state = \\$1 AND expires_at > now\\(\\)").
+		WithArgs("st-1").
+		WillReturnRows(pgxmock.NewRows([]string{"session_id", "expected_sub", "return_to"}).AddRow("sid", "sub-1", "/admin"))
+	mock.ExpectQuery("SELECT data FROM sessions").
+		WithArgs("sid").
+		WillReturnRows(pgxmock.NewRows([]string{"data"}).AddRow(sessionJSON))
+	mock.ExpectExec("INSERT INTO sessions").
+		WithArgs(pgxmock.AnyArg(), pgxmock.AnyArg(), "sid").
+		WillReturnResult(pgxmock.NewResult("INSERT", 1))
+	mock.ExpectExec("DELETE FROM sessions WHERE id = \\$1").
+		WithArgs("sid").
+		WillReturnResult(pgxmock.NewResult("DELETE", 1))
+	mock.ExpectCommit()
+
+	rt, newID, err := store.CompleteWithRotation(context.Background(), "st-1", "sub-1", authTime, "1")
+	require.NoError(t, err)
+	assert.Equal(t, "/admin", rt)
+	assert.NotEmpty(t, newID)
+	assert.NotEqual(t, "sid", newID)
+	require.NoError(t, mock.ExpectationsWereMet())
+}

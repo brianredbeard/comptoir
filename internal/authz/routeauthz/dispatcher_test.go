@@ -253,8 +253,8 @@ func TestDispatcher_RoutingEdgeCases(t *testing.T) {
 		reg := NewRegistry() // empty: a POST reaching policy eval would 403; the 405 path must skip it
 
 		rr := do(newDispatcher(mux, reg, userPrincipal(), true), "POST", "/x")
-		assert.Equal(t, 405, rr.Code, "wrong method on an existing path → chi 405")
-		assert.False(t, seen, "handler must not run on 405")
+		assert.Equal(t, 404, rr.Code, "unmatched method must fail closed without reaching the mux")
+		assert.False(t, seen, "handler must not run")
 	})
 
 	t.Run("HEAD with its own policy", func(t *testing.T) {
@@ -273,4 +273,29 @@ func TestDispatcher_RoutingEdgeCases(t *testing.T) {
 		assert.Equal(t, 401, rr.Code, "HEAD route must enforce its policy")
 		assert.False(t, seen)
 	})
+}
+
+// A path whose decoded form misses a protected pattern must not fall through to
+// the public SPA catch-all while chi routes it to a protected handler.
+func TestDispatcher_EncodedPathDoesNotBypassPolicy(t *testing.T) {
+	seen := false
+	mux := chi.NewRouter()
+	mux.Get("/api/v1/admin/system/{key}", func(http.ResponseWriter, *http.Request) { seen = true })
+	mux.Handle("/*", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }))
+
+	reg := NewRegistry()
+	reg.Set("GET", "/api/v1/admin/system/{key}", Policy{Authz: PlatformAdmin})
+	reg.Set("GET", "/*", Policy{Authz: Public})
+
+	rr := do(newDispatcher(mux, reg, nil, true), "GET", "/api/v1/admin/system/foo%2fbar")
+	assert.NotEqual(t, 200, rr.Code, "encoded path must not reach a protected handler unauthenticated")
+	assert.False(t, seen)
+}
+
+func TestRegistry_LookupTrailingSlash(t *testing.T) {
+	reg := NewRegistry()
+	reg.Set("GET", "/api/v1/workspaces/{wsId}/blueprints/", Policy{Authz: Permission})
+	if _, ok := reg.Lookup("GET", "/api/v1/workspaces/{wsId}/blueprints"); !ok {
+		t.Fatal("runtime RoutePattern trims the slash; lookup must accept the trimmed form")
+	}
 }

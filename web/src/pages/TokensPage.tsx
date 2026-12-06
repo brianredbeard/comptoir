@@ -8,8 +8,17 @@ import { tokensApi, PAT } from '../api/tokens';
 import { HelpPopover } from '../components/help/HelpPopover';
 
 const SCOPE_DESCRIPTIONS: Record<string, string> = {
-  'chat:read': 'Read messages and conversation history',
-  'chat:write': 'Send messages and create conversations',
+  'chat:read': 'Read conversations, messages, prompts, and feedback',
+  'chat:write': 'Send messages and mutate conversation-scoped resources',
+  'workspace:read': 'View workspaces and integrations',
+  'workspace:write': 'Manage workspaces and integrations',
+  'documents:read': 'Read workspace documents',
+  'documents:write': 'Upload and delete workspace documents',
+  'agents:read': 'View agents, blueprints, runs, and schedules',
+  'agents:write': 'Create and operate agents, blueprints, runs, and schedules',
+  'tokens:read': 'List your personal access tokens',
+  'tokens:write': 'Create and revoke personal access tokens',
+  'profile:write': 'Update your own profile preferences',
   'admin:read': 'View system settings, users, and audit logs',
   'admin:write': 'Modify system settings, manage users and providers',
 };
@@ -25,7 +34,7 @@ export function TokensPage(): React.JSX.Element {
   const loadTokens = (): void => { tokensApi.list().then(setTokens).catch(console.error); };
   useEffect(() => { loadTokens(); }, []);
 
-  const availableScopes = ['chat:read', 'chat:write', 'admin:read', 'admin:write'];
+  const availableScopes = Object.keys(SCOPE_DESCRIPTIONS);
 
   const handleCreate = async (): Promise<void> => {
     const result = await tokensApi.create({ name: newName, scopes: selectedScopes });

@@ -26,7 +26,21 @@ func Middleware(sessions SessionStoreInterface, users UserStoreInterface, authPr
 					user := userFromSession(session)
 					// Enrich from DB if UserStore available (STANDARD/SCALED)
 					if users != nil {
-						if dbUser, err := users.GetBySub(r.Context(), session.UserSub); err == nil {
+						dbUser, err := users.GetBySub(r.Context(), session.UserSub)
+						if err != nil {
+							// Do not fall back to session-derived identity when the
+							// authoritative user row cannot be read: account status
+							// cannot be verified, so fail closed.
+							slog.Error("session user lookup failed", "error", err)
+							api.WriteError(w, http.StatusServiceUnavailable, "AUTH_UNAVAILABLE", "authentication temporarily unavailable")
+							return
+						}
+						if dbUser != nil {
+							if !IsActive(dbUser) {
+								ClearSessionCookie(w, r)
+								api.WriteError(w, http.StatusUnauthorized, "ACCOUNT_DISABLED", "account is not active")
+								return
+							}
 							user = dbUser
 							user.Groups = session.Groups
 						}
@@ -74,6 +88,10 @@ func Middleware(sessions SessionStoreInterface, users UserStoreInterface, authPr
 					user, err := users.GetByID(r.Context(), userID)
 					if err != nil {
 						api.WriteError(w, http.StatusUnauthorized, "USER_NOT_FOUND", "token user not found")
+						return
+					}
+					if !IsActive(user) {
+						api.WriteError(w, http.StatusUnauthorized, "ACCOUNT_DISABLED", "account is not active")
 						return
 					}
 
@@ -132,6 +150,10 @@ func Middleware(sessions SessionStoreInterface, users UserStoreInterface, authPr
 					user, err := users.GetByID(r.Context(), *gk.OwnerUserID)
 					if err != nil {
 						api.WriteError(w, http.StatusUnauthorized, "USER_NOT_FOUND", "gateway key owner not found")
+						return
+					}
+					if !IsActive(user) {
+						api.WriteError(w, http.StatusUnauthorized, "ACCOUNT_DISABLED", "account is not active")
 						return
 					}
 
@@ -219,6 +241,10 @@ func Middleware(sessions SessionStoreInterface, users UserStoreInterface, authPr
 							api.WriteError(w, http.StatusInternalServerError, "USER_ERROR", "failed to create user")
 							return
 						}
+						if !IsActive(user) {
+							api.WriteError(w, http.StatusUnauthorized, "ACCOUNT_DISABLED", "account is not active")
+							return
+						}
 						user.Groups = identity.Groups
 
 						principal := &PrincipalContext{
@@ -250,6 +276,10 @@ func Middleware(sessions SessionStoreInterface, users UserStoreInterface, authPr
 					if err != nil {
 						slog.Error("user upsert from bearer token failed", "error", err)
 						api.WriteError(w, http.StatusInternalServerError, "USER_ERROR", "failed to create user")
+						return
+					}
+					if !IsActive(user) {
+						api.WriteError(w, http.StatusUnauthorized, "ACCOUNT_DISABLED", "account is not active")
 						return
 					}
 					user.Groups = userInfo.Groups

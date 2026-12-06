@@ -62,6 +62,20 @@ func (h *PATHandler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusBadRequest, "MISSING_SCOPES", "at least one scope is required")
 		return
 	}
+	// Validate against the canonical vocabulary. A PAT may never mint a scope it
+	// does not itself hold: otherwise a read-only token can be exchanged for a
+	// write-capable one, defeating delegation and leak containment.
+	principal := PrincipalFromContext(r.Context())
+	for _, scope := range req.Scopes {
+		if !KnownScopes[scope] {
+			api.WriteError(w, http.StatusBadRequest, "INVALID_SCOPE", "unknown scope: "+scope)
+			return
+		}
+		if principal != nil && principal.AuthMethod == AuthMethodPAT && !scopePresent(principal.Scopes, scope) {
+			api.WriteError(w, http.StatusForbidden, "SCOPE_ESCALATION", "cannot mint a scope the credential does not hold: "+scope)
+			return
+		}
+	}
 
 	var expiresAt *time.Time
 	if req.ExpiresIn != nil {

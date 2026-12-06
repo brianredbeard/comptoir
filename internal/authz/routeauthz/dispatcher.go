@@ -83,9 +83,18 @@ func (d *dispatcher) render(w http.ResponseWriter, style string, den *Denial) {
 
 func (d *dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// 1. Match into a PRIVATE context — never attached to the dispatched request.
+	// chi routes on URL.RawPath when it is set, so the authorization matcher MUST
+	// use the same path. Matching on the decoded Path here lets an encoded path
+	// resolve to the Public SPA catch-all while the mux dispatches a protected
+	// handler. Fail closed when no policy-bearing route matches instead of
+	// handing the request to the mux unauthenticated.
+	routingPath := r.URL.Path
+	if r.URL.RawPath != "" {
+		routingPath = r.URL.RawPath
+	}
 	mc := chi.NewRouteContext()
-	if !d.cfg.Matcher.Match(mc, r.Method, r.URL.Path) {
-		d.cfg.Mux.ServeHTTP(w, r) // chi renders 404 / 405
+	if !d.cfg.Matcher.Match(mc, r.Method, routingPath) {
+		http.NotFound(w, r)
 		return
 	}
 	pattern := mc.RoutePattern()

@@ -194,6 +194,11 @@ func (h *Handler) HandleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !IsActive(user) {
+		api.WriteError(w, http.StatusForbidden, "ACCOUNT_DISABLED", "account is suspended or deleted")
+		return
+	}
+
 	slog.Info("user authenticated", "user_id", user.ID, "email", user.Email, "groups", claims.Groups)
 
 	audit.LogEvent(r.Context(), user.ID.String(), "user", "auth.login", "user", user.ID.String())
@@ -293,8 +298,21 @@ func (h *Handler) handleStepUpCallback(w http.ResponseWriter, r *http.Request, i
 		return
 	}
 
-	// Complete the step-up atomically via the store
-	returnTo, err := h.stepUpStore.Complete(r.Context(), incomingState, claims.Sub, authTime, claims.Acr)
+	// Complete the step-up atomically via the store. When the store supports
+	// rotation, the old session ID is replaced in the same transaction and the
+	// browser receives the new cookie; otherwise fall back to plain Complete.
+	var returnTo string
+	if rotator, ok := h.stepUpStore.(interface {
+		CompleteWithRotation(context.Context, string, string, time.Time, string) (string, string, error)
+	}); ok {
+		var newSessionID string
+		returnTo, newSessionID, err = rotator.CompleteWithRotation(r.Context(), incomingState, claims.Sub, authTime, claims.Acr)
+		if err == nil && newSessionID != "" {
+			SetSessionCookie(w, r, newSessionID)
+		}
+	} else {
+		returnTo, err = h.stepUpStore.Complete(r.Context(), incomingState, claims.Sub, authTime, claims.Acr)
+	}
 	if err != nil {
 		// Store validation failed (expired, invalid state, subject mismatch, etc.)
 		api.WriteError(w, http.StatusBadRequest, "INVALID_STATE", "step-up validation failed")

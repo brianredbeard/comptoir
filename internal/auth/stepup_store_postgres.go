@@ -69,25 +69,36 @@ func (p *PostgresStepUpStore) Begin(ctx context.Context, state, sessionID, expec
 // iff freshSub == expectedSub == session.UserSub. Returns the validated return_to.
 // Fails closed: any error rolls back the transaction via deferred rollback.
 func (p *PostgresStepUpStore) Complete(ctx context.Context, state, freshSub string, authTime time.Time, acr string) (string, error) {
+	returnTo, _, err := p.complete(ctx, state, freshSub, authTime, acr, false)
+	return returnTo, err
+}
+
+// CompleteWithRotation is Complete plus a session-ID rotation performed in the
+// same transaction. Session data is re-sealed with the new ID as AAD before the
+// old row is deleted, closing the "stolen pre-step-up cookie inherits the
+// step-up marker" window without changing the StepUpStore interface.
+func (p *PostgresStepUpStore) CompleteWithRotation(ctx context.Context, state, freshSub string, authTime time.Time, acr string) (string, string, error) {
+	return p.complete(ctx, state, freshSub, authTime, acr, true)
+}
+
+func (p *PostgresStepUpStore) complete(ctx context.Context, state, freshSub string, authTime time.Time, acr string, rotate bool) (returnTo, newSessionID string, err error) {
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
-		return "", fmt.Errorf("begin tx: %w", err)
+		return "", "", fmt.Errorf("begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx)
 
 	// DELETE ... RETURNING to atomically consume the state (expired rows left for opportunistic reap).
-	var sessionID, expectedSub, returnTo string
+	var sessionID, expectedSub string
 	err = tx.QueryRow(ctx,
 		"DELETE FROM step_up_states WHERE state = $1 AND expires_at > now() RETURNING session_id, expected_sub, return_to",
 		state).Scan(&sessionID, &expectedSub, &returnTo)
 	if err != nil {
-		// No row found or expired.
-		return "", ErrStepUpInvalid
+		return "", "", ErrStepUpInvalid
 	}
 
-	// Check that freshSub matches expectedSub.
 	if expectedSub != freshSub {
-		return "", ErrStepUpInvalid
+		return "", "", ErrStepUpInvalid
 	}
 
 	// SELECT the session data with FOR UPDATE (row-level lock for read-modify-write).
@@ -96,49 +107,58 @@ func (p *PostgresStepUpStore) Complete(ctx context.Context, state, freshSub stri
 		"SELECT data FROM sessions WHERE id = $1 AND expires_at > now() FOR UPDATE",
 		sessionID).Scan(&data)
 	if err != nil {
-		// Session not found or expired.
-		return "", ErrStepUpInvalid
+		return "", "", ErrStepUpInvalid
 	}
 
-	// Open (dual-read) the session data bound to its row id, via the SAME codec
-	// the session store uses — so an encrypted row is read correctly and the
-	// re-write below cannot silently downgrade it to plaintext.
 	sess, err := effectiveSessionCodec(p.codec).Decode(sessionID, data)
 	if err != nil {
-		return "", fmt.Errorf("decode session: %w", err)
+		return "", "", fmt.Errorf("decode session: %w", err)
 	}
-
-	// Check that UserSub in session matches freshSub.
 	if sess.UserSub != freshSub {
-		return "", ErrStepUpInvalid
+		return "", "", ErrStepUpInvalid
 	}
 
-	// Record the completed step-up: set StepUpAt and Acr, NOT AuthTime. TM-033
-	// requires a step-up marker distinct from ordinary login recency, so only this
-	// callback path may set StepUpAt.
 	sess.StepUpAt = authTime
 	sess.Acr = acr
 
-	// Re-seal (bound to the same row id) before writing back.
-	newData, err := effectiveSessionCodec(p.codec).Encode(sessionID, sess)
-	if err != nil {
-		return "", fmt.Errorf("encode session: %w", err)
+	if rotate {
+		newSessionID, err = generateSessionID()
+		if err != nil {
+			return "", "", fmt.Errorf("generate rotated session id: %w", err)
+		}
+		newData, err := effectiveSessionCodec(p.codec).Encode(newSessionID, sess)
+		if err != nil {
+			return "", "", fmt.Errorf("encode rotated session: %w", err)
+		}
+		// Copy the row's timestamps while re-sealing with the new AAD, then
+		// remove the old row, all in the same transaction.
+		_, err = tx.Exec(ctx,
+			"INSERT INTO sessions (id, data, created_at, expires_at) SELECT $1, $2, created_at, expires_at FROM sessions WHERE id = $3",
+			newSessionID, newData, sessionID)
+		if err != nil {
+			return "", "", fmt.Errorf("insert rotated session: %w", err)
+		}
+		_, err = tx.Exec(ctx, "DELETE FROM sessions WHERE id = $1", sessionID)
+		if err != nil {
+			return "", "", fmt.Errorf("delete old session: %w", err)
+		}
+	} else {
+		newData, err := effectiveSessionCodec(p.codec).Encode(sessionID, sess)
+		if err != nil {
+			return "", "", fmt.Errorf("encode session: %w", err)
+		}
+		_, err = tx.Exec(ctx,
+			"UPDATE sessions SET data = $1 WHERE id = $2",
+			newData, sessionID)
+		if err != nil {
+			return "", "", fmt.Errorf("update session: %w", err)
+		}
 	}
 
-	// UPDATE the session with new data.
-	_, err = tx.Exec(ctx,
-		"UPDATE sessions SET data = $1 WHERE id = $2",
-		newData, sessionID)
-	if err != nil {
-		return "", fmt.Errorf("update session: %w", err)
-	}
-
-	// Commit the transaction.
 	if err := tx.Commit(ctx); err != nil {
-		return "", fmt.Errorf("commit tx: %w", err)
+		return "", "", fmt.Errorf("commit tx: %w", err)
 	}
-
-	return returnTo, nil
+	return returnTo, newSessionID, nil
 }
 
 // Compile-time assertion to ensure PostgresStepUpStore satisfies StepUpStore interface.

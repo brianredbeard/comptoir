@@ -2,7 +2,10 @@
 // dispatcher that enforces it before the matched handler runs (TM-027).
 package routeauthz
 
-import "sort"
+import (
+	"sort"
+	"strings"
+)
 
 // Authz is the authorization requirement axis for a route.
 type Authz int
@@ -58,7 +61,22 @@ func (r *Registry) Set(method, pattern string, p Policy) {
 // Lookup returns the policy for (method, pattern).
 func (r *Registry) Lookup(method, pattern string) (Policy, bool) {
 	p, ok := r.m[RouteKey{Method: method, Pattern: pattern}]
-	return p, ok
+	if ok {
+		return p, true
+	}
+	// chi's Context.RoutePattern() trims a trailing slash, while r.Route(...)
+	// patterns retain it. Accept either spelling so a correctly declared policy
+	// is not silently treated as unregistered at runtime.
+	if pattern != "/" {
+		alt := strings.TrimSuffix(pattern, "/")
+		if alt == pattern {
+			alt = pattern + "/"
+		}
+		if p, ok = r.m[RouteKey{Method: method, Pattern: alt}]; ok {
+			return p, true
+		}
+	}
+	return Policy{}, false
 }
 
 // Routes returns all registered keys sorted by method then pattern (stable for
