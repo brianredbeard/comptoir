@@ -288,6 +288,9 @@ func TestValidateSecurity(t *testing.T) {
 		"missing encryption key": func(c *Config) { c.EncryptionKey = "" },
 		"short encryption key":   func(c *Config) { c.EncryptionKey = "abcd" },
 		"non-hex encryption key": func(c *Config) { c.EncryptionKey = strings.Repeat("zz", 32) },
+		"plaintext keycloak url": func(c *Config) { c.Keycloak.URL = "http://keycloak.internal:8080" },
+		"plaintext external url": func(c *Config) { c.ExternalURL = "http://chat.example.com" },
+		"rag without auth":       func(c *Config) { c.RAG.Addr = "sidecar:50052" },
 	}
 	for name, mutate := range cases {
 		t.Run("standard rejects "+name, func(t *testing.T) {

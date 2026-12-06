@@ -104,6 +104,9 @@ func (s *Store) UpdateHealth(ctx context.Context, id uuid.UUID, status string, t
 
 // Update modifies an existing definition
 func (s *Store) Update(ctx context.Context, def *models.MCPServerDefinition) error {
+	if err := ValidateMCPVaultPath(def.VaultPath); err != nil {
+		return err
+	}
 	_, err := s.pool.Exec(ctx, `
 		UPDATE mcp_server_definitions
 		SET name=$2, description=$3, image=$4, transport=$5, endpoint_url=$6, config=$7, vault_path=$8, status=$9, scope=$10

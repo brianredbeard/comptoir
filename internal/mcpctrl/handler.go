@@ -100,6 +100,10 @@ func (h *Handler) HandleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	def := req.MCPServerDefinition
+	if err := ValidateMCPVaultPath(def.VaultPath); err != nil {
+		api.WriteError(w, http.StatusBadRequest, "INVALID_VAULT_PATH", err.Error())
+		return
+	}
 
 	// Set defaults
 	if def.Status == "" {

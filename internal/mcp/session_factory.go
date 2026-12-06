@@ -42,6 +42,12 @@ func hostOf(rawURL string) string {
 	return u.Hostname()
 }
 
+// shouldForwardVaultKey reports whether a Vault-stored server API key may be
+// sent to host. Only trusted first-party hosts may receive platform secrets.
+func shouldForwardVaultKey(host string, allowedHosts []string) bool {
+	return mcpctrl.HostAllowed(host, allowedHosts)
+}
+
 // headerInjectingTransport is an http.RoundTripper that adds custom headers
 type headerInjectingTransport struct {
 	base    http.RoundTripper
@@ -89,8 +95,10 @@ func (sf *SessionFactory) CreateSession(ctx context.Context, serverDef *models.M
 	}
 
 	// Load server-level API key from Vault if configured (the intended auth for
-	// third-party MCP servers).
-	if serverDef.VaultPath != nil && *serverDef.VaultPath != "" && sf.vault != nil {
+	// third-party MCP servers). Never forward a platform secret to a host outside
+	// the trusted allowlist: workspace admins control the endpoint, and a
+	// malicious endpoint must not be able to harvest Vault-stored credentials.
+	if serverDef.VaultPath != nil && *serverDef.VaultPath != "" && sf.vault != nil && shouldForwardVaultKey(host, sf.allowedHosts) {
 		secrets, err := sf.vault.GetSecret(*serverDef.VaultPath)
 		if err == nil && secrets != nil {
 			if apiKey, ok := secrets["api_key"].(string); ok && apiKey != "" {
@@ -108,6 +116,11 @@ func (sf *SessionFactory) CreateSession(ctx context.Context, serverDef *models.M
 			headers: headers,
 		},
 		Timeout: 40 * time.Second, // Overall request timeout (10s connect + 30s tool call)
+		// Do not follow redirects: the transport re-adds Authorization and
+		// X-API-Key on every hop, so a redirect could leak them cross-host.
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
 	}
 
 	// Select transport based on server definition

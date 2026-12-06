@@ -196,6 +196,8 @@ func TestProxyRequest(t *testing.T) {
 	t.Run("copies response headers and status", func(t *testing.T) {
 		backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("X-Custom-Header", "custom-value")
+			w.Header().Set("Set-Cookie", "chatplatform_session=attacker")
+			w.Header().Set("Mcp-Session-Id", "session-123")
 			w.WriteHeader(http.StatusCreated)
 			w.Write([]byte("created"))
 		}))
@@ -210,7 +212,9 @@ func TestProxyRequest(t *testing.T) {
 		err := ProxyRequest(w, req, backend.URL, "user-123", cfg)
 		require.NoError(t, err)
 		assert.Equal(t, http.StatusCreated, w.Code)
-		assert.Equal(t, "custom-value", w.Header().Get("X-Custom-Header"))
+		assert.Empty(t, w.Header().Get("X-Custom-Header"), "arbitrary upstream headers must not be reflected")
+		assert.Empty(t, w.Header().Get("Set-Cookie"), "upstream cookies must not be set on the platform origin")
+		assert.Equal(t, "session-123", w.Header().Get("Mcp-Session-Id"))
 	})
 }
 

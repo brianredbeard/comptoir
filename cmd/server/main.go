@@ -266,8 +266,15 @@ func run(logger *slog.Logger) error {
 	if cfg.RateLimitRPS > 0 {
 		infra = append(infra, newIPRateLimiter(cfg.RateLimitRPS, cfg.RateLimitBurst).middleware)
 	}
+	// Cross-origin credentialed access is a dev-only convenience for the Vite
+	// dev server. In standard/scaled deployments the SPA is same-origin; allowing
+	// localhost origins with credentials there would trust any local process.
+	corsOrigins := []string{}
+	if cfg.Mode == "dev" {
+		corsOrigins = []string{"http://localhost:3000", "http://127.0.0.1:3000"}
+	}
 	infra = append(infra, appOtel.HTTPMiddleware, cors.Handler(cors.Options{
-		AllowedOrigins:   []string{"http://localhost:3000", "http://127.0.0.1:3000"},
+		AllowedOrigins:   corsOrigins,
 		AllowedMethods:   []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
 		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-Request-ID", "X-Chargeback-Tags"},
 		ExposedHeaders:   gatewayExposedHeaders, // Phase 8B
@@ -459,6 +466,9 @@ func run(logger *slog.Logger) error {
 
 	chatHandler := chat.NewHandler(chatStore, providerRegistry, rt.AuthzChecker, modelLister)
 	msgHandler := chat.NewMessageHandler(msgStoreIface, chatStore, providerRegistry, rt.AuthzChecker, ragClient, modelLimitStore).WithAttachmentStore(attStore).WithUsageStore(usageStore)
+	if guardrailStore != nil {
+		msgHandler = msgHandler.WithGuardrailEvaluator(aigateway.NewGuardrailStage(aigateway.NewGuardrailStoreAdapter(guardrailStore)))
+	}
 	attHandler := chat.NewAttachmentHandler(attStore, rt.AuthzChecker, cfg.Upload.Dir)
 	if ragClient != nil {
 		attHandler = attHandler.WithRAGClient(ragClient)
@@ -554,7 +564,7 @@ func run(logger *slog.Logger) error {
 
 		voteStore := feedback.NewVoteStore(rt.DB.Pool.Pool)
 		flagStore := feedback.NewFlagStore(rt.DB.Pool.Pool)
-		feedbackHandler = feedback.NewHandler(voteStore).WithFlagStore(flagStore).WithChecker(rt.AuthzChecker)
+		feedbackHandler = feedback.NewHandler(voteStore).WithFlagStore(flagStore).WithChecker(rt.AuthzChecker).WithMessageStore(msgStore)
 	}
 	if capabilities.MCPGovernance && rt.DB.Pool != nil {
 		mcpStore := mcpctrl.NewStore(rt.DB.Pool.Pool)

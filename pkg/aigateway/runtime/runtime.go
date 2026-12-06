@@ -116,12 +116,13 @@ func (rt *Runtime) Execute(ctx context.Context, principal core.Principal, worksp
 			GatewayContext: gatewayCtx,
 			ToolIDs:        toolIDs,
 		}
-		// Phase 9: Populate content inspection fields for GuardrailStage
+		// Phase 9: Populate content inspection fields for GuardrailStage.
+		// Inspect every role and every multimodal text part: restricting this to
+		// role=="user" string content lets a caller evade a content filter by
+		// putting the same text in a system message or content-part array.
 		for _, msg := range params.Messages {
-			if msg.Role == "user" {
-				if content, ok := msg.Content.(string); ok && content != "" {
-					policyReq.UserMessages = append(policyReq.UserMessages, content)
-				}
+			if text := policy.ExtractText(msg.Content); text != "" {
+				policyReq.UserMessages = append(policyReq.UserMessages, text)
 			}
 		}
 		if params.MaxTokens != nil && *params.MaxTokens > 0 {
@@ -453,6 +454,14 @@ func (rt *Runtime) reportHealth(deploymentID string, providerType string, err er
 	}
 }
 
+// ensureUsageStreamOptions forces usage accounting for streaming requests.
+// A client-supplied stream_options value must never be able to disable usage
+// chunks, because that would silently skip budget/chargeback recording.
+func ensureUsageStreamOptions(p providers.CompletionParams) providers.CompletionParams {
+	p.StreamOptions = &providers.StreamOptions{IncludeUsage: true}
+	return p
+}
+
 // recordUsage records token usage for the successful deployment.
 // Phase 8B: accepts ctx for OTel trace correlation (detached in streaming) and outcome for route metadata.
 // Phase 8: accepts gatewayCtx for integration_key_id and chargeback_tags flow.
@@ -506,12 +515,13 @@ func (rt *Runtime) ExecuteStream(ctx context.Context, principal core.Principal, 
 			GatewayContext: gatewayCtx,
 			ToolIDs:        toolIDs,
 		}
-		// Phase 9: Populate content inspection fields for GuardrailStage
+		// Phase 9: Populate content inspection fields for GuardrailStage.
+		// Inspect every role and every multimodal text part: restricting this to
+		// role=="user" string content lets a caller evade a content filter by
+		// putting the same text in a system message or content-part array.
 		for _, msg := range params.Messages {
-			if msg.Role == "user" {
-				if content, ok := msg.Content.(string); ok && content != "" {
-					policyReq.UserMessages = append(policyReq.UserMessages, content)
-				}
+			if text := policy.ExtractText(msg.Content); text != "" {
+				policyReq.UserMessages = append(policyReq.UserMessages, text)
 			}
 		}
 		if params.MaxTokens != nil && *params.MaxTokens > 0 {
@@ -648,9 +658,7 @@ func (rt *Runtime) ExecuteStream(ctx context.Context, principal core.Principal, 
 		// Attempt stream with pre-chunk retry/fallback
 		resolvedParams := params
 		resolvedParams.Model = decision.ResolvedModel
-		if resolvedParams.StreamOptions == nil {
-			resolvedParams.StreamOptions = &providers.StreamOptions{IncludeUsage: true}
-		}
+		resolvedParams = ensureUsageStreamOptions(resolvedParams)
 
 		stream, attempts, streamErr := rt.tryStreamWithRetries(ctx, &decision, resolvedParams, plan.RetryPolicy)
 		allAttempts = append(allAttempts, attempts...)

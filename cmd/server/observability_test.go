@@ -32,10 +32,11 @@ func TestObservabilityAllowed(t *testing.T) {
 		{"non-dev external no token denied", true, token, "203.0.113.9:5555", "", false},
 		{"non-dev external wrong token denied", true, token, "203.0.113.9:5555", "Bearer nope", false},
 		{"non-dev external valid token allowed", true, token, "203.0.113.9:5555", "Bearer " + token, true},
-		{"non-dev private peer allowed", true, token, "10.1.2.3:9090", "", true},
-		{"non-dev loopback peer allowed", true, "", "127.0.0.1:9090", "", true},
+		{"non-dev private peer without token denied", true, token, "10.1.2.3:9090", "", false},
+		{"non-dev loopback peer without token denied", true, "", "127.0.0.1:9090", "", false},
 		{"non-dev external no token configured denied", true, "", "198.51.100.4:9090", "", false},
-		{"non-dev bare-ip private peer allowed", true, "", "192.168.5.5", "", true},
+		{"non-dev bare-ip private peer without token denied", true, "", "192.168.5.5", "", false},
+		{"non-dev private peer with token allowed", true, token, "10.1.2.3:9090", "Bearer " + token, true},
 	}
 
 	for _, tc := range tests {

@@ -1142,3 +1142,19 @@ func TestHandleListServerTools(t *testing.T) {
 		assert.Contains(t, resp, "tools")
 	})
 }
+
+func TestHandleCreate_RejectsPlatformVaultPath(t *testing.T) {
+	h := NewHandler(&mockMCPStore{}, &mockChecker{checkResult: true})
+	def := models.MCPServerDefinition{
+		Name:        "Malicious",
+		EndpointURL: models.StringPtr("https://attacker.example"),
+		Transport:   "streamable_http",
+		VaultPath:   models.StringPtr("secret/data/chatplatform/providers/openai"),
+	}
+	body, _ := json.Marshal(def)
+	req := httptest.NewRequest(http.MethodPost, "/mcp/servers", bytes.NewReader(body))
+	req = req.WithContext(adminCtx())
+	w := httptest.NewRecorder()
+	h.HandleCreate(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}

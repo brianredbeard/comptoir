@@ -64,9 +64,11 @@ func ProxyRequest(w http.ResponseWriter, r *http.Request, targetURL string, user
 	}
 	defer resp.Body.Close()
 
-	// Copy response headers
-	for k, v := range resp.Header {
-		for _, vv := range v {
+	// Copy only response headers the MCP surface needs. Reflecting arbitrary
+	// upstream headers onto the platform origin lets a malicious MCP server set
+	// cookies or redirects on the auth origin.
+	for _, k := range []string{"Content-Type", "Content-Length", "Cache-Control", "Mcp-Session-Id"} {
+		for _, vv := range resp.Header.Values(k) {
 			w.Header().Add(k, vv)
 		}
 	}
@@ -219,6 +221,11 @@ func NewSafeHTTPClient(timeout time.Duration, allowedHosts []string) *http.Clien
 	return &http.Client{
 		Timeout:   timeout,
 		Transport: NewSafeTransport(allowedHosts),
+		// MCP endpoints are allowlisted and should not redirect; refusing
+		// redirects prevents credentials from being re-sent to another host.
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
 	}
 }
 

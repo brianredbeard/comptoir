@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/hex"
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -250,6 +251,18 @@ func (c *Config) ValidateSecurity() error {
 	}
 	if c.Keycloak.URL == devKeycloakURL {
 		problems = append(problems, "CHATPLATFORM_KEYCLOAK_URL is the known dev default")
+	}
+	if u, err := url.Parse(c.Keycloak.URL); err != nil || u.Scheme != "https" || u.Host == "" {
+		problems = append(problems, "CHATPLATFORM_KEYCLOAK_URL must be an absolute https URL outside dev")
+	}
+	if c.ExternalURL != "" {
+		if u, err := url.Parse(c.ExternalURL); err != nil || u.Scheme != "https" || u.Host == "" {
+			problems = append(problems, "CHATPLATFORM_EXTERNAL_URL must be an absolute https URL")
+		}
+	}
+	if c.RAG.Addr != "" && c.RAG.AuthToken == "" &&
+		(c.RAG.TLSCertFile == "" || c.RAG.TLSKeyFile == "" || c.RAG.TLSCAFile == "") {
+		problems = append(problems, "RAG sidecar requires CHATPLATFORM_SIDECAR_AUTH_TOKEN or mTLS client credentials")
 	}
 	if c.DB.SSLMode == insecureSSLMode {
 		problems = append(problems, "CHATPLATFORM_DB_SSLMODE=disable disables database transport encryption")

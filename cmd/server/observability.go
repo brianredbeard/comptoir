@@ -22,10 +22,10 @@ func observabilityAllowed(r *http.Request, nonDev bool, token string) bool {
 	if !nonDev {
 		return true
 	}
-	if token != "" && bearerTokenMatches(r, token) {
-		return true
-	}
-	return remoteIsLoopbackOrPrivate(r.RemoteAddr)
+	// In non-dev modes the token is the only authorization. A private
+	// RemoteAddr is not a trust boundary: behind an ingress/reverse proxy every
+	// external request appears to originate from a private proxy address.
+	return token != "" && bearerTokenMatches(r, token)
 }
 
 // bearerTokenMatches reports whether the Authorization header carries the given

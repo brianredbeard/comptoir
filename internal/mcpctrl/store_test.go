@@ -250,3 +250,18 @@ func TestStore_Delete(t *testing.T) {
 	err = mock.ExpectationsWereMet()
 	assert.NoError(t, err)
 }
+
+func TestStore_Update_RejectsPlatformVaultPath(t *testing.T) {
+	mock, err := pgxmock.NewPool()
+	require.NoError(t, err)
+	defer mock.Close()
+	store := &Store{pool: mock}
+	def := &models.MCPServerDefinition{
+		ID:        uuid.New(),
+		Name:      "bad",
+		VaultPath: models.StringPtr("secret/data/chatplatform/providers/openai"),
+	}
+	err = store.Update(context.Background(), def)
+	require.Error(t, err)
+	require.NoError(t, mock.ExpectationsWereMet(), "no DB write should be attempted")
+}

@@ -63,6 +63,17 @@ func NewGuardrailStage(reader GuardrailReader) *GuardrailStage {
 
 func (s *GuardrailStage) Name() string { return "guardrail" }
 
+// EvaluateChat runs the same rule set for the native chat path, which does not
+// use the gateway policy pipeline. texts must include all model-bound content
+// (user, history, system, RAG context, attachment text).
+func (s *GuardrailStage) EvaluateChat(ctx context.Context, workspaceID uuid.UUID, texts []string, maxTokens *int) error {
+	return s.Evaluate(ctx, &policy.Request{
+		WorkspaceID:  &workspaceID,
+		UserMessages: texts,
+		MaxTokens:    maxTokens,
+	})
+}
+
 // Evaluate checks workspace guardrail rules against request content.
 func (s *GuardrailStage) Evaluate(ctx context.Context, req *policy.Request) error {
 	if req.WorkspaceID == nil {
@@ -112,7 +123,7 @@ func (s *GuardrailStage) evaluateRule(cr *compiledRule, req *policy.Request) (bo
 	case "topic_restriction":
 		return s.evaluateTopicRestriction(cr, req.UserMessages)
 	case "token_limit":
-		return s.evaluateTokenLimit(cr, req.MaxTokens)
+		return s.evaluateTokenLimit(cr, req.UserMessages, req.MaxTokens)
 	case "injection_detection":
 		return s.evaluateInjectionDetection(cr, req.UserMessages)
 	default:
@@ -160,7 +171,7 @@ func (s *GuardrailStage) evaluateTopicRestriction(cr *compiledRule, messages []s
 	return false, ""
 }
 
-func (s *GuardrailStage) evaluateTokenLimit(cr *compiledRule, maxTokens *int) (bool, string) {
+func (s *GuardrailStage) evaluateTokenLimit(cr *compiledRule, messages []string, maxTokens *int) (bool, string) {
 	var config struct {
 		MaxInputTokens  *int     `json:"max_input_tokens"`
 		MaxOutputTokens *int     `json:"max_output_tokens"`
@@ -170,7 +181,24 @@ func (s *GuardrailStage) evaluateTokenLimit(cr *compiledRule, maxTokens *int) (b
 		return false, ""
 	}
 
-	if maxTokens != nil && config.MaxOutputTokens != nil {
+	// Estimate input tokens at the conventional ~4 characters/token. This is a
+	// safety bound, not a billing calculation: it prevents a configured input
+	// cap from being silently ignored when the client omits max_tokens.
+	if config.MaxInputTokens != nil && *config.MaxInputTokens > 0 {
+		chars := 0
+		for _, m := range messages {
+			chars += len(m)
+		}
+		estimated := chars / 4
+		if estimated > *config.MaxInputTokens {
+			return true, fmt.Sprintf("estimated input tokens %d exceeds limit %d", estimated, *config.MaxInputTokens)
+		}
+	}
+
+	if config.MaxOutputTokens != nil {
+		if maxTokens == nil {
+			return true, "max_tokens is required by the workspace output-token limit"
+		}
 		if *maxTokens > *config.MaxOutputTokens {
 			return true, fmt.Sprintf("max_tokens %d exceeds limit %d", *maxTokens, *config.MaxOutputTokens)
 		}
@@ -180,8 +208,9 @@ func (s *GuardrailStage) evaluateTokenLimit(cr *compiledRule, maxTokens *int) (b
 
 func (s *GuardrailStage) evaluateInjectionDetection(cr *compiledRule, messages []string) (bool, string) {
 	for _, msg := range messages {
+		normalized := injection.Normalize(msg)
 		for _, pattern := range cr.patterns {
-			if pattern.MatchString(msg) {
+			if pattern.MatchString(normalized) {
 				return true, "potential prompt injection detected"
 			}
 		}

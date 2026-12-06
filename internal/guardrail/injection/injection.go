@@ -340,3 +340,9 @@ func (cs *CachedScanner) Scan(ctx context.Context, source, text string) (Verdict
 
 	return verdict, nil
 }
+
+// Normalize exposes the scanner's normalization pipeline to guardrail stages
+// that evaluate their own configured regexes. Callers should match against the
+// normalized text so HTML entities, NFKC variants, and zero-width characters
+// cannot trivially evade a configured pattern.
+func Normalize(text string) string { return normalize(text) }
