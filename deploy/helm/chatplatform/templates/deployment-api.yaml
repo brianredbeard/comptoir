@@ -1,3 +1,6 @@
+{{- if and (gt (int .Values.api.replicas) 1) (not (has "ReadWriteMany" .Values.uploads.accessModes)) }}
+{{- fail "api.replicas greater than 1 requires uploads.accessModes to include ReadWriteMany" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -17,6 +20,8 @@ spec:
         app.kubernetes.io/name: chatplatform-api
         app.kubernetes.io/instance: {{ .Release.Name }}
     spec:
+      securityContext:
+        fsGroup: {{ .Values.uploads.fsGroup }}
       containers:
         - name: api
           image: "{{ .Values.api.image.repository }}:{{ .Values.api.image.tag }}"
@@ -27,6 +32,22 @@ spec:
           env:
             - name: CHATPLATFORM_LISTEN_ADDR
               value: ":{{ .Values.api.port }}"
+            - name: CHATPLATFORM_MODE
+              value: {{ .Values.mode | quote }}
+            - name: CHATPLATFORM_EXTERNAL_URL
+              value: {{ .Values.externalURL | quote }}
+            - name: CHATPLATFORM_AUTH_PROVIDER
+              value: {{ .Values.providers.auth | quote }}
+            - name: CHATPLATFORM_AUTHZ_PROVIDER
+              value: {{ .Values.providers.authz | quote }}
+            - name: CHATPLATFORM_SESSION_PROVIDER
+              value: {{ .Values.providers.session | quote }}
+            - name: CHATPLATFORM_DB_PROVIDER
+              value: {{ .Values.providers.db | quote }}
+            - name: CHATPLATFORM_RAG_PROVIDER
+              value: {{ .Values.providers.rag | quote }}
+            - name: CHATPLATFORM_UPLOAD_DIR
+              value: /var/lib/chatplatform/uploads
             - name: CHATPLATFORM_DB_HOST
               value: {{ .Values.database.host }}
             - name: CHATPLATFORM_DB_PORT
@@ -53,6 +74,15 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.keycloak.existingSecret }}
                   key: {{ .Values.keycloak.secretKey }}
+            - name: CHATPLATFORM_SPICEDB_ENDPOINT
+              value: {{ .Values.spicedb.endpoint | quote }}
+            - name: CHATPLATFORM_SPICEDB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.spicedb.existingSecret }}
+                  key: {{ .Values.spicedb.secretKey }}
+            - name: CHATPLATFORM_SPICEDB_INSECURE
+              value: {{ .Values.spicedb.insecure | quote }}
             - name: CHATPLATFORM_RAG_ADDR
               value: "{{ .Release.Name }}-sidecar:{{ .Values.sidecar.port }}"
             {{- if .Values.otlp.enabled }}
@@ -62,7 +92,15 @@ spec:
             {{- if .Values.vault.enabled }}
             - name: CHATPLATFORM_VAULT_ADDR
               value: {{ .Values.vault.addr }}
+            - name: CHATPLATFORM_VAULT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.vault.tokenSecretName }}
+                  key: {{ .Values.vault.tokenSecretKey }}
             {{- end }}
+          volumeMounts:
+            - name: uploads
+              mountPath: /var/lib/chatplatform/uploads
           livenessProbe:
             httpGet:
               path: /healthz
@@ -77,3 +115,7 @@ spec:
             periodSeconds: 5
           resources:
             {{- toYaml .Values.api.resources | nindent 12 }}
+      volumes:
+        - name: uploads
+          persistentVolumeClaim:
+            claimName: {{ .Values.uploads.existingClaim | default (printf "%s-uploads" .Release.Name) }}

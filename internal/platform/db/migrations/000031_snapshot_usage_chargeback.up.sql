@@ -5,14 +5,16 @@ ALTER TABLE token_usage
 UPDATE token_usage tu
 SET
     workspace_id_snapshot = tu.workspace_id,
-    workspace_name = COALESCE(ws.name, 'Personal'),
+    workspace_name = COALESCE(
+        (SELECT ws.name FROM workspaces ws WHERE ws.id = tu.workspace_id),
+        'Personal'
+    ),
     cost_center = COALESCE(
         NULLIF(BTRIM(tu.cost_center), ''),
-        NULLIF(BTRIM(ws.cost_center), ''),
+        (SELECT NULLIF(BTRIM(ws.cost_center), '') FROM workspaces ws WHERE ws.id = tu.workspace_id),
         NULLIF(BTRIM(u.default_cost_center), '')
     )
 FROM users u
-LEFT JOIN workspaces ws ON ws.id = tu.workspace_id
 WHERE tu.user_id = u.id;
 
 UPDATE token_usage

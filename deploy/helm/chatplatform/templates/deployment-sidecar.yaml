@@ -27,5 +27,20 @@ spec:
           env:
             - name: CHATPLATFORM_SIDECAR_PORT
               value: "{{ .Values.sidecar.port }}"
+            - name: CHATPLATFORM_DB_HOST
+              value: {{ .Values.database.host | quote }}
+            - name: CHATPLATFORM_DB_PORT
+              value: {{ .Values.database.port | quote }}
+            - name: CHATPLATFORM_DB_NAME
+              value: {{ .Values.database.name | quote }}
+            - name: CHATPLATFORM_DB_USER
+              value: {{ .Values.database.user | quote }}
+            - name: CHATPLATFORM_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.database.existingSecret }}
+                  key: {{ .Values.database.secretKey }}
+            - name: CHATPLATFORM_DB_SSLMODE
+              value: {{ .Values.database.sslMode | quote }}
           resources:
             {{- toYaml .Values.sidecar.resources | nindent 12 }}

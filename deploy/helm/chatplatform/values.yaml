@@ -25,6 +25,15 @@ api:
       memory: 128Mi
   port: 8080
 
+uploads:
+  # A shared ReadWriteMany claim is required when api.replicas is greater than 1.
+  existingClaim: ""
+  accessModes:
+    - ReadWriteOnce
+  size: 10Gi
+  storageClassName: ""
+  fsGroup: 1001
+
 sidecar:
   replicas: 1
   image:
@@ -66,6 +75,7 @@ vault:
   enabled: false
   addr: ""
   tokenSecretName: ""
+  tokenSecretKey: token
 
 otlp:
   enabled: false

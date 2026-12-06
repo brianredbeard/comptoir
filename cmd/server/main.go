@@ -119,7 +119,7 @@ func run(logger *slog.Logger) error {
 		)
 		migrationsPath := "internal/platform/db/migrations"
 		if err := db.RunMigrations(connStr, migrationsPath); err != nil {
-			slog.Warn("postgres migrations failed (may be expected if already applied)", "error", err)
+			return fmt.Errorf("postgres migrations failed: %w", err)
 		}
 	}
 

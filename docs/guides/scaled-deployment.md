@@ -13,6 +13,7 @@
 - Helm 3.8+
 - External Postgres instance or in-cluster Postgres operator
 - External Keycloak/OIDC provider or in-cluster deployment
+- A storage class that can provision a `ReadWriteMany` volume for multiple API replicas
 - Ingress controller (Kubernetes) or Route (OpenShift)
 
 ---
@@ -97,7 +98,16 @@ api:
     requests:
       cpu: 500m
       memory: 256Mi
+
+uploads:
+  accessModes:
+    - ReadWriteMany
+  size: 10Gi
+  storageClassName: your-shared-storage-class
+  fsGroup: 1001
 ```
+
+The chart creates an upload claim unless `uploads.existingClaim` names one. API replicas share this volume so attachments survive pod replacement and remain available across replicas. A single API replica can use the default `ReadWriteOnce` claim. Set `uploads.fsGroup` to a value allowed by your cluster's security policy and writable by the volume.
 
 4. **Install chart**:
 
@@ -145,6 +155,8 @@ SCALED mode uses postgres-backed sessions to survive replica restarts and rollin
 ### API Replicas
 
 Set `api.replicas` based on load:
+
+For more than one replica, configure `uploads.accessModes` with `ReadWriteMany` and provision a shared volume. Helm rejects multiple replicas with the default `ReadWriteOnce` setting.
 
 - **Low** (< 100 users): 2-3 replicas
 - **Medium** (100-1000 users): 3-5 replicas

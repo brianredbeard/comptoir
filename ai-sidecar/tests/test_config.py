@@ -117,3 +117,25 @@ def test_config_invalid_chunking_strategy_raises(monkeypatch):
 
     with pytest.raises(ValidationError, match="rag_chunking_strategy"):
         load_config()
+
+
+@pytest.mark.unit
+def test_database_url_from_shared_database_settings(monkeypatch):
+    monkeypatch.delenv("CHATPLATFORM_DATABASE_URL", raising=False)
+    monkeypatch.setenv("CHATPLATFORM_DB_HOST", "postgresql")
+    monkeypatch.setenv("CHATPLATFORM_DB_PORT", "5432")
+    monkeypatch.setenv("CHATPLATFORM_DB_NAME", "chatplatform")
+    monkeypatch.setenv("CHATPLATFORM_DB_USER", "chatplatform")
+    monkeypatch.setenv("CHATPLATFORM_DB_PASSWORD", "p@ss:/word")
+    monkeypatch.setenv("CHATPLATFORM_DB_SSLMODE", "require")
+
+    assert load_config().database_url == (
+        "postgresql://chatplatform:p%40ss%3A%2Fword@postgresql:5432/chatplatform?sslmode=require"
+    )
+
+
+@pytest.mark.unit
+def test_explicit_database_url_takes_precedence(monkeypatch):
+    monkeypatch.setenv("CHATPLATFORM_DATABASE_URL", "postgresql://custom/db")
+    monkeypatch.setenv("CHATPLATFORM_DB_HOST", "postgresql")
+    assert load_config().database_url == "postgresql://custom/db"

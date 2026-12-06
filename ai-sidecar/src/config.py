@@ -1,3 +1,5 @@
+from urllib.parse import quote, urlencode
+
 from pydantic import field_validator
 from pydantic_settings import BaseSettings
 
@@ -16,6 +18,12 @@ class SidecarConfig(BaseSettings):
 
     # Database connection
     database_url: str = ""
+    db_host: str = ""
+    db_port: int = 5432
+    db_name: str = ""
+    db_user: str = ""
+    db_password: str = ""
+    db_sslmode: str = "require"
 
     # RAG embedding provider configuration
     rag_embedding_provider: str = "local"  # local or remote
@@ -59,4 +67,16 @@ class SidecarConfig(BaseSettings):
 
 
 def load_config() -> SidecarConfig:
-    return SidecarConfig()
+    config = SidecarConfig()
+    if not config.database_url and all(
+        (config.db_host, config.db_name, config.db_user, config.db_password)
+    ):
+        url = (
+            f"postgresql://{quote(config.db_user, safe='')}:"
+            f"{quote(config.db_password, safe='')}@"
+            f"{config.db_host}:{config.db_port}/"
+            f"{quote(config.db_name, safe='')}?"
+            f"{urlencode({'sslmode': config.db_sslmode})}"
+        )
+        return config.model_copy(update={"database_url": url})
+    return config
