@@ -36,8 +36,6 @@ node_modules/
 /chatplatform-server
 /migrate
 
-# Embedded frontend dist (copied from web/dist during build)
-internal/assets/dist/
 
 # Frontend
 web/dist/

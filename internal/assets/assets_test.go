@@ -2,8 +2,10 @@ package assets
 
 import (
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"testing"
 	"testing/fstest"
 
@@ -123,4 +125,23 @@ func TestHandler_DefaultEmbeddedFS(t *testing.T) {
 		handler := Handler()
 		require.NotNil(t, handler, "Handler() should return a non-nil handler")
 	})
+}
+
+// The embedded index.html must not reference assets that were not committed
+// with it. This catches the common "rebuilt index, forgot to track the hashed
+// bundle" failure that only shows up in a clean checkout.
+func TestEmbeddedIndexReferencesResolve(t *testing.T) {
+	sub, err := fs.Sub(distFS, "dist")
+	require.NoError(t, err)
+	index, err := fs.ReadFile(sub, "index.html")
+	require.NoError(t, err)
+
+	re := regexp.MustCompile(`(?:src|href)="/?(assets/[^"]+)"`)
+	matches := re.FindAllSubmatch(index, -1)
+	require.NotEmpty(t, matches, "index.html should reference bundled assets")
+	for _, m := range matches {
+		name := string(m[1])
+		_, err := fs.Stat(sub, name)
+		assert.NoErrorf(t, err, "embedded bundle is missing %s", name)
+	}
 }
