@@ -62,11 +62,10 @@ export function ChatInput({ conversationId, workspaceId, onSend, onInsert, disab
   // Restore draft on mount
   useEffect(() => {
     if (!conversationId) return;
+    setContent('');
     try {
       const saved = localStorage.getItem(`chatplatform-draft-${conversationId}`);
-      if (saved) {
-        setContent(saved);
-      }
+      if (saved) setContent(saved);
     } catch {
       // localStorage not available in test environment
     }

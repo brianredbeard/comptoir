@@ -3,6 +3,7 @@ import { screen, act, waitFor } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { renderWithAuth } from '../test/helpers';
 import { ChatInput } from './ChatInput';
+import { AlertProvider } from '../contexts/AlertProvider';
 
 describe('ChatInput', () => {
   const defaultProps = {
@@ -21,6 +22,15 @@ describe('ChatInput', () => {
     renderWithAuth(<ChatInput {...defaultProps} />);
 
     expect(screen.getByRole('textbox', { name: 'Chat message' })).toBeInTheDocument();
+  });
+
+  it('clears the previous conversation draft when the next conversation has no draft', async () => {
+    const user = userEvent.setup();
+    const view = renderWithAuth(<ChatInput {...defaultProps} conversationId="conv-a" />);
+    const input = screen.getByRole('textbox', { name: 'Chat message' }) as HTMLTextAreaElement;
+    await user.type(input, 'private draft for A');
+    view.rerender(<AlertProvider><ChatInput {...defaultProps} conversationId="conv-b" /></AlertProvider>);
+    expect(screen.getByRole('textbox', { name: 'Chat message' })).toHaveValue('');
   });
 
   it('calls onSend when Enter pressed', async () => {

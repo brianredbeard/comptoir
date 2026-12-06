@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, Message } from '../api/client';
 import { streamMessage, regenerateMessage } from '../api/sse';
 import { useAlerts } from '../contexts/AlertProvider';
@@ -14,10 +14,26 @@ export function useChat({ conversationId, onMessagesChange }: UseChatOptions) {
   const [streamingContent, setStreamingContent] = useState('');
   const [isStreaming, setIsStreaming] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
+  const conversationRef = useRef(conversationId);
+  const loadVersionRef = useRef(0);
+  conversationRef.current = conversationId;
+
+  useEffect(() => {
+    setMessages([]);
+    setStreamingContent('');
+    setIsStreaming(false);
+    return () => {
+      abortRef.current?.abort();
+      loadVersionRef.current++;
+    };
+  }, [conversationId]);
 
   const loadMessages = useCallback(async () => {
+    const version = ++loadVersionRef.current;
     const msgs = await api.listMessages(conversationId);
-    setMessages(msgs);
+    if (conversationRef.current === conversationId && loadVersionRef.current === version) {
+      setMessages(msgs);
+    }
   }, [conversationId]);
 
   const sendMessage = useCallback(async (content: string, attachmentIds?: string[]) => {
@@ -35,6 +51,7 @@ export function useChat({ conversationId, onMessagesChange }: UseChatOptions) {
 
     const abort = new AbortController();
     abortRef.current = abort;
+    const active = () => conversationRef.current === conversationId && !abort.signal.aborted;
 
     let fullContent = '';
     const userContent = content; // capture for auto-titling
@@ -42,10 +59,12 @@ export function useChat({ conversationId, onMessagesChange }: UseChatOptions) {
     try {
       await streamMessage(conversationId, content, attachmentIds, {
         onToken: (event) => {
+          if (!active()) return;
           fullContent += event.content;
           setStreamingContent(fullContent);
         },
         onDone: (event) => {
+          if (!active()) return;
           const assistantMsg: Message = {
             id: crypto.randomUUID(),
             conversation_id: conversationId,
@@ -68,9 +87,11 @@ export function useChat({ conversationId, onMessagesChange }: UseChatOptions) {
           onMessagesChange?.();
         },
         onWarning: (event) => {
+          if (!active()) return;
           addAlert('warning', event.message);
         },
         onError: (event) => {
+          if (!active()) return;
           const message = event.code === 'MODEL_PRICING_UNCONFIGURED'
             ? 'This model is not yet available. Contact your administrator to configure pricing.'
             : (event.message || 'Stream error');
@@ -82,6 +103,7 @@ export function useChat({ conversationId, onMessagesChange }: UseChatOptions) {
         },
       }, abort.signal);
     } catch (err) {
+      if (!active()) return;
       if ((err as Error).name !== 'AbortError') {
         console.error('Stream failed:', err);
       }
@@ -96,19 +118,23 @@ export function useChat({ conversationId, onMessagesChange }: UseChatOptions) {
 
     const abort = new AbortController();
     abortRef.current = abort;
+    const active = () => conversationRef.current === conversationId && !abort.signal.aborted;
 
     let fullContent = '';
 
     try {
       await regenerateMessage(conversationId, modelId, {
         onToken: (event) => {
+          if (!active()) return;
           fullContent += event.content;
           setStreamingContent(fullContent);
         },
         onWarning: (event) => {
+          if (!active()) return;
           addAlert('warning', event.message);
         },
         onDone: (event) => {
+          if (!active()) return;
           const assistantMsg: Message = {
             id: crypto.randomUUID(),
             conversation_id: conversationId,
@@ -123,6 +149,7 @@ export function useChat({ conversationId, onMessagesChange }: UseChatOptions) {
           onMessagesChange?.();
         },
         onError: (event) => {
+          if (!active()) return;
           const message = event.code === 'MODEL_PRICING_UNCONFIGURED'
             ? 'This model is not yet available. Contact your administrator to configure pricing.'
             : (event.message || 'Regenerate error');
@@ -133,6 +160,7 @@ export function useChat({ conversationId, onMessagesChange }: UseChatOptions) {
         },
       }, abort.signal);
     } catch (err) {
+      if (!active()) return;
       if ((err as Error).name !== 'AbortError') {
         console.error('Regenerate failed:', err);
       }
